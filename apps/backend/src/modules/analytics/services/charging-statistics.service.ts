@@ -4,9 +4,14 @@ export interface SessionRecordForStats {
   started_at: string;
   stopped_at: string | null;
   duration_seconds: number | null;
+  starting_battery_percentage?: number | null;
+  ending_battery_percentage?: number | null;
   trigger_mode: string;
+  automation_mode?: string | null;
   session_status: string;
   stop_reason: string | null;
+  start_trigger?: string | null;
+  measured_energy_wh?: number | null;
   estimated_energy_wh?: number | null;
 }
 
@@ -15,10 +20,34 @@ export interface DeviceRecordForStats {
   device_name: string;
   connection_status: string;
   last_seen_at: string | null;
+  room_id?: string | null;
 }
 
-export function getIsoWeekBucket(date: Date): string {
-  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+function getSafeTimezone(timeZone = 'UTC'): string {
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone }).format(new Date());
+    return timeZone;
+  } catch {
+    return 'UTC';
+  }
+}
+
+function getLocalYmd(date: Date, timeZone: string): string {
+  if (timeZone === 'UTC') return date.toISOString().slice(0, 10);
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return fmt.format(date);
+}
+
+export function getIsoWeekBucket(date: Date, timeZone = 'UTC'): string {
+  const safeTz = getSafeTimezone(timeZone);
+  const ymd = getLocalYmd(date, safeTz);
+  const [y, m, d] = ymd.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
   const day = utc.getUTCDay() || 7;
   utc.setUTCDate(utc.getUTCDate() + 4 - day);
   const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
@@ -26,9 +55,21 @@ export function getIsoWeekBucket(date: Date): string {
   return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
+export function formatBucketInTimezone(
+  date: Date,
+  granularity: 'daily' | 'weekly' | 'monthly',
+  timeZone = 'UTC'
+): string {
+  const safeTz = getSafeTimezone(timeZone);
+  if (granularity === 'weekly') return getIsoWeekBucket(date, safeTz);
+  const ymd = getLocalYmd(date, safeTz);
+  return granularity === 'monthly' ? ymd.slice(0, 7) : ymd;
+}
+
 export function computeSessionOverview(
   devices: DeviceRecordForStats[],
-  sessions: SessionRecordForStats[]
+  sessions: SessionRecordForStats[],
+  rateConfig?: { ratePerKwh: number | null; currency: string }
 ) {
   const completedDurations = sessions
     .map((s) => s.duration_seconds)
@@ -50,11 +91,47 @@ export function computeSessionOverview(
     ? { id: sortedDevices[0].id, name: sortedDevices[0].device_name }
     : null;
 
+  const energyValues = sessions
+    .map((s) => s.measured_energy_wh ?? s.estimated_energy_wh ?? null)
+    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+
+  const hasMeasuredEnergyData = energyValues.length > 0;
+  const totalMeasuredEnergyWh = hasMeasuredEnergyData
+    ? Number(energyValues.reduce((acc, v) => acc + v, 0).toFixed(4))
+    : null;
+  const averageEnergyWhPerSession =
+    hasMeasuredEnergyData && totalMeasuredEnergyWh !== null
+      ? Number((totalMeasuredEnergyWh / energyValues.length).toFixed(4))
+      : null;
+
+  const rate = rateConfig?.ratePerKwh ?? null;
+  const currency = rateConfig?.currency ?? 'USD';
+  const costAvailable = hasMeasuredEnergyData && totalMeasuredEnergyWh !== null && rate !== null;
+  const estimatedCostAmount = costAvailable
+    ? Number(((totalMeasuredEnergyWh / 1000) * rate).toFixed(2))
+    : null;
+
   return {
     totalChargingSessions: sessions.length,
     activeChargingSessions: sessions.filter((s) => s.session_status === 'active').length,
+    successfulSessions: sessions.filter((s) => s.session_status === 'completed').length,
+    failedSessions: sessions.filter(
+      (s) => s.session_status === 'failed' || s.session_status === 'aborted'
+    ).length,
+    interruptedSessions: sessions.filter((s) => s.session_status === 'interrupted').length,
     totalDurationSeconds,
+    totalTimeActiveSeconds: totalDurationSeconds,
     averageDurationSeconds,
+    totalMeasuredEnergyWh,
+    averageEnergyWhPerSession,
+    hasMeasuredEnergyData,
+    estimatedCost: {
+      available: costAvailable,
+      amount: estimatedCostAmount,
+      currency,
+      ratePerKwh: rate,
+      isEstimated: true as const,
+    },
     mostRecentDevice,
     onlineDevices: devices.filter((d) => d.connection_status === 'online').length,
     offlineDevices: devices.filter((d) => d.connection_status !== 'online').length,
@@ -64,7 +141,8 @@ export function computeSessionOverview(
 export function aggregateSessionsByGranularity(
   sessions: SessionRecordForStats[],
   devicesById: Map<string, string>,
-  granularity: 'daily' | 'weekly' | 'monthly'
+  granularity: 'daily' | 'weekly' | 'monthly',
+  timeZone = 'UTC'
 ) {
   const bucketMap = new Map<
     string,
@@ -79,15 +157,10 @@ export function aggregateSessionsByGranularity(
     const dt = new Date(s.started_at);
     if (!Number.isFinite(dt.getTime())) continue;
 
-    const bucket =
-      granularity === 'monthly'
-        ? dt.toISOString().slice(0, 7)
-        : granularity === 'weekly'
-        ? getIsoWeekBucket(dt)
-        : dt.toISOString().slice(0, 10);
-
+    const bucket = formatBucketInTimezone(dt, granularity, timeZone);
     const dur = typeof s.duration_seconds === 'number' && s.duration_seconds >= 0 ? s.duration_seconds : 0;
-    const energy = typeof s.estimated_energy_wh === 'number' ? s.estimated_energy_wh : null;
+    const energyRaw = s.measured_energy_wh ?? s.estimated_energy_wh ?? null;
+    const energy = typeof energyRaw === 'number' && Number.isFinite(energyRaw) ? energyRaw : null;
 
     const existing = bucketMap.get(bucket) ?? {
       bucket,
@@ -119,6 +192,85 @@ export function aggregateSessionsByGranularity(
     series: [...bucketMap.values()].sort((a, b) => a.bucket.localeCompare(b.bucket)),
     deviceComparison: [...deviceComparisonMap.values()].sort(
       (a, b) => b.totalDurationSeconds - a.totalDurationSeconds
+    ),
+  };
+}
+
+export function computeExtendedTrendBreakdowns(
+  sessions: SessionRecordForStats[],
+  granularity: 'daily' | 'weekly' | 'monthly',
+  timeZone = 'UTC'
+) {
+  const durationBins = {
+    under15m: 0,
+    m15to60: 0,
+    h1to3: 0,
+    over3h: 0,
+  };
+  const modeMap = new Map<string, number>();
+  const outcomeBreakdown = { completed: 0, interrupted: 0, failed: 0, active: 0 };
+  const batteryByBucket = new Map<
+    string,
+    { bucket: string; minStartPercent: number | null; maxEndPercent: number | null; sampleCount: number }
+  >();
+
+  for (const s of sessions) {
+    const dur = s.duration_seconds;
+    if (typeof dur === 'number' && dur >= 0) {
+      if (dur < 900) durationBins.under15m += 1;
+      else if (dur < 3600) durationBins.m15to60 += 1;
+      else if (dur < 10800) durationBins.h1to3 += 1;
+      else durationBins.over3h += 1;
+    }
+
+    const modeKey = String(s.trigger_mode || 'unknown');
+    modeMap.set(modeKey, (modeMap.get(modeKey) ?? 0) + 1);
+
+    if (s.session_status === 'completed') outcomeBreakdown.completed += 1;
+    else if (s.session_status === 'interrupted') outcomeBreakdown.interrupted += 1;
+    else if (s.session_status === 'failed' || s.session_status === 'aborted') outcomeBreakdown.failed += 1;
+    else if (s.session_status === 'active') outcomeBreakdown.active += 1;
+
+    const dt = new Date(s.started_at);
+    if (
+      Number.isFinite(dt.getTime()) &&
+      (typeof s.starting_battery_percentage === 'number' || typeof s.ending_battery_percentage === 'number')
+    ) {
+      const b = formatBucketInTimezone(dt, granularity, timeZone);
+      const curr = batteryByBucket.get(b) ?? {
+        bucket: b,
+        minStartPercent: null,
+        maxEndPercent: null,
+        sampleCount: 0,
+      };
+      if (typeof s.starting_battery_percentage === 'number') {
+        curr.minStartPercent =
+          curr.minStartPercent === null
+            ? s.starting_battery_percentage
+            : Math.min(curr.minStartPercent, s.starting_battery_percentage);
+      }
+      if (typeof s.ending_battery_percentage === 'number') {
+        curr.maxEndPercent =
+          curr.maxEndPercent === null
+            ? s.ending_battery_percentage
+            : Math.max(curr.maxEndPercent, s.ending_battery_percentage);
+      }
+      curr.sampleCount += 1;
+      batteryByBucket.set(b, curr);
+    }
+  }
+
+  return {
+    durationDistribution: [
+      { label: '<15m', count: durationBins.under15m },
+      { label: '15-60m', count: durationBins.m15to60 },
+      { label: '1-3h', count: durationBins.h1to3 },
+      { label: '>3h', count: durationBins.over3h },
+    ],
+    modeDistribution: [...modeMap.entries()].map(([mode, count]) => ({ mode, count })),
+    outcomeBreakdown,
+    batteryThresholdActivity: [...batteryByBucket.values()].sort((a, b) =>
+      a.bucket.localeCompare(b.bucket)
     ),
   };
 }

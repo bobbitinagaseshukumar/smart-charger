@@ -34,7 +34,7 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: vi.fn(async () => undefined),
 }));
 
-import { SmartSwitchHttpClient } from '@smart-switch/shared-types';
+import { resolveAnalyticsDateRange, SmartSwitchHttpClient } from '@smart-switch/shared-types';
 import { batteryService } from '../services/batteryService';
 import { bluetoothService } from '../services/bluetoothService';
 import { pushRegistrationService } from '../services/pushRegistrationService';
@@ -92,5 +92,16 @@ describe('SMART SWITCH Mobile Services', () => {
     expect(
       pushRegistrationService.resolveTapTarget({ deepLink: '/app/control', deviceId: 'dev-9' })
     ).toEqual({ screen: 'ChargingControl', params: { deviceId: 'dev-9' } });
+  });
+
+  it('resolves analytics date presets with valid timezone boundaries', () => {
+    const todayRange = resolveAnalyticsDateRange('TODAY', 'Asia/Kolkata');
+    expect(todayRange.fromIso).toBeTruthy();
+    expect(todayRange.toIso).toBeTruthy();
+    expect(new Date(todayRange.toIso!).getTime()).toBeGreaterThan(new Date(todayRange.fromIso!).getTime());
+
+    const customRange = resolveAnalyticsDateRange('CUSTOM', 'UTC', '2026-12-01', '2026-12-03');
+    expect(customRange.fromIso).toBe('2026-12-01T00:00:00.000Z');
+    expect(customRange.toIso).toBe('2026-12-03T23:59:59.999Z');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   parsePairingQrPayload,
@@ -18,6 +18,7 @@ import {
 } from '../pages/dashboard/AccountManagementPages';
 import { AddDevicePage } from '../pages/dashboard/DevicePages';
 import { CriticalAlertsPage } from '../pages/dashboard/NotificationCenterPages';
+import { AnalyticsDashboardPage } from '../pages/dashboard/AnalyticsAndReportsPages';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -371,5 +372,59 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
     expect(screen.getByRole('heading', { name: /Critical Safety Alerts/i })).toBeInTheDocument();
     expect(screen.getByText(/Safety Lock Guarantee/i)).toBeInTheDocument();
+  });
+
+  it('protects /app/analytics and /app/reports routes and renders empty analytics honestly', async () => {
+    cleanup();
+    renderAt('/app/analytics');
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+
+    cleanup();
+    renderAt('/app/reports');
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+
+    cleanup();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            dateRange: { from: null, to: null },
+            overview: {
+              totalChargingSessions: 0,
+              activeChargingSessions: 0,
+              totalDurationSeconds: 0,
+              averageDurationSeconds: 0,
+              totalMeasuredEnergyWh: null,
+              hasMeasuredEnergyData: false,
+              mostRecentDevice: null,
+              onlineDevices: 0,
+              offlineDevices: 0,
+            },
+            series: [],
+            deviceComparison: [],
+            deviceComparisonRows: [],
+          },
+        }),
+      }))
+    );
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <DashboardProvider>
+            <MemoryRouter initialEntries={['/app/analytics']}>
+              <AnalyticsDashboardPage />
+            </MemoryRouter>
+          </DashboardProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByRole('heading', { name: /Charging Analytics/i })).toBeInTheDocument();
   });
 });

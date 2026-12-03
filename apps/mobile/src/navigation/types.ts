@@ -28,6 +28,8 @@ export type AppStackParamList = {
   Schedules: { deviceId?: string } | undefined;
   AutomationRules: { deviceId: string };
   AutomationHistory: { deviceId: string };
+  Analytics: undefined;
+  SessionDetail: { deviceId: string; sessionId: string };
   Notifications: undefined;
   NotificationDetail: { notificationId: string };
   NotificationSettings: undefined;

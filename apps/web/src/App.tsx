@@ -34,6 +34,11 @@ import {
   NotificationHistoryPage,
   NotificationSettingsPage,
 } from './pages/dashboard/NotificationCenterPages';
+import {
+  AnalyticsDashboardPage,
+  ReportsAndSettingsPage,
+  SessionDetailPage,
+} from './pages/dashboard/AnalyticsAndReportsPages';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -77,6 +82,9 @@ export const AppRoutes: React.FC = () => (
       <Route path="automation" element={<AutomationPage />} />
       <Route path="schedules" element={<SchedulesPage />} />
       <Route path="history" element={<HistoryPage />} />
+      <Route path="history/:deviceId/:sessionId" element={<SessionDetailPage />} />
+      <Route path="analytics" element={<AnalyticsDashboardPage />} />
+      <Route path="reports" element={<ReportsAndSettingsPage />} />
       <Route path="notifications" element={<NotificationsPage />} />
       <Route path="notifications/history" element={<NotificationHistoryPage />} />
       <Route path="notifications/settings" element={<NotificationSettingsPage />} />

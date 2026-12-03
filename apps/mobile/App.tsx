@@ -47,6 +47,10 @@ import {
   AutomationRulesScreen,
 } from './src/screens/AutomationScreens';
 import {
+  AnalyticsScreen,
+  SessionDetailScreen,
+} from './src/screens/AnalyticsAndSessionScreens';
+import {
   CriticalAlertsScreen,
   NotificationDetailScreen,
   NotificationHistoryScreen,
@@ -152,6 +156,8 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />
             <AppStack.Screen name="AutomationRules" component={AutomationRulesScreen} options={{ title: 'Automation Rules' }} />
             <AppStack.Screen name="AutomationHistory" component={AutomationHistoryScreen} options={{ title: 'Automation History' }} />
+            <AppStack.Screen name="Analytics" component={AnalyticsScreen} options={{ title: 'Charging Analytics' }} />
+            <AppStack.Screen name="SessionDetail" component={SessionDetailScreen} options={{ title: 'Session Diagnostics' }} />
             <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notification Center' }} />
             <AppStack.Screen name="NotificationDetail" component={NotificationDetailScreen} options={{ title: 'Notification Detail' }} />
             <AppStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notification Preferences' }} />

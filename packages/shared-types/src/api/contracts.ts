@@ -761,11 +761,26 @@ export interface ManualOverrideRequest {
 
 export interface AnalyticsOverviewSummary {
   dateRange: { from: string | null; to: string | null };
+  timezone?: string;
   overview: {
     totalChargingSessions: number;
     activeChargingSessions: number;
+    successfulSessions?: number;
+    failedSessions?: number;
+    interruptedSessions?: number;
     totalDurationSeconds: number;
+    totalTimeActiveSeconds?: number;
     averageDurationSeconds: number;
+    totalMeasuredEnergyWh?: number | null;
+    averageEnergyWhPerSession?: number | null;
+    hasMeasuredEnergyData?: boolean;
+    estimatedCost?: {
+      available: boolean;
+      amount: number | null;
+      currency: string;
+      ratePerKwh: number | null;
+      isEstimated: true;
+    };
     mostRecentDevice: { id: string; name: string } | null;
     onlineDevices: number;
     offlineDevices: number;
@@ -775,12 +790,15 @@ export interface AnalyticsOverviewSummary {
 export interface ChargingTrendBucket {
   bucket: string;
   sessions: number;
+  successfulSessions?: number;
+  failedSessions?: number;
   totalDurationSeconds: number;
   estimatedEnergyWh: number | null;
 }
 
 export interface ChargingTrendsResponse {
   dateRange: { from: string | null; to: string | null };
+  timezone?: string;
   granularity: 'daily' | 'weekly' | 'monthly';
   units: { duration: string; energy: string };
   series: ChargingTrendBucket[];
@@ -789,6 +807,21 @@ export interface ChargingTrendsResponse {
     deviceName: string;
     sessions: number;
     totalDurationSeconds: number;
+    measuredEnergyWh?: number | null;
+  }>;
+  durationDistribution?: Array<{ label: string; count: number }>;
+  modeDistribution?: Array<{ mode: string; count: number }>;
+  outcomeBreakdown?: {
+    completed: number;
+    interrupted: number;
+    failed: number;
+    active: number;
+  };
+  batteryThresholdActivity?: Array<{
+    bucket: string;
+    minStartPercent: number | null;
+    maxEndPercent: number | null;
+    sampleCount: number;
   }>;
 }
 
@@ -798,6 +831,22 @@ export interface AutomationAnalyticsResponse {
   sessionTriggerCounts: Record<string, number>;
   activeOverridesCount: number;
   synchronizedConfigurations: number;
+  automationPausesCount?: number;
+  missedSchedulesCount?: number;
+  failedCommandsCount?: number;
+  telemetryInterruptionsCount?: number;
+  safetyOverridesCount?: number;
+  recentTransitions?: Array<{
+    sessionId: string;
+    deviceId: string;
+    deviceName: string;
+    startedAt: string;
+    stoppedAt: string | null;
+    triggerMode: string;
+    startTrigger: string | null;
+    stopReason: string | null;
+    sessionStatus: string;
+  }>;
 }
 
 export interface DeviceFaultDto {
@@ -857,4 +906,96 @@ export interface DeviceAnalyticsResponse {
     skippedGapCount: number;
     methodologyNote: string;
   };
+  deviceComparisonRows?: Array<{
+    deviceId: string;
+    deviceName: string;
+    roomName: string | null;
+    sessionsCount: number;
+    totalDurationSeconds: number;
+    averageDurationSeconds: number;
+    measuredEnergyWh: number | null;
+    estimatedCostAmount: number | null;
+    estimatedCostCurrency: string;
+    lastSessionAt: string | null;
+    compatibleTelemetry: boolean;
+  }>;
+}
+
+export interface ChargingSessionRecord {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  publicDeviceId?: string | null;
+  startedAt: string;
+  stoppedAt: string | null;
+  durationSeconds: number | null;
+  startPercent: number | null;
+  endPercent: number | null;
+  triggerMode: string;
+  automationMode: string | null;
+  startReason: string | null;
+  stopReason: string | null;
+  actualControllerState: string | null;
+  sessionStatus: 'completed' | 'interrupted' | 'failed' | 'active' | 'unknown';
+  telemetrySource: string | null;
+  measuredEnergyWh: number | null;
+  estimatedEnergyWh: number | null;
+}
+
+export interface ChargingSessionDetailBundle {
+  session: ChargingSessionRecord;
+  device: {
+    id: string;
+    name: string;
+    publicDeviceId: string;
+    relayState: RelayState;
+    isOnline: boolean;
+    firmwareVersion: string | null;
+  } | null;
+  battery: {
+    startPercent: number | null;
+    endPercent: number | null;
+    recordedAt: string | null;
+    source: string | null;
+  };
+  electrical: {
+    avgVoltageV: number | null;
+    avgCurrentA: number | null;
+    avgPowerW: number | null;
+    peakPowerW: number | null;
+    avgTemperatureC: number | null;
+    measuredEnergyWh: number | null;
+    isEstimated: boolean;
+    sampleCount: number;
+    skippedGapCount: number;
+    methodologyNote: string;
+    samples: Array<{
+      reportedAt: string;
+      voltageV: number | null;
+      currentA: number | null;
+      powerW: number | null;
+      temperatureC: number | null;
+    }>;
+  };
+  automation: {
+    triggeringRule: string | null;
+    startThresholdPercent: number | null;
+    stopThresholdPercent: number | null;
+    startCommand: { id: string; status: string; issuedAt: string; ackedAt: string | null } | null;
+    stopCommand: { id: string; status: string; issuedAt: string; ackedAt: string | null } | null;
+  };
+  faults: DeviceFaultDto[];
+  events: DeviceActivityEntry[];
+}
+
+export interface ReportSettingsDto {
+  reportFrequency: 'none' | 'daily' | 'weekly' | 'monthly';
+  dailySummaryEnabled: boolean;
+  weeklySummaryEnabled: boolean;
+  monthlySummaryEnabled: boolean;
+  reportDeliveryEmail: string | null;
+  reportTimezone: string;
+  reportDeviceId: string | null;
+  electricityRatePerKwh: number | null;
+  electricityCurrency: string;
 }

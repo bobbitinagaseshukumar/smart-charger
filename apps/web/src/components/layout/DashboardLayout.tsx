@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  BarChart3,
   Bell,
   CalendarClock,
   Cpu,
+  FileText,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -52,6 +54,8 @@ export const DashboardLayout: React.FC = () => {
     { to: '/app/automation', label: 'Automation Settings', icon: Sliders },
     { to: '/app/schedules', label: 'Charging Schedules', icon: CalendarClock },
     { to: '/app/history', label: 'Charging History', icon: Activity },
+    { to: '/app/analytics', label: 'Charging Analytics', icon: BarChart3 },
+    { to: '/app/reports', label: 'Reports & Cost', icon: FileText },
     { to: '/app/notifications', label: 'Notification Center', icon: Bell, badge: unreadCount },
     {
       to: '/app/alerts',

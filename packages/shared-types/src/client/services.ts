@@ -10,6 +10,8 @@ import type {
   AutomationRuleItem,
   AutomationStatusSummary,
   ChangePasswordRequest,
+  ChargingSessionDetailBundle,
+  ChargingSessionRecord,
   ChargingTrendsResponse,
   CommandExecutionResponse,
   CompletePasswordResetRequest,
@@ -47,6 +49,7 @@ import type {
   PairingConfirmRequest,
   RealtimeDeviceEvent,
   RegisterRequest,
+  ReportSettingsDto,
   RequestEmailChangeRequest,
   RequestEmailChangeResponse,
   RequestPasswordOtpRequest,
@@ -897,9 +900,15 @@ export function createNotificationService(http: SmartSwitchHttpClient) {
 
 export function createAnalyticsService(http: SmartSwitchHttpClient) {
   return {
-    getOverview: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<AnalyticsOverviewSummary>> => {
+    getOverview: (
+      params?: { deviceId?: string; roomId?: string; groupId?: string; timezone?: string; from?: string; to?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AnalyticsOverviewSummary>> => {
       const qs = new URLSearchParams();
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.roomId) qs.set('roomId', params.roomId);
+      if (params?.groupId) qs.set('groupId', params.groupId);
+      if (params?.timezone) qs.set('timezone', params.timezone);
       if (params?.from) qs.set('from', params.from);
       if (params?.to) qs.set('to', params.to);
       const q = qs.toString();
@@ -907,19 +916,33 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
     },
 
     getChargingTrends: (
-      params?: { granularity?: 'daily' | 'weekly' | 'monthly'; deviceId?: string; from?: string; to?: string },
+      params?: {
+        granularity?: 'daily' | 'weekly' | 'monthly';
+        deviceId?: string;
+        roomId?: string;
+        groupId?: string;
+        timezone?: string;
+        from?: string;
+        to?: string;
+      },
       signal?: AbortSignal
     ): Promise<ApiResult<ChargingTrendsResponse>> => {
       const qs = new URLSearchParams();
       if (params?.granularity) qs.set('granularity', params.granularity);
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.roomId) qs.set('roomId', params.roomId);
+      if (params?.groupId) qs.set('groupId', params.groupId);
+      if (params?.timezone) qs.set('timezone', params.timezone);
       if (params?.from) qs.set('from', params.from);
       if (params?.to) qs.set('to', params.to);
       const q = qs.toString();
       return http.request<ChargingTrendsResponse>(`/api/analytics/charging-trends${q ? `?${q}` : ''}`, { signal });
     },
 
-    getAutomation: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<AutomationAnalyticsResponse>> => {
+    getAutomation: (
+      params?: { deviceId?: string; from?: string; to?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationAnalyticsResponse>> => {
       const qs = new URLSearchParams();
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
       if (params?.from) qs.set('from', params.from);
@@ -928,14 +951,77 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
       return http.request<AutomationAnalyticsResponse>(`/api/analytics/automation${q ? `?${q}` : ''}`, { signal });
     },
 
-    getDevices: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<DeviceAnalyticsResponse>> => {
+    getDevices: (
+      params?: { deviceId?: string; roomId?: string; groupId?: string; timezone?: string; from?: string; to?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceAnalyticsResponse>> => {
       const qs = new URLSearchParams();
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.roomId) qs.set('roomId', params.roomId);
+      if (params?.groupId) qs.set('groupId', params.groupId);
+      if (params?.timezone) qs.set('timezone', params.timezone);
       if (params?.from) qs.set('from', params.from);
       if (params?.to) qs.set('to', params.to);
       const q = qs.toString();
       return http.request<DeviceAnalyticsResponse>(`/api/analytics/devices${q ? `?${q}` : ''}`, { signal });
     },
+
+    listSessions: (
+      params?: {
+        deviceId?: string;
+        status?: string;
+        mode?: string;
+        from?: string;
+        to?: string;
+        page?: number;
+        limit?: number;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: ChargingSessionRecord[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.mode) qs.set('mode', params.mode);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/analytics/sessions${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getSessionDetail: (
+      deviceId: string,
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<ChargingSessionDetailBundle>> =>
+      http.request<ChargingSessionDetailBundle>(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-sessions/${encodeURIComponent(sessionId)}`,
+        { signal }
+      ),
+
+    getReportSettings: (signal?: AbortSignal): Promise<ApiResult<ReportSettingsDto>> =>
+      http.request<ReportSettingsDto>('/api/analytics/report-settings', { signal }),
+
+    updateReportSettings: (
+      patch: Partial<ReportSettingsDto>,
+      signal?: AbortSignal
+    ): Promise<ApiResult<ReportSettingsDto>> =>
+      http.request<ReportSettingsDto>('/api/analytics/report-settings', {
+        method: 'PUT',
+        body: patch,
+        signal,
+      }),
+
+    triggerScheduledReport: (
+      payload: { period: 'daily' | 'weekly' | 'monthly'; deviceId?: string | null },
+      signal?: AbortSignal
+    ): Promise<ApiResult<unknown>> =>
+      http.request('/api/analytics/reports/trigger', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
   };
 }
 

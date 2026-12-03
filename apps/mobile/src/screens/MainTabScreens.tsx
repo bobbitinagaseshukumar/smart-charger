@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import {
+  resolveAnalyticsDateRange,
   spacing,
   validateDurationMinutes,
   validateThresholdRule,
+  type AnalyticsDateRangePreset,
   type AutomationStatusSummary,
-  type ChargingHistoryEntry,
   type ChargingMode,
+  type ChargingSessionRecord,
   type CommandLifecycleStatus,
-  type HistoryFilterParams,
   type ManualOverridePolicy,
   type StaleTelemetryPolicy,
 } from '@smart-switch/shared-types';
@@ -520,30 +521,38 @@ export const AutomationScreen: React.FC = () => {
 };
 
 export const HistoryScreen: React.FC = () => {
+  const nav = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const { palette, devices } = useMobileApp();
-  const [range, setRange] = useState<HistoryFilterParams['range']>('7D');
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
   const [selectedFilterDeviceId, setSelectedFilterDeviceId] = useState<string | undefined>(undefined);
-  const [entries, setEntries] = useState<ChargingHistoryEntry[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
+  const [sessions, setSessions] = useState<ChargingSessionRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const resolvedRange = resolveAnalyticsDateRange(preset, timezone);
 
   const fetchHistory = async () => {
     setLoading(true);
     setError(null);
-    const res = await mobileServices.history.listHistory({
-      range,
+    const res = await mobileServices.analytics.listSessions({
       deviceId: selectedFilterDeviceId,
+      status: statusFilter,
+      from: resolvedRange.fromIso,
+      to: resolvedRange.toIso,
+      limit: 30,
     });
     setLoading(false);
-    if (res.ok) setEntries(res.data);
+    if (res.ok) setSessions(res.data.items);
     else setError(res.error.message);
   };
 
   useEffect(() => {
     void fetchHistory();
-  }, [range, selectedFilterDeviceId]);
+  }, [preset, selectedFilterDeviceId, statusFilter]);
 
-  const durations = entries.filter((e) => e.durationSeconds !== null).slice(0, 7);
+  const durations = sessions.filter((e) => e.durationSeconds !== null).slice(0, 7);
   const maxDur = Math.max(1, ...durations.map((d) => d.durationSeconds ?? 0));
 
   return (
@@ -551,18 +560,38 @@ export const HistoryScreen: React.FC = () => {
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
     >
-      <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary, marginBottom: 12 }}>
-        Charging History
-      </Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>
+          Charging History
+        </Text>
+        <AppButton
+          title="Analytics"
+          size="sm"
+          variant="outline"
+          onPress={() => nav.navigate('Analytics')}
+        />
+      </View>
 
-      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        {(['TODAY', '7D', '30D'] as const).map((r) => (
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+        {(['TODAY', '7D', '30D', 'THIS_MONTH'] as const).map((r) => (
           <AppButton
             key={r}
-            title={r === 'TODAY' ? 'Today' : r === '7D' ? '7 Days' : '30 Days'}
+            title={r === 'TODAY' ? 'Today' : r === '7D' ? '7 Days' : r === '30D' ? '30 Days' : 'This Month'}
             size="sm"
-            variant={range === r ? 'primary' : 'outline'}
-            onPress={() => setRange(r)}
+            variant={preset === r ? 'primary' : 'outline'}
+            onPress={() => setPreset(r)}
+          />
+        ))}
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+        {[undefined, 'completed', 'active', 'interrupted', 'failed'].map((st) => (
+          <AppButton
+            key={st ?? 'all-status'}
+            title={st ? st.charAt(0).toUpperCase() + st.slice(1) : 'All Status'}
+            size="sm"
+            variant={statusFilter === st ? 'primary' : 'outline'}
+            onPress={() => setStatusFilter(st)}
           />
         ))}
       </View>
@@ -588,13 +617,13 @@ export const HistoryScreen: React.FC = () => {
       )}
 
       {loading ? (
-        <AppLoader label="Loading history..." />
+        <AppLoader label="Loading sessions..." />
       ) : error ? (
         <ErrorState message={error} onRetry={() => void fetchHistory()} />
-      ) : entries.length === 0 ? (
+      ) : sessions.length === 0 ? (
         <EmptyState
           title="No history available"
-          description="Charging sessions and connectivity events will appear here once recorded by your SMART SWITCH."
+          description="Recorded charging sessions will appear here once recorded by your SMART SWITCH."
         />
       ) : (
         <>
@@ -619,8 +648,38 @@ export const HistoryScreen: React.FC = () => {
               </Svg>
             </AppCard>
           )}
-          {entries.map((entry) => (
-            <HistoryItem key={entry.id} entry={entry} />
+          {sessions.map((s) => (
+            <TouchableOpacity
+              key={s.id}
+              activeOpacity={0.8}
+              style={{ marginBottom: 10 }}
+              onPress={() => nav.navigate('SessionDetail', { deviceId: s.deviceId, sessionId: s.id })}
+            >
+              <AppCard>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
+                    {s.deviceName}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: palette.accent, textTransform: 'uppercase' }}>
+                    {s.sessionStatus}
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+                  {new Date(s.startedAt).toLocaleString()} •{' '}
+                  {s.durationSeconds !== null ? `${Math.round(s.durationSeconds / 60)} min` : 'In progress'}
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4 }}>
+                  Mode: {(s.automationMode ?? s.triggerMode).replace(/_/g, ' ')} •{' '}
+                  {s.startPercent !== null || s.endPercent !== null
+                    ? `${s.startPercent ?? '—'}% → ${s.endPercent ?? '—'}%`
+                    : 'Battery % unavailable'}
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+                  Energy: {s.measuredEnergyWh !== null ? `${s.measuredEnergyWh.toFixed(1)} Wh` : 'Not measured'} •{' '}
+                  Tap for diagnostics →
+                </Text>
+              </AppCard>
+            </TouchableOpacity>
           ))}
         </>
       )}

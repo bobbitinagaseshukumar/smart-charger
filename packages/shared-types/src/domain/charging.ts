@@ -392,3 +392,139 @@ export function maskEmailAddress(email: string): string {
   return `${visible}***@${domain}`;
 }
 
+export type AnalyticsDateRangePreset =
+  | 'TODAY'
+  | 'YESTERDAY'
+  | '7D'
+  | '30D'
+  | 'THIS_MONTH'
+  | 'PREV_MONTH'
+  | '3M'
+  | '6M'
+  | 'CUSTOM';
+
+function getTimezoneParts(epochMs: number, timeZone: string) {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const map = new Map(fmt.formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
+  return {
+    year: Number(map.get('year') ?? 1970),
+    month: Number(map.get('month') ?? 1),
+    day: Number(map.get('day') ?? 1),
+    hour: Number(map.get('hour') === '24' ? 0 : map.get('hour') ?? 0),
+    minute: Number(map.get('minute') ?? 0),
+    second: Number(map.get('second') ?? 0),
+  };
+}
+
+/**
+ * Resolves exact UTC instant matching wall-clock midnight (00:00:00 or 23:59:59.999)
+ * in the target IANA timezone cleanly across DST transitions.
+ */
+export function zonedWallTimeToUtcIso(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  ms: number,
+  timeZone: string
+): string {
+  let guess = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  for (let i = 0; i < 3; i += 1) {
+    const actual = getTimezoneParts(guess, timeZone);
+    const desiredAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+    const actualAsUtc = Date.UTC(
+      actual.year,
+      actual.month - 1,
+      actual.day,
+      actual.hour,
+      actual.minute,
+      actual.second
+    );
+    const diff = desiredAsUtc - actualAsUtc;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return new Date(guess).toISOString();
+}
+
+export function resolveAnalyticsDateRange(
+  preset: AnalyticsDateRangePreset,
+  timeZone = 'UTC',
+  customFromDate?: string,
+  customToDate?: string,
+  nowMs = Date.now()
+): { fromIso: string; toIso: string; timezone: string } {
+  let safeTz = 'UTC';
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone }).format(new Date(nowMs));
+    safeTz = timeZone;
+  } catch {
+    safeTz = 'UTC';
+  }
+
+  const today = getTimezoneParts(nowMs, safeTz);
+  const startOfDay = (y: number, m: number, d: number) =>
+    zonedWallTimeToUtcIso(y, m, d, 0, 0, 0, 0, safeTz);
+  const endOfDay = (y: number, m: number, d: number) =>
+    zonedWallTimeToUtcIso(y, m, d, 23, 59, 59, 999, safeTz);
+  const shiftDays = (y: number, m: number, d: number, delta: number) => {
+    const dt = new Date(Date.UTC(y, m - 1, d + delta));
+    return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
+  };
+
+  if (preset === 'CUSTOM' && customFromDate && customToDate) {
+    const [fy, fm, fd] = customFromDate.split('-').map(Number);
+    const [ty, tm, td] = customToDate.split('-').map(Number);
+    if (fy && fm && fd && ty && tm && td) {
+      return { fromIso: startOfDay(fy, fm, fd), toIso: endOfDay(ty, tm, td), timezone: safeTz };
+    }
+  }
+
+  if (preset === 'TODAY') {
+    return {
+      fromIso: startOfDay(today.year, today.month, today.day),
+      toIso: endOfDay(today.year, today.month, today.day),
+      timezone: safeTz,
+    };
+  }
+  if (preset === 'YESTERDAY') {
+    const y = shiftDays(today.year, today.month, today.day, -1);
+    return { fromIso: startOfDay(y.y, y.m, y.d), toIso: endOfDay(y.y, y.m, y.d), timezone: safeTz };
+  }
+  if (preset === 'THIS_MONTH') {
+    return {
+      fromIso: startOfDay(today.year, today.month, 1),
+      toIso: endOfDay(today.year, today.month, today.day),
+      timezone: safeTz,
+    };
+  }
+  if (preset === 'PREV_MONTH') {
+    const prevMonthEnd = shiftDays(today.year, today.month, 1, -1);
+    return {
+      fromIso: startOfDay(prevMonthEnd.y, prevMonthEnd.m, 1),
+      toIso: endOfDay(prevMonthEnd.y, prevMonthEnd.m, prevMonthEnd.d),
+      timezone: safeTz,
+    };
+  }
+
+  const daysBack =
+    preset === '30D' ? 29 : preset === '3M' ? 89 : preset === '6M' ? 179 : 6;
+  const start = shiftDays(today.year, today.month, today.day, -daysBack);
+  return {
+    fromIso: startOfDay(start.y, start.m, start.d),
+    toIso: endOfDay(today.year, today.month, today.day),
+    timezone: safeTz,
+  };
+}
+

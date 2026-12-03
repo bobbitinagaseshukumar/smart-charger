@@ -1,0 +1,781 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, Download, FileText, Mail, RefreshCw, Zap } from 'lucide-react';
+import {
+  resolveAnalyticsDateRange,
+  type AnalyticsDateRangePreset,
+  type AnalyticsOverviewSummary,
+  type AutomationAnalyticsResponse,
+  type ChargingSessionDetailBundle,
+  type ChargingTrendsResponse,
+  type DeviceAnalyticsResponse,
+  type DeviceGroup,
+  type DeviceRoom,
+  type ReportSettingsDto,
+} from '@smart-switch/shared-types';
+import {
+  AppButton,
+  AppHeader,
+  AppInput,
+  AppLoader,
+  EmptyState,
+  ErrorState,
+} from '../../components';
+import {
+  HorizontalBreakdownCard,
+  InteractiveBarChart,
+} from '../../components/domain/AnalyticsCharts';
+import { useDashboard } from '../../context/DashboardContext';
+import { getWebAccessToken, webServices } from '../../services/webServices';
+
+const PRESETS: { id: AnalyticsDateRangePreset; label: string }[] = [
+  { id: 'TODAY', label: 'Today' },
+  { id: 'YESTERDAY', label: 'Yesterday' },
+  { id: '7D', label: 'Last 7 Days' },
+  { id: '30D', label: 'Last 30 Days' },
+  { id: 'THIS_MONTH', label: 'This Month' },
+  { id: 'PREV_MONTH', label: 'Previous Month' },
+  { id: '3M', label: 'Last 3 Months' },
+  { id: '6M', label: 'Last 6 Months' },
+  { id: 'CUSTOM', label: 'Custom' },
+];
+
+function formatMinutes(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined) return 'Not enough data yet.';
+  const mins = Math.round(sec / 60);
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${h}h ${m}m`;
+  }
+  return `${mins} min`;
+}
+
+export const AnalyticsDashboardPage: React.FC = () => {
+  const { devices } = useDashboard();
+  const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
+  const [granularity, setGranularity] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [deviceId, setDeviceId] = useState('');
+  const [roomId, setRoomId] = useState('');
+  const [groupId, setGroupId] = useState('');
+  const [rooms, setRooms] = useState<DeviceRoom[]>([]);
+  const [groups, setGroups] = useState<DeviceGroup[]>([]);
+
+  const [overview, setOverview] = useState<AnalyticsOverviewSummary | null>(null);
+  const [trends, setTrends] = useState<ChargingTrendsResponse | null>(null);
+  const [automationStats, setAutomationStats] = useState<AutomationAnalyticsResponse | null>(null);
+  const [deviceStats, setDeviceStats] = useState<DeviceAnalyticsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void webServices.device.listRooms?.().then((r) => r.ok && setRooms(r.data));
+    void webServices.device.listGroups?.().then((r) => r.ok && setGroups(r.data));
+  }, []);
+
+  const loadAnalytics = async () => {
+    setLoading(true);
+    setError(null);
+    const range = resolveAnalyticsDateRange(preset, userTz, customFrom, customTo);
+    const common = {
+      deviceId: deviceId || undefined,
+      roomId: roomId || undefined,
+      groupId: groupId || undefined,
+      timezone: range.timezone,
+      from: range.fromIso,
+      to: range.toIso,
+    };
+
+    const [ovRes, trRes, autoRes, devRes] = await Promise.all([
+      webServices.analytics.getOverview(common),
+      webServices.analytics.getChargingTrends({ ...common, granularity }),
+      webServices.analytics.getAutomation({ deviceId: common.deviceId, from: range.fromIso, to: range.toIso }),
+      webServices.analytics.getDevices(common),
+    ]);
+    setLoading(false);
+
+    if (!ovRes.ok) {
+      setError(ovRes.error.message);
+      return;
+    }
+    setOverview(ovRes.data);
+    if (trRes.ok) setTrends(trRes.data);
+    if (autoRes.ok) setAutomationStats(autoRes.data);
+    if (devRes.ok) setDeviceStats(devRes.data);
+  };
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, [preset, granularity, deviceId, roomId, groupId]);
+
+  const ov = overview?.overview;
+  const series = trends?.series ?? [];
+  const hasEnergySeries = series.some((s) => s.estimatedEnergyWh !== null);
+
+  return (
+    <div>
+      <AppHeader
+        title="Charging Analytics"
+        subtitle={`Measured charging sessions, electrical energy integration, device comparisons, and automation trends (${userTz}).`}
+        actions={
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link to="/app/history" className="btn btn-outline btn-sm">
+              Session History
+            </Link>
+            <Link to="/app/reports" className="btn btn-primary btn-sm">
+              <Download size={14} /> Reports &amp; Cost Setup
+            </Link>
+          </div>
+        }
+      />
+
+      <div className="card" style={{ marginBottom: 20, display: 'grid', gap: 14 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`btn btn-sm ${preset === p.id ? 'btn-primary' : 'btn-outline'}`}
+              onClick={() => setPreset(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+          <div className="field">
+            <label htmlFor="an-granularity" className="field-label">Granularity</label>
+            <select
+              id="an-granularity"
+              className="select"
+              value={granularity}
+              onChange={(e) => setGranularity(e.target.value as 'daily' | 'weekly' | 'monthly')}
+            >
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="an-device" className="field-label">Device</label>
+            <select id="an-device" className="select" value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
+              <option value="">All Devices</option>
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+          {rooms.length > 0 && (
+            <div className="field">
+              <label htmlFor="an-room" className="field-label">Room</label>
+              <select id="an-room" className="select" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                <option value="">All Rooms</option>
+                {rooms.map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {groups.length > 0 && (
+            <div className="field">
+              <label htmlFor="an-group" className="field-label">Group</label>
+              <select id="an-group" className="select" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+                <option value="">All Groups</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {preset === 'CUSTOM' && (
+            <>
+              <AppInput label="From" type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+              <AppInput label="To" type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
+            </>
+          )}
+          <AppButton size="sm" variant="outline" icon={<RefreshCw size={14} />} onClick={() => void loadAnalytics()}>
+            Apply
+          </AppButton>
+        </div>
+      </div>
+
+      {loading ? (
+        <AppLoader label="Computing server-side charging analytics..." />
+      ) : error ? (
+        <ErrorState message={error} onRetry={() => void loadAnalytics()} />
+      ) : !ov ? (
+        <EmptyState title="Not enough data yet." description="Record charging sessions to view analytics." />
+      ) : (
+        <div style={{ display: 'grid', gap: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14 }}>
+            <div className="card">
+              <div className="card-subtitle">Total Sessions</div>
+              <strong style={{ fontSize: 24 }}>{ov.totalChargingSessions}</strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                Completed: {ov.successfulSessions ?? 0} • Failed: {ov.failedSessions ?? 0} • Active:{' '}
+                {ov.activeChargingSessions}
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-subtitle">Total Active Duration</div>
+              <strong style={{ fontSize: 24 }}>
+                {ov.totalChargingSessions > 0 ? formatMinutes(ov.totalDurationSeconds) : 'Not enough data yet.'}
+              </strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                Avg Session: {ov.totalChargingSessions > 0 ? formatMinutes(ov.averageDurationSeconds) : 'Not enough data yet.'}
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-subtitle">Measured Energy Consumption</div>
+              <strong style={{ fontSize: 22 }}>
+                {ov.hasMeasuredEnergyData && ov.totalMeasuredEnergyWh !== null && ov.totalMeasuredEnergyWh !== undefined
+                  ? `${ov.totalMeasuredEnergyWh.toFixed(2)} Wh`
+                  : 'Not enough data yet.'}
+              </strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                {ov.averageEnergyWhPerSession !== null && ov.averageEnergyWhPerSession !== undefined
+                  ? `Avg/session: ${ov.averageEnergyWhPerSession.toFixed(2)} Wh`
+                  : 'Requires calibrated V*I telemetry'}
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-subtitle">Estimated Electricity Cost (Estimated)</div>
+              <strong style={{ fontSize: 22 }}>
+                {ov.estimatedCost?.available && ov.estimatedCost.amount !== null
+                  ? `${ov.estimatedCost.currency} ${ov.estimatedCost.amount.toFixed(2)}`
+                  : 'Not enough data yet.'}
+              </strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                {ov.estimatedCost?.ratePerKwh !== null && ov.estimatedCost?.ratePerKwh !== undefined
+                  ? `Rate: ${ov.estimatedCost.currency} ${ov.estimatedCost.ratePerKwh}/kWh`
+                  : 'Configure rate in Reports settings'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <InteractiveBarChart
+              title={`${granularity.charAt(0).toUpperCase() + granularity.slice(1)} Charging Duration`}
+              unit="min"
+              data={series.map((s) => ({
+                label: s.bucket,
+                value: Math.round(s.totalDurationSeconds / 60),
+                secondaryLabel: `${s.sessions} sessions`,
+              }))}
+            />
+            <InteractiveBarChart
+              title="Charging Sessions Over Time"
+              unit="sessions"
+              color="var(--info)"
+              data={series.map((s) => ({ label: s.bucket, value: s.sessions }))}
+            />
+          </div>
+
+          <div className="grid-2">
+            <InteractiveBarChart
+              title="Measured Energy Consumption Over Time"
+              subtitle="Calculated via trapezoidal V*I integration when hardware telemetry is available."
+              unit="Wh"
+              color="var(--success)"
+              emptyMessage="Energy consumption cannot yet be calculated reliably for this period."
+              data={
+                hasEnergySeries
+                  ? series
+                      .filter((s) => s.estimatedEnergyWh !== null)
+                      .map((s) => ({ label: s.bucket, value: Number((s.estimatedEnergyWh ?? 0).toFixed(2)) }))
+                  : []
+              }
+            />
+            <HorizontalBreakdownCard
+              title="Charging Mode Distribution"
+              items={(trends?.modeDistribution ?? []).map((m) => ({
+                label: m.mode.replace(/_/g, ' '),
+                value: m.count,
+                unit: 'sessions',
+              }))}
+            />
+          </div>
+
+          <div className="grid-2">
+            <HorizontalBreakdownCard
+              title="Session Duration Distribution"
+              items={(trends?.durationDistribution ?? []).map((d) => ({
+                label: d.label,
+                value: d.count,
+                unit: 'sessions',
+                color: 'var(--info)',
+              }))}
+            />
+            <HorizontalBreakdownCard
+              title="Session Outcomes (Successful vs Failed)"
+              items={
+                trends?.outcomeBreakdown
+                  ? [
+                      { label: 'Completed', value: trends.outcomeBreakdown.completed, unit: 'sessions', color: 'var(--success)' },
+                      { label: 'Interrupted', value: trends.outcomeBreakdown.interrupted, unit: 'sessions', color: 'var(--warning)' },
+                      { label: 'Failed / Aborted', value: trends.outcomeBreakdown.failed, unit: 'sessions', color: 'var(--danger)' },
+                      { label: 'Active', value: trends.outcomeBreakdown.active, unit: 'sessions', color: 'var(--accent)' },
+                    ]
+                  : []
+              }
+            />
+          </div>
+
+          {(trends?.batteryThresholdActivity?.length ?? 0) > 0 ? (
+            <InteractiveBarChart
+              title="Battery Threshold Activity (Max Recorded SoC %)"
+              subtitle="Only rendered when valid OS battery telemetry was recorded with sessions."
+              unit="%"
+              data={(trends?.batteryThresholdActivity ?? []).map((b) => ({
+                label: b.bucket,
+                value: b.maxEndPercent ?? b.minStartPercent ?? 0,
+                secondaryLabel: `min ${b.minStartPercent ?? '—'}% / max ${b.maxEndPercent ?? '—'}%`,
+              }))}
+            />
+          ) : (
+            <div className="card">
+              <h3 className="card-title">Battery Threshold Activity</h3>
+              <p className="card-subtitle">Not enough verified battery telemetry linked to sessions in this range.</p>
+            </div>
+          )}
+
+          {deviceStats?.deviceComparisonRows && (
+            <div className="card table-wrap">
+              <h2 className="card-title" style={{ marginBottom: 10 }}>Device-Wise Comparison</h2>
+              {deviceStats.deviceComparisonRows.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>No registered devices found.</p>
+              ) : (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Device</th>
+                      <th>Room</th>
+                      <th>Sessions</th>
+                      <th>Total Duration</th>
+                      <th>Avg Duration</th>
+                      <th>Measured Energy</th>
+                      <th>Est. Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deviceStats.deviceComparisonRows.map((row) => (
+                      <tr key={row.deviceId}>
+                        <td><strong>{row.deviceName}</strong></td>
+                        <td>{row.roomName ?? '—'}</td>
+                        <td>{row.sessionsCount}</td>
+                        <td>{formatMinutes(row.totalDurationSeconds)}</td>
+                        <td>{formatMinutes(row.averageDurationSeconds)}</td>
+                        <td>
+                          {row.measuredEnergyWh !== null
+                            ? `${row.measuredEnergyWh.toFixed(2)} Wh`
+                            : 'Unavailable'}
+                        </td>
+                        <td>
+                          {row.estimatedCostAmount !== null
+                            ? `${row.estimatedCostCurrency} ${row.estimatedCostAmount.toFixed(2)} (Est.)`
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {automationStats && (
+            <div className="card">
+              <h2 className="card-title" style={{ marginBottom: 10 }}>Automation Analytics</h2>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 13, marginBottom: 12 }}>
+                <span className="badge badge-neutral">Pauses: {automationStats.automationPausesCount ?? 0}</span>
+                <span className="badge badge-neutral">Missed Schedules: {automationStats.missedSchedulesCount ?? 0}</span>
+                <span className="badge badge-warning">Failed Commands: {automationStats.failedCommandsCount ?? 0}</span>
+                <span className="badge badge-warning">Telemetry Interruptions: {automationStats.telemetryInterruptionsCount ?? 0}</span>
+                <span className="badge badge-danger">Safety Overrides: {automationStats.safetyOverridesCount ?? 0}</span>
+              </div>
+              {(automationStats.recentTransitions?.length ?? 0) > 0 && (
+                <div style={{ display: 'grid', gap: 6, fontSize: 12 }}>
+                  {automationStats.recentTransitions!.slice(0, 6).map((t) => (
+                    <div key={t.sessionId} style={{ borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>
+                      <strong>{t.deviceName}</strong> • Mode: <code>{t.triggerMode}</code> • Status:{' '}
+                      <code>{t.sessionStatus}</code>
+                      {t.startTrigger ? ` • Start: ${t.startTrigger}` : ''}
+                      {t.stopReason ? ` • Stop: ${t.stopReason}` : ''}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const SessionDetailPage: React.FC = () => {
+  const { deviceId, sessionId } = useParams<{ deviceId: string; sessionId: string }>();
+  const [detail, setDetail] = useState<ChargingSessionDetailBundle | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    if (!deviceId || !sessionId) return;
+    setLoading(true);
+    setError(null);
+    const res = await webServices.analytics.getSessionDetail(deviceId, sessionId);
+    setLoading(false);
+    if (res.ok) setDetail(res.data);
+    else setError(res.error.message);
+  };
+
+  useEffect(() => {
+    void load();
+  }, [deviceId, sessionId]);
+
+  if (loading) return <AppLoader label="Loading session telemetry & automation details..." />;
+  if (error || !detail) {
+    return <ErrorState message={error ?? 'Session not found.'} onRetry={() => void load()} />;
+  }
+
+  const { session, device, battery, electrical, automation, faults, events } = detail;
+
+  return (
+    <div>
+      <AppHeader
+        title={`Charging Session — ${device?.name ?? session.deviceName}`}
+        subtitle={`Session ID: ${session.id}`}
+        actions={
+          <Link to="/app/history" className="btn btn-outline btn-sm">
+            <ArrowLeft size={14} /> Back to History
+          </Link>
+        }
+      />
+
+      <div className="grid-2" style={{ gap: 20 }}>
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Session Overview</h2>
+          <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+            <div>Status: <strong>{session.sessionStatus.toUpperCase()}</strong></div>
+            <div>Charging Mode: <code>{session.automationMode ?? session.triggerMode}</code></div>
+            <div>Started: {new Date(session.startedAt).toLocaleString()}</div>
+            <div>Ended: {session.stoppedAt ? new Date(session.stoppedAt).toLocaleString() : 'Still active'}</div>
+            <div>Total Duration: <strong>{session.durationSeconds !== null ? formatMinutes(session.durationSeconds) : 'Unavailable'}</strong></div>
+            <div>Start Trigger: {session.startReason ?? 'Controller / Automation'}</div>
+            <div>Stop Reason: {session.stopReason ?? 'N/A'}</div>
+            <div>Controller-Reported State: <strong>{session.actualControllerState ?? device?.relayState ?? 'UNKNOWN'}</strong></div>
+          </div>
+        </div>
+
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Battery Telemetry Information</h2>
+          <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+            <div>
+              Starting Battery %:{' '}
+              <strong>{battery.startPercent !== null ? `${battery.startPercent}%` : 'Missing / Not Reported'}</strong>
+            </div>
+            <div>
+              Ending Battery %:{' '}
+              <strong>{battery.endPercent !== null ? `${battery.endPercent}%` : 'Missing / Not Reported'}</strong>
+            </div>
+            <div>Data Source: {battery.source ?? 'Not recorded'}</div>
+            <div>
+              Telemetry Timestamp:{' '}
+              {battery.recordedAt ? new Date(battery.recordedAt).toLocaleString() : 'Unavailable'}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Electrical Measurements (Hardware Sensor)</h2>
+          <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+            <div>Average Voltage: <strong>{electrical.avgVoltageV !== null ? `${electrical.avgVoltageV} V` : 'Unavailable'}</strong></div>
+            <div>Average Current: <strong>{electrical.avgCurrentA !== null ? `${electrical.avgCurrentA} A` : 'Unavailable'}</strong></div>
+            <div>Average Power: <strong>{electrical.avgPowerW !== null ? `${electrical.avgPowerW} W` : 'Unavailable'}</strong></div>
+            <div>Peak Power: <strong>{electrical.peakPowerW !== null ? `${electrical.peakPowerW} W` : 'Unavailable'}</strong></div>
+            <div>Average Temp: <strong>{electrical.avgTemperatureC !== null ? `${electrical.avgTemperatureC} °C` : 'Unavailable'}</strong></div>
+            <div>
+              Energy Consumption:{' '}
+              <strong>
+                {electrical.measuredEnergyWh !== null ? `${electrical.measuredEnergyWh} Wh` : 'Unavailable'}
+              </strong>{' '}
+              ({electrical.isEstimated ? 'Estimated from trapezoidal V*I integration' : 'Measured'})
+            </div>
+            <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+              Samples: {electrical.sampleCount} • Telemetry Gaps (&gt;300s skipped): {electrical.skippedGapCount}
+            </div>
+            <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>{electrical.methodologyNote}</div>
+          </div>
+        </div>
+
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Automation &amp; Command Audit</h2>
+          <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
+            <div>Triggering Rule: <strong>{automation.triggeringRule ?? 'Not recorded'}</strong></div>
+            <div>
+              Configured Thresholds:{' '}
+              {automation.startThresholdPercent !== null && automation.stopThresholdPercent !== null
+                ? `${automation.startThresholdPercent}% -> ${automation.stopThresholdPercent}%`
+                : 'N/A'}
+            </div>
+            <div>
+              Start Command:{' '}
+              {automation.startCommand
+                ? `${automation.startCommand.status} (Ack: ${automation.startCommand.ackedAt ? new Date(automation.startCommand.ackedAt).toLocaleTimeString() : 'Pending'})`
+                : 'No command linked'}
+            </div>
+            <div>
+              Stop Command:{' '}
+              {automation.stopCommand
+                ? `${automation.stopCommand.status} (Ack: ${automation.stopCommand.ackedAt ? new Date(automation.stopCommand.ackedAt).toLocaleTimeString() : 'Pending'})`
+                : 'No command linked'}
+            </div>
+            <div>Faults During Session: <strong>{faults.length}</strong> • Device Events: <strong>{events.length}</strong></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ReportsAndSettingsPage: React.FC = () => {
+  const { devices } = useDashboard();
+  const defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [reportType, setReportType] = useState<'charging-history' | 'energy-measurements' | 'automation-history' | 'fault-history'>('charging-history');
+  const [exportDeviceId, setExportDeviceId] = useState('');
+  const [downloading, setDownloading] = useState(false);
+
+  const [settings, setSettings] = useState<ReportSettingsDto | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+
+  useEffect(() => {
+    void webServices.analytics.getReportSettings().then((res) => {
+      if (res.ok) setSettings(res.data);
+    });
+  }, []);
+
+  const downloadExport = async (format: 'csv' | 'pdf') => {
+    setDownloading(true);
+    setFeedback(null);
+    const base = import.meta.env.VITE_API_BASE_URL ?? '';
+    const range = resolveAnalyticsDateRange(preset, settings?.reportTimezone || defaultTz, customFrom, customTo);
+    const qs = new URLSearchParams({
+      format,
+      timezone: range.timezone,
+      from: range.fromIso,
+      to: range.toIso,
+    });
+    if (exportDeviceId) qs.set('deviceId', exportDeviceId);
+    const token = getWebAccessToken();
+    const res = await fetch(`${base}/api/reports/${reportType}?${qs.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    setDownloading(false);
+    if (!res.ok) {
+      setFeedback('Unable to export report.');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `smart-switch-${reportType}-${new Date().toISOString().slice(0, 10)}.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div>
+      <AppHeader
+        title="Reports & Electricity Cost Settings"
+        subtitle="Download verified CSV or PDF reports, schedule Brevo summaries, and configure estimated electricity rates."
+        actions={
+          <Link to="/app/analytics" className="btn btn-outline btn-sm">
+            <Zap size={14} /> Analytics Dashboard
+          </Link>
+        }
+      />
+
+      <div className="grid-2" style={{ gap: 20, alignItems: 'start' }}>
+        <div className="card" style={{ display: 'grid', gap: 14 }}>
+          <h2 className="card-title">Download Reports (CSV &amp; PDF)</h2>
+          <div className="field">
+            <label htmlFor="rep-type" className="field-label">Dataset</label>
+            <select
+              id="rep-type"
+              className="select"
+              value={reportType}
+              onChange={(e) =>
+                setReportType(
+                  e.target.value as 'charging-history' | 'energy-measurements' | 'automation-history' | 'fault-history'
+                )
+              }
+            >
+              <option value="charging-history">Charging Sessions &amp; Energy Summary</option>
+              <option value="energy-measurements">Measured Electrical Telemetry (V, I, W)</option>
+              <option value="automation-history">Automation &amp; Command History</option>
+              <option value="fault-history">Hardware Safety Faults</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="rep-device" className="field-label">Device Scope</label>
+            <select id="rep-device" className="select" value={exportDeviceId} onChange={(e) => setExportDeviceId(e.target.value)}>
+              <option value="">All Registered Devices</option>
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="rep-preset" className="field-label">Reporting Period</label>
+            <select
+              id="rep-preset"
+              className="select"
+              value={preset}
+              onChange={(e) => setPreset(e.target.value as AnalyticsDateRangePreset)}
+            >
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          </div>
+          {preset === 'CUSTOM' && (
+            <div className="grid-2">
+              <AppInput label="From" type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+              <AppInput label="To" type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <AppButton size="sm" loading={downloading} icon={<Download size={14} />} onClick={() => void downloadExport('csv')}>
+              Export CSV
+            </AppButton>
+            {reportType !== 'fault-history' && (
+              <AppButton size="sm" variant="outline" loading={downloading} icon={<FileText size={14} />} onClick={() => void downloadExport('pdf')}>
+                Download PDF Report
+              </AppButton>
+            )}
+          </div>
+        </div>
+
+        <div className="card" style={{ display: 'grid', gap: 14 }}>
+          <h2 className="card-title">Scheduled Reports &amp; Cost Estimation</h2>
+          {!settings ? (
+            <AppLoader label="Loading report settings..." />
+          ) : (
+            <>
+              <div className="field">
+                <label htmlFor="sched-freq" className="field-label">Scheduled Email Frequency (Brevo)</label>
+                <select
+                  id="sched-freq"
+                  className="select"
+                  value={settings.reportFrequency}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      reportFrequency: e.target.value as ReportSettingsDto['reportFrequency'],
+                      dailySummaryEnabled: e.target.value === 'daily',
+                      weeklySummaryEnabled: e.target.value === 'weekly',
+                      monthlySummaryEnabled: e.target.value === 'monthly',
+                    })
+                  }
+                >
+                  <option value="none">Disabled</option>
+                  <option value="daily">Daily Summary</option>
+                  <option value="weekly">Weekly Summary</option>
+                  <option value="monthly">Monthly Report</option>
+                </select>
+              </div>
+              <AppInput
+                label="Delivery Email"
+                type="email"
+                value={settings.reportDeliveryEmail ?? ''}
+                onChange={(e) => setSettings({ ...settings, reportDeliveryEmail: e.target.value || null })}
+              />
+              <AppInput
+                label="Preferred Timezone (IANA)"
+                value={settings.reportTimezone}
+                onChange={(e) => setSettings({ ...settings, reportTimezone: e.target.value })}
+              />
+              <div className="grid-2">
+                <AppInput
+                  label="Electricity Rate per kWh (Optional)"
+                  type="number"
+                  step="0.001"
+                  min={0}
+                  value={settings.electricityRatePerKwh ?? ''}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      electricityRatePerKwh: e.target.value === '' ? null : Number(e.target.value),
+                    })
+                  }
+                />
+                <AppInput
+                  label="Currency Code"
+                  value={settings.electricityCurrency}
+                  onChange={(e) => setSettings({ ...settings, electricityCurrency: e.target.value.toUpperCase() })}
+                />
+              </div>
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
+                Cost = Estimated Energy (kWh) × Rate. Clearly labeled as estimated and never presented
+                as an official utility bill.
+              </p>
+
+              {feedback && <p style={{ margin: 0, fontSize: 13, color: 'var(--info)' }}>{feedback}</p>}
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <AppButton
+                  size="sm"
+                  loading={savingSettings}
+                  onClick={async () => {
+                    setSavingSettings(true);
+                    const res = await webServices.analytics.updateReportSettings(settings);
+                    setSavingSettings(false);
+                    if (res.ok) {
+                      setSettings(res.data);
+                      setFeedback('Report & cost settings saved.');
+                    } else {
+                      setFeedback(res.error.message);
+                    }
+                  }}
+                >
+                  Save Settings
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="outline"
+                  loading={sendingEmail}
+                  icon={<Mail size={14} />}
+                  onClick={async () => {
+                    setSendingEmail(true);
+                    const period =
+                      settings.reportFrequency === 'daily' || settings.reportFrequency === 'weekly'
+                        ? settings.reportFrequency
+                        : 'monthly';
+                    const res = await webServices.analytics.triggerScheduledReport({
+                      period,
+                      deviceId: settings.reportDeviceId,
+                    });
+                    setSendingEmail(false);
+                    setFeedback(res.ok ? `Triggered ${period} report via Brevo.` : res.error.message);
+                  }}
+                >
+                  Send Scheduled Summary Now
+                </AppButton>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
