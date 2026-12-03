@@ -1,4 +1,5 @@
 import type {
+  AdminEmailMonitoringResponse,
   AnalyticsOverviewSummary,
   ApiResult,
   AuthSession,
@@ -14,6 +15,7 @@ import type {
   DeviceDetailBundle,
   DeviceFaultDto,
   DeviceHealthSnapshotDto,
+  EmailDeliveryListResponse,
   ForgotPasswordRequest,
   HistoryFilterParams,
   IssueCommandRequest,
@@ -28,6 +30,7 @@ import type {
   RegisterRequest,
   ResetPasswordRequest,
   SecuritySessionInfo,
+  TestEmailResponse,
   UpdateProfileRequest,
   UpdateRuleRequest,
 } from '../api/contracts';
@@ -330,6 +333,34 @@ export function createNotificationService(http: SmartSwitchHttpClient) {
       http.request<NotificationPreferences>('/api/notification-preferences', {
         method: 'PUT',
         body: prefs,
+        signal,
+      }),
+
+    sendTestEmail: (signal?: AbortSignal): Promise<ApiResult<TestEmailResponse>> =>
+      http.request<TestEmailResponse>('/api/notifications/test-email', {
+        method: 'POST',
+        signal,
+      }),
+
+    listEmailDeliveries: (signal?: AbortSignal): Promise<ApiResult<EmailDeliveryListResponse>> =>
+      http.request<EmailDeliveryListResponse>('/api/notifications/email-deliveries', { signal }),
+
+    triggerSummaryEmail: (
+      payload: { period?: 'daily' | 'monthly'; deviceId?: string | null },
+      signal?: AbortSignal
+    ): Promise<ApiResult<unknown>> =>
+      http.request('/api/notifications/summaries/trigger', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getAdminEmailMonitoring: (signal?: AbortSignal): Promise<ApiResult<AdminEmailMonitoringResponse>> =>
+      http.request<AdminEmailMonitoringResponse>('/api/admin/email-monitoring', { signal }),
+
+    retryFailedEmails: (signal?: AbortSignal): Promise<ApiResult<{ retried: number }>> =>
+      http.request<{ retried: number }>('/api/admin/email-monitoring/retry', {
+        method: 'POST',
         signal,
       }),
 

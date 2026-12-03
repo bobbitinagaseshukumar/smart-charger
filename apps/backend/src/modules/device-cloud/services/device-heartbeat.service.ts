@@ -30,6 +30,11 @@ export const deviceHeartbeatService = {
     const nowIso = new Date(nowMs).toISOString();
     const { device } = record;
     const connectionStatus = parsed.cloud_connected ? 'online' : 'reconnecting';
+    const wasOffline = device.connection_status === 'offline' || device.connection_status === 'reconnecting';
+    const firmwareChanged =
+      Boolean(device.firmware_version) &&
+      Boolean(parsed.firmware_version) &&
+      device.firmware_version !== parsed.firmware_version;
 
     await deviceCloudRepository.updateDeviceHeartbeatState(device.id, {
       connection_status: connectionStatus,
@@ -40,6 +45,39 @@ export const deviceHeartbeatService = {
     });
 
     if (device.owner_id) {
+      if (wasOffline && connectionStatus === 'online') {
+        await notificationDispatcherService
+          .dispatch({
+            userId: device.owner_id,
+            deviceId: device.id,
+            deviceIdentifier: device.device_identifier,
+            eventType: 'device_recovery_reconnected',
+            sourceEventId: `reconnect_${device.id}_${nowIso}`,
+            metadata: {
+              connectionStatus: 'Online',
+              lastSeenAt: nowIso,
+              resolvedAutomatically: true,
+            },
+          })
+          .catch(() => undefined);
+      }
+
+      if (firmwareChanged) {
+        await notificationDispatcherService
+          .dispatch({
+            userId: device.owner_id,
+            deviceId: device.id,
+            deviceIdentifier: device.device_identifier,
+            eventType: 'firmware_update_completed',
+            sourceEventId: `fw_${device.id}_${parsed.firmware_version}`,
+            metadata: {
+              firmwareVersion: parsed.firmware_version,
+              reason: `Controller updated from ${device.firmware_version} to ${parsed.firmware_version}.`,
+            },
+          })
+          .catch(() => undefined);
+      }
+
       websocketGateway.emitToUser(device.owner_id, {
         type: 'device.status.updated',
         deviceId: device.id,
@@ -86,12 +124,19 @@ export const deviceHeartbeatService = {
           nowIso: offlineIso,
         });
         if (dev.owner_id) {
+          const offlineDurationMs = Number.isFinite(lastSeenMs) ? nowMs - lastSeenMs : 0;
+          const isExtended = offlineDurationMs >= 30 * 60 * 1000;
           await notificationDispatcherService
             .dispatch({
               userId: dev.owner_id,
               deviceId: dev.id,
-              eventType: 'device_offline',
+              deviceIdentifier: dev.device_identifier,
+              eventType: isExtended ? 'device_offline_extended' : 'device_offline',
               sourceEventId: `offline_${dev.id}_${dev.last_seen_at ?? offlineIso}`,
+              metadata: {
+                connectionStatus: 'Offline',
+                lastSeenAt: dev.last_seen_at ?? offlineIso,
+              },
             })
             .catch(() => undefined);
         }

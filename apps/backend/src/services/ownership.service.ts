@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from '../config/supabase.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { computeHmacSignature, hashSecret, timingSafeCompareHex } from '../utils/commandId.js';
+import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const ownershipService = {
@@ -145,6 +146,32 @@ export const ownershipService = {
       metadata: { new_owner_id: targetProfile.id },
     });
 
+    const transferMeta = {
+      previousOwnerEmail: auth.email ?? 'previous owner',
+      newOwnerEmail: targetProfile.email as string,
+      reason: 'Hardware-authorized ownership transfer completed with credential rotation.',
+    };
+    await Promise.all([
+      notificationDispatcherService.dispatch({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        deviceName: (device.device_name as string | null) ?? null,
+        deviceIdentifier: device.device_identifier as string,
+        eventType: 'device_ownership_changed',
+        sourceEventId: `own_xfer_prev_${device.id}_${Date.now()}`,
+        metadata: transferMeta,
+      }),
+      notificationDispatcherService.dispatch({
+        userId: targetProfile.id as string,
+        deviceId: device.id as string,
+        deviceName: (device.device_name as string | null) ?? null,
+        deviceIdentifier: device.device_identifier as string,
+        eventType: 'device_ownership_changed',
+        sourceEventId: `own_xfer_new_${device.id}_${Date.now()}`,
+        metadata: transferMeta,
+      }),
+    ]).catch(() => undefined);
+
     return {
       transferred: true,
       device: updatedDevice,
@@ -207,6 +234,17 @@ export const ownershipService = {
       result: 'success',
       metadata: { device_identifier: device.device_identifier },
     });
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        deviceIdentifier: device.device_identifier as string,
+        eventType: 'account_security_warning',
+        sourceEventId: `own_revoke_${device.id}_${Date.now()}`,
+        message: 'Cloud device access and internal credentials were revoked; device is now offline and unclaimed.',
+      })
+      .catch(() => undefined);
 
     return {
       revoked: true,

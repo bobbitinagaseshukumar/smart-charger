@@ -11,6 +11,25 @@ import {
   type FaultSeverity,
   type SupportedHardwareFaultCategory,
 } from '../../monitoring/services/fault-monitor.service.js';
+import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
+import type { NotificationEventType } from '../../notifications/domain/notification.enums.js';
+
+const DEVICE_EVENT_NOTIFICATION_MAP: Record<string, NotificationEventType> = {
+  bluetooth_disconnected: 'bluetooth_disconnected',
+  wifi_disconnected: 'wifi_disconnected',
+  internet_unavailable: 'internet_unavailable',
+  cloud_sync_failed: 'cloud_sync_failed',
+  device_time_sync_failed: 'device_time_sync_failed',
+  device_config_sync_failed: 'device_config_sync_failed',
+  device_resource_warning: 'device_resource_warning',
+  firmware_update_available: 'firmware_update_available',
+  firmware_update_completed: 'firmware_update_completed',
+  firmware_update_failed: 'firmware_update_failed',
+  communication_restored: 'communication_restored',
+  warning_resolved: 'warning_resolved',
+  device_disconnected: 'device_disconnected',
+  device_reconnected: 'device_reconnected',
+};
 
 /**
  * Routes authenticated inbound device messages from either WebSocket (/ws/device)
@@ -87,6 +106,23 @@ export const deviceInboundService = {
         eventPayload: payload,
         occurredAt,
       });
+
+      if (msgType === 'DEVICE_EVENTS' && device.owner_id && payload.event_type) {
+        const mappedEvent = DEVICE_EVENT_NOTIFICATION_MAP[String(payload.event_type).toLowerCase()];
+        if (mappedEvent) {
+          await notificationDispatcherService
+            .dispatch({
+              userId: device.owner_id,
+              deviceId: device.id,
+              deviceIdentifier: device.device_identifier,
+              eventType: mappedEvent,
+              sourceEventId: String(parsed.message_id ?? `${device.id}_${mappedEvent}_${occurredAt}`),
+              message: typeof payload.description === 'string' ? payload.description : undefined,
+              metadata: payload,
+            })
+            .catch(() => undefined);
+        }
+      }
 
       if (msgType === 'DEVICE_FAULTS' && payload.fault_code) {
         const faultCode = String(payload.fault_code);

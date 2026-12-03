@@ -153,10 +153,100 @@ export interface HistoryFilterParams {
   toIso?: string;
 }
 
+export interface PerDeviceEmailPreference {
+  email_enabled?: boolean;
+  charging_events?: boolean;
+  warning_emails?: boolean;
+  critical_alerts?: boolean;
+}
+
 export interface NotificationPreferences {
   categories: Record<NotificationCategory, boolean>;
   pushEnabled: boolean;
   emailAlertsEnabled: boolean;
+  inAppEnabled?: boolean;
+  chargingUpdatesEnabled?: boolean;
+  automationUpdatesEnabled?: boolean;
+  deviceConnectivityEnabled?: boolean;
+  informationalEmails?: boolean;
+  warningEmails?: boolean;
+  accountSecurityEmails?: boolean;
+  dailySummaryEnabled?: boolean;
+  monthlySummaryEnabled?: boolean;
+  devicePreferences?: Record<string, PerDeviceEmailPreference>;
+}
+
+export interface TestEmailResponse {
+  acceptedByBrevo: boolean;
+  status: string;
+  provider: string;
+  providerMessageId: string | null;
+  recipientEmail: string;
+  subject: string;
+  note: string;
+}
+
+export interface EmailDeliveryLogEntry {
+  id: string;
+  notification_id: string | null;
+  channel: string;
+  status: string;
+  attempt_count: number;
+  max_attempts: number;
+  provider_message_id: string | null;
+  provider_name: string | null;
+  provider_status: string | null;
+  recipient_email: string | null;
+  subject: string | null;
+  template_id: string | null;
+  template_version: string | null;
+  priority: string | null;
+  accepted_at: string | null;
+  delivered_at: string | null;
+  bounced_at: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmailDeliveryListResponse {
+  items: EmailDeliveryLogEntry[];
+  page: number;
+  limit: number;
+  total: number | null;
+}
+
+export interface AdminEmailMonitoringResponse {
+  metrics: {
+    totalAttempted: number;
+    acceptedByBrevo: number;
+    deliveredConfirmed: number;
+    bounced: number;
+    rejected: number;
+    failed: number;
+    pendingRetries: number;
+    suppressedCooldown: number;
+    criticalAlertsSent: number;
+  };
+  brevoStatus: {
+    configured: boolean;
+    senderEmail: string;
+    senderVerified: boolean | null;
+    senderName: string;
+    webhookSecretConfigured: boolean;
+  };
+  recentErrors: Array<{
+    id: string;
+    status: string;
+    recipientEmail: string | null;
+    subject: string | null;
+    templateId: string | null;
+    priority: string | null;
+    attemptCount: number;
+    errorMessage: string | null;
+    createdAt: string;
+  }>;
+  emailEventHistory: EmailDeliveryLogEntry[];
 }
 
 export interface SecuritySessionInfo {

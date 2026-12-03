@@ -11,6 +11,7 @@ import {
   mapWifiStatusToPairingState,
   type WifiStatusReport,
 } from '../integrations/provisioning/wifiProvisioning.js';
+import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const pairingService = {
@@ -73,6 +74,17 @@ export const pairingService = {
       .from('devices')
       .update({ provisioning_status: 'PAIRING' })
       .eq('id', device.id);
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        deviceIdentifier: device.device_identifier as string,
+        eventType: 'pairing_request_received',
+        sourceEventId: `pair_req_${session.id}`,
+        metadata: { reason: `Pairing initiated via ${input.pairing_method}.` },
+      })
+      .catch(() => undefined);
 
     return {
       session,
@@ -266,6 +278,15 @@ export const pairingService = {
         result: 'denied',
         metadata: {},
       });
+      await notificationDispatcherService
+        .dispatch({
+          userId: auth.userId,
+          deviceId: session.device_id as string,
+          eventType: 'pairing_failure',
+          sourceEventId: `pair_fail_${session.id}_${Date.now()}`,
+          metadata: { reason: 'Hardware authorization proof verification failed.' },
+        })
+        .catch(() => undefined);
       throw new ApiError(403, 'INVALID_DEVICE_PROOF', 'Hardware authorization proof verification failed.');
     }
 
@@ -305,6 +326,17 @@ export const pairingService = {
       event_type: 'REGISTERED',
       authorized_by_user_id: auth.userId,
     });
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        deviceName: (device.device_name as string | null) ?? null,
+        deviceIdentifier: (device.device_identifier as string | null) ?? null,
+        eventType: 'device_paired',
+        sourceEventId: `pair_done_${session.id}`,
+      })
+      .catch(() => undefined);
 
     return { pairingStatus: 'completed', device };
   },

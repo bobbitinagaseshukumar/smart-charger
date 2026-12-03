@@ -2,6 +2,24 @@ import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import { websocketGateway } from '../../../integrations/websocket/websocket.server.js';
 import { controllerTelemetryPayloadSchema } from '../validators/device-message.validator.js';
 import { deviceCloudRepository } from '../repositories/device-cloud.repository.js';
+import {
+  faultMonitorService,
+  type SupportedHardwareFaultCategory,
+} from '../../monitoring/services/fault-monitor.service.js';
+import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
+
+function mapFaultStateCategory(faultState: string): SupportedHardwareFaultCategory {
+  const f = faultState.toLowerCase();
+  if (f.includes('temp') || f.includes('thermal')) return 'overtemperature';
+  if (f.includes('short')) return 'short_circuit';
+  if (f.includes('overcurrent') || f.includes('current')) return 'overcurrent';
+  if (f.includes('overvolt')) return 'overvoltage';
+  if (f.includes('undervolt') || f.includes('brownout')) return 'undervoltage';
+  if (f.includes('relay') || f.includes('switch')) return 'unexpected_output_state';
+  if (f.includes('sensor')) return 'sensor_failure';
+  if (f.includes('watchdog') || f.includes('shutdown')) return 'watchdog_reset';
+  return 'internal_error';
+}
 
 const ROUTINE_PERSIST_MIN_INTERVAL_MS = 15_000;
 const lastPersistedTelemetryByDevice = new Map<
@@ -87,12 +105,13 @@ export const deviceTelemetryService = {
     }
 
     if (isFault) {
+      const faultCode = parsed.fault_state ?? 'HARDWARE_FAULT';
       await deviceCloudRepository.recordDeviceEvent({
         deviceId: input.deviceId,
         eventType: 'hardware_fault',
         eventSource: 'hardware',
         eventPayload: {
-          faultState: parsed.fault_state ?? 'UNKNOWN_FAULT',
+          faultState: faultCode,
           safetyLocked: parsed.safety_locked,
           temperatureC: parsed.temperature_c,
           voltageV: parsed.output_voltage_v,
@@ -100,6 +119,42 @@ export const deviceTelemetryService = {
         },
         occurredAt: parsed.reported_at,
       });
+
+      await faultMonitorService
+        .reportFault({
+          deviceId: input.deviceId,
+          ownerId: input.ownerId,
+          faultCode,
+          category: mapFaultStateCategory(faultCode),
+          severity: 'critical',
+          source: 'hardware',
+          description: `Hardware controller telemetry reported ${faultCode}.`,
+          chargingDisabled: true,
+          safetyLockActivated: Boolean(parsed.safety_locked),
+          sourceEventId: `tel_fault_${input.deviceId}_${parsed.reported_at}`,
+          detectedAt: parsed.reported_at,
+          temperatureC: parsed.temperature_c,
+          voltageV: parsed.output_voltage_v,
+          currentA: parsed.output_current_a,
+        })
+        .catch(() => undefined);
+    }
+
+    if (input.ownerId && input.rawPayload.internal_resource_warning === true) {
+      await notificationDispatcherService
+        .dispatch({
+          userId: input.ownerId,
+          deviceId: input.deviceId,
+          eventType: 'device_resource_warning',
+          sourceEventId: `res_warn_${input.deviceId}_${parsed.reported_at}`,
+          metadata: {
+            reason:
+              typeof input.rawPayload.resource_warning_detail === 'string'
+                ? input.rawPayload.resource_warning_detail
+                : 'Controller reported internal memory or storage warning.',
+          },
+        })
+        .catch(() => undefined);
     }
 
     if (input.ownerId) {

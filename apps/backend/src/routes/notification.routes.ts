@@ -8,7 +8,14 @@ const notificationIdParam = z.object({
   notificationId: z.string().uuid('Invalid notification UUID.'),
 });
 
-const preferencesSchema = z.object({
+const perDevicePrefSchema = z.object({
+  email_enabled: z.boolean().optional(),
+  charging_events: z.boolean().optional(),
+  warning_emails: z.boolean().optional(),
+  critical_alerts: z.boolean().optional(),
+});
+
+export const preferencesSchema = z.object({
   charging_events: z.boolean().optional(),
   automation_events: z.boolean().optional(),
   device_connectivity: z.boolean().optional(),
@@ -17,6 +24,26 @@ const preferencesSchema = z.object({
   push_enabled: z.boolean().optional(),
   email_alerts_enabled: z.boolean().optional(),
   in_app_enabled: z.boolean().optional(),
+  informational_emails: z.boolean().optional(),
+  warning_emails: z.boolean().optional(),
+  account_security_emails: z.boolean().optional(),
+  daily_summary_enabled: z.boolean().optional(),
+  monthly_summary_enabled: z.boolean().optional(),
+  device_preferences: z.record(perDevicePrefSchema).optional(),
+  // CamelCase frontend aliases
+  pushEnabled: z.boolean().optional(),
+  emailAlertsEnabled: z.boolean().optional(),
+  inAppEnabled: z.boolean().optional(),
+  chargingUpdatesEnabled: z.boolean().optional(),
+  automationUpdatesEnabled: z.boolean().optional(),
+  deviceConnectivityEnabled: z.boolean().optional(),
+  informationalEmails: z.boolean().optional(),
+  warningEmails: z.boolean().optional(),
+  accountSecurityEmails: z.boolean().optional(),
+  dailySummaryEnabled: z.boolean().optional(),
+  monthlySummaryEnabled: z.boolean().optional(),
+  devicePreferences: z.record(perDevicePrefSchema).optional(),
+  categories: z.record(z.boolean()).optional(),
   channel_matrix: z
     .record(
       z.object({
@@ -35,6 +62,11 @@ const pushTokenSchema = z.object({
   deviceLabel: z.string().trim().max(120).optional(),
 });
 
+const summaryTriggerSchema = z.object({
+  period: z.enum(['daily', 'monthly']).optional(),
+  deviceId: z.string().uuid().nullable().optional(),
+});
+
 const router = Router();
 router.use(authenticateUser);
 
@@ -45,6 +77,9 @@ router.patch('/read-all', notificationController.markAllRead);
 router.post('/read-all', notificationController.markAllRead);
 router.get('/preferences', notificationController.getPreferences);
 router.put('/preferences', validateBody(preferencesSchema), notificationController.updatePreferences);
+router.post('/test-email', notificationController.sendTestEmail);
+router.get('/email-deliveries', notificationController.listEmailDeliveries);
+router.post('/summaries/trigger', validateBody(summaryTriggerSchema), notificationController.triggerSummary);
 router.post('/push-tokens', validateBody(pushTokenSchema), notificationController.registerPushToken);
 router.delete('/push-tokens', notificationController.revokePushToken);
 

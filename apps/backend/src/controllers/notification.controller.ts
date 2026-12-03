@@ -49,6 +49,21 @@ export const notificationController = {
     sendSuccess(res, data, 'Notification preferences updated.');
   }),
 
+  sendTestEmail: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.sendTestEmail(req.auth!);
+    sendSuccess(res, data, 'Test email submitted to Brevo.');
+  }),
+
+  listEmailDeliveries: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.listEmailDeliveries(req.auth!, req.query);
+    sendSuccess(res, data, 'Email delivery status retrieved.');
+  }),
+
+  triggerSummary: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.triggerSummaryEmail(req.auth!, req.body ?? {});
+    sendSuccess(res, data, 'Charging summary notification processed.');
+  }),
+
   registerPushToken: asyncHandler(async (req: Request, res: Response) => {
     const data = await notificationService.registerPushToken(req.auth!, req.body);
     sendSuccess(res, data, 'Push device token registered.', 201);

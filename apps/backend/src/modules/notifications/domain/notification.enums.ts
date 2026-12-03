@@ -1,22 +1,38 @@
 export type NotificationDomainCategory =
+  | 'ACCOUNT'
   | 'CHARGING'
   | 'AUTOMATION'
   | 'DEVICE'
   | 'SAFETY_FAULT'
-  | 'SECURITY';
+  | 'SECURITY'
+  | 'MAINTENANCE';
 
 export type NotificationSeverity = 'info' | 'warning' | 'critical';
+
+export type NotificationPriority =
+  | 'CRITICAL'
+  | 'WARNING'
+  | 'IMPORTANT'
+  | 'INFO'
+  | 'SUMMARY';
 
 export type DeliveryChannel = 'in_app' | 'push' | 'email';
 
 export type DeliveryAttemptStatus =
   | 'PENDING'
   | 'SENT'
+  | 'ACCEPTED_BY_BREVO'
+  | 'DELIVERED'
+  | 'BOUNCED'
+  | 'REJECTED'
   | 'FAILED'
   | 'SKIPPED_UNCONFIGURED'
+  | 'SKIPPED_PREFERENCE'
+  | 'SUPPRESSED_COOLDOWN'
   | 'RETRY_EXHAUSTED';
 
 export type NotificationEventType =
+  // Existing core events
   | 'charging_started'
   | 'charging_stopped'
   | 'target_reached'
@@ -47,4 +63,72 @@ export type NotificationEventType =
   | 'unexpected_switch_state'
   | 'device_recovery'
   | 'device_error'
-  | 'security_alert';
+  | 'security_alert'
+  // A. Account and Security Emails
+  | 'welcome_email'
+  | 'account_registration_confirmed'
+  | 'email_verification'
+  | 'password_reset_requested'
+  | 'password_changed'
+  | 'new_login_detected'
+  | 'unrecognized_device_login'
+  | 'account_security_warning'
+  | 'device_ownership_changed'
+  | 'account_deletion_confirmed'
+  // B. Device and Pairing Emails
+  | 'device_paired'
+  | 'pairing_request_received'
+  | 'device_offline_extended'
+  | 'device_registered'
+  | 'device_removed'
+  | 'device_configuration_changed'
+  | 'firmware_update_available'
+  | 'firmware_update_failed'
+  // C. Charging Notifications
+  | 'min_threshold_reached'
+  | 'max_threshold_reached'
+  | 'manual_charging_started'
+  | 'manual_charging_stopped'
+  | 'scheduled_charging_started'
+  | 'scheduled_charging_completed'
+  | 'charging_duration_completed'
+  | 'charging_session_summary'
+  // D. Warning Emails
+  | 'battery_telemetry_unavailable'
+  | 'battery_telemetry_stale'
+  | 'battery_telemetry_sync_failed'
+  | 'device_communication_interrupted'
+  | 'bluetooth_disconnected'
+  | 'wifi_disconnected'
+  | 'internet_unavailable'
+  | 'cloud_sync_failed'
+  | 'charging_automation_paused'
+  | 'charging_schedule_missed'
+  | 'charging_command_unacknowledged'
+  | 'charging_state_unverified'
+  | 'device_config_sync_failed'
+  | 'device_time_sync_failed'
+  | 'device_resource_warning'
+  // E. Critical Safety Alerts
+  | 'overtemperature_detected'
+  | 'overcurrent_detected'
+  | 'overvoltage_detected'
+  | 'undervoltage_detected'
+  | 'short_circuit_protection_activated'
+  | 'hardware_protection_activated'
+  | 'relay_fault_detected'
+  | 'abnormal_electrical_measurement'
+  | 'controller_safety_shutdown'
+  | 'critical_hardware_fault'
+  // F. Recovery and Maintenance Emails
+  | 'device_recovery_reconnected'
+  | 'communication_restored'
+  | 'automation_resumed'
+  | 'warning_resolved'
+  | 'safety_fault_cleared'
+  | 'firmware_update_completed'
+  | 'scheduled_maintenance_reminder'
+  | 'device_health_report'
+  | 'monthly_charging_report'
+  // Diagnostic
+  | 'test_email';

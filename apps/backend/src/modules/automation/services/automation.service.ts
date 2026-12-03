@@ -17,6 +17,7 @@ import { automationRepository, type ConfigurationRow } from '../repositories/aut
 import { configurationVersionService } from './configuration-version.service.js';
 import { automationSyncService } from './automation-sync.service.js';
 import { SupabaseBatteryTelemetryService } from './battery-telemetry.service.js';
+import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
 
 export const automationEngineService = {
   async getAutomationBundle(auth: AuthenticatedUserContext, deviceId: string) {
@@ -86,6 +87,24 @@ export const automationEngineService = {
       schedules,
     });
 
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId,
+        deviceName: device.device_name,
+        deviceIdentifier: device.device_identifier,
+        eventType:
+          input.charging_mode === AutomationMode.MANUAL_OFF
+            ? 'automation_disabled'
+            : 'automation_enabled',
+        sourceEventId: `auto_cfg_${configuration.id}_v${configuration.configuration_version}`,
+        metadata: {
+          chargingMode: input.charging_mode,
+          reason: `Thresholds ${input.start_percentage}%-${input.stop_percentage}% (${input.charging_mode}).`,
+        },
+      })
+      .catch(() => undefined);
+
     return {
       configuration,
       deduplicated,
@@ -102,6 +121,29 @@ export const automationEngineService = {
 
     const ctx = this.buildContext(device, config, schedules, latestTelemetry);
     const evaluation = evaluateDeviceAutomation(ctx);
+    const classifiedTelemetry = telemetrySvc.classifyReading(latestTelemetry);
+
+    if (
+      classifiedTelemetry.freshness === 'STALE' ||
+      classifiedTelemetry.freshness === 'UNAVAILABLE'
+    ) {
+      await notificationDispatcherService
+        .dispatch({
+          userId: auth.userId,
+          deviceId,
+          deviceName: device.device_name,
+          deviceIdentifier: device.device_identifier,
+          eventType:
+            classifiedTelemetry.freshness === 'STALE'
+              ? 'battery_telemetry_stale'
+              : 'battery_telemetry_unavailable',
+          sourceEventId: `tel_warn_${deviceId}_${classifiedTelemetry.freshness}_${Math.floor(Date.now() / 900000)}`,
+          metadata: {
+            reason: classifiedTelemetry.reason,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     const admin = createSupabaseAdminClient();
     if (config) {

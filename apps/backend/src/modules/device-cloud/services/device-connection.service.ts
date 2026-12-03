@@ -1,16 +1,14 @@
 import { websocketGateway } from '../../../integrations/websocket/websocket.server.js';
 import { deviceCloudRepository } from '../repositories/device-cloud.repository.js';
+import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
 import type { DeviceCloudConnectionStatus } from '../domain/device-status.types.js';
 
-/**
- * Manages persisted and realtime device connectivity state transitions without
- * ever emitting online status before verified device authentication/activity.
- */
 export const deviceConnectionService = {
   async markConnected(input: {
     deviceId: string;
     ownerId: string | null;
     connectionType?: 'wifi' | 'ble' | 'both';
+    wasDisconnected?: boolean;
     nowIso?: string;
   }) {
     const nowIso = input.nowIso ?? new Date().toISOString();
@@ -39,6 +37,19 @@ export const deviceConnectionService = {
         },
         timestamp: nowIso,
       });
+
+      await notificationDispatcherService
+        .dispatch({
+          userId: input.ownerId,
+          deviceId: input.deviceId,
+          eventType: input.wasDisconnected ? 'device_recovery_reconnected' : 'device_connected',
+          sourceEventId: `conn_${input.deviceId}_${nowIso}`,
+          metadata: {
+            connectionStatus: 'Online',
+            ...(input.wasDisconnected ? { resolvedAutomatically: true } : {}),
+          },
+        })
+        .catch(() => undefined);
     }
   },
 

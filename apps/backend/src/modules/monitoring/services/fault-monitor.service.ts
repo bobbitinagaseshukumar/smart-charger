@@ -32,19 +32,22 @@ export interface RecordFaultInput {
   safetyLockActivated: boolean;
   sourceEventId: string;
   detectedAt?: string;
+  temperatureC?: number | null;
+  voltageV?: number | null;
+  currentA?: number | null;
 }
 
 const FAULT_NOTIFICATION_MAP: Record<SupportedHardwareFaultCategory, NotificationEventType> = {
-  overtemperature: 'overtemperature_warning',
-  overcurrent: 'output_protection_disabled',
-  overvoltage: 'output_protection_disabled',
-  undervoltage: 'output_protection_disabled',
-  short_circuit: 'output_protection_disabled',
-  communication_failure: 'device_offline',
-  unexpected_output_state: 'unexpected_switch_state',
-  sensor_failure: 'controller_fault',
-  watchdog_reset: 'controller_fault',
-  internal_error: 'controller_fault',
+  overtemperature: 'overtemperature_detected',
+  overcurrent: 'overcurrent_detected',
+  overvoltage: 'overvoltage_detected',
+  undervoltage: 'undervoltage_detected',
+  short_circuit: 'short_circuit_protection_activated',
+  communication_failure: 'device_communication_interrupted',
+  unexpected_output_state: 'relay_fault_detected',
+  sensor_failure: 'abnormal_electrical_measurement',
+  watchdog_reset: 'controller_safety_shutdown',
+  internal_error: 'critical_hardware_fault',
 };
 
 /**
@@ -103,7 +106,25 @@ export const faultMonitorService = {
         eventType: notifType,
         sourceEventId: `fault_${inserted.id}`,
         message: input.description,
-        metadata: { faultCode: input.faultCode, category: input.category, severity: input.severity },
+        metadata: {
+          faultCode: input.faultCode,
+          category: input.category,
+          severity: input.severity,
+          safetyStatus: input.safetyLockActivated
+            ? 'Safety Lock Engaged (Output OFF)'
+            : input.chargingDisabled
+            ? 'Protection Cutoff (Output OFF)'
+            : 'Fault Reported',
+          ...(input.temperatureC !== null && input.temperatureC !== undefined
+            ? { temperatureC: input.temperatureC }
+            : {}),
+          ...(input.voltageV !== null && input.voltageV !== undefined
+            ? { voltageV: input.voltageV }
+            : {}),
+          ...(input.currentA !== null && input.currentA !== undefined
+            ? { currentA: input.currentA }
+            : {}),
+        },
       });
     }
 
@@ -145,7 +166,12 @@ export const faultMonitorService = {
         deviceName: input.deviceName,
         eventType: 'device_recovery',
         sourceEventId: `fault_recover_${activeFault.id}_${input.sourceEventId}`,
-        metadata: { faultCode: input.faultCode, recoveredAt },
+        metadata: {
+          originalFaultCode: activeFault.fault_code,
+          faultCode: input.faultCode,
+          recoveredAt,
+          resolvedAutomatically: true,
+        },
       });
     }
 

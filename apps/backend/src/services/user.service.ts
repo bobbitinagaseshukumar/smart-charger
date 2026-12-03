@@ -1,5 +1,7 @@
 import { createSupabaseAdminClient } from '../config/supabase.js';
 import { ApiError } from '../utils/ApiError.js';
+import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
+import { emailChannel } from '../modules/notifications/channels/email.channel.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const userService = {
@@ -52,6 +54,13 @@ export const userService = {
     if (error) {
       throw new ApiError(400, 'PASSWORD_CHANGE_FAILED', error.message);
     }
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        eventType: 'password_changed',
+        sourceEventId: `pw_chg_${auth.userId}_${Date.now()}`,
+      })
+      .catch(() => undefined);
     return { message: 'Password updated successfully.' };
   },
 
@@ -104,6 +113,11 @@ export const userService = {
    */
   async deleteAccount(auth: AuthenticatedUserContext) {
     const admin = createSupabaseAdminClient();
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('email, full_name, timezone')
+      .eq('id', auth.userId)
+      .maybeSingle();
 
     await admin
       .from('devices')
@@ -127,6 +141,20 @@ export const userService = {
     const { error } = await admin.auth.admin.deleteUser(auth.userId);
     if (error) {
       throw new ApiError(500, 'ACCOUNT_DELETION_FAILED', 'Unable to delete account.');
+    }
+
+    const emailToNotify = (profile?.email as string | null) ?? auth.email;
+    if (emailToNotify) {
+      await emailChannel
+        .sendDirectTransactional({
+          recipientEmail: emailToNotify,
+          userName: (profile?.full_name as string | null) ?? null,
+          timezone: (profile?.timezone as string | null) ?? 'UTC',
+          eventType: 'account_deletion_confirmed',
+          sourceEventId: `acct_del_${auth.userId}`,
+          persistAttempt: false,
+        })
+        .catch(() => undefined);
     }
 
     return { deleted: true };

@@ -142,6 +142,16 @@ export const chargingService = {
           error_message: 'Device is offline; POWER_ON aborted by offline safety policy.',
         })
         .eq('id', commandRow.id);
+      await notificationDispatcherService
+        .dispatch({
+          userId: auth.userId,
+          deviceId: device.id as string,
+          deviceIdentifier: device.device_identifier as string,
+          eventType: 'charging_command_unacknowledged',
+          sourceEventId: `cmd_unack_${cmdIdentifier}`,
+          metadata: { reason: `Command ${input.commandType} aborted because device is offline.` },
+        })
+        .catch(() => undefined);
     }
 
     return {
@@ -206,6 +216,19 @@ export const chargingService = {
       payload: { configuration: data },
       timestamp: new Date().toISOString(),
     });
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId,
+        eventType: 'device_configuration_changed',
+        sourceEventId: `cfg_upd_${deviceId}_${Date.now()}`,
+        metadata: {
+          chargingMode: input.charging_mode,
+          reason: `Thresholds ${input.start_percentage}%-${input.stop_percentage}%, mode ${input.charging_mode}`,
+        },
+      })
+      .catch(() => undefined);
 
     return data;
   },

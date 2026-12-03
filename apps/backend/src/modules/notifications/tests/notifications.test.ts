@@ -32,6 +32,12 @@ vi.mock('../../../config/env.js', () => ({
     BREVO_API_KEY: state.brevoApiKey,
     BREVO_SENDER_EMAIL: state.brevoSenderEmail,
     BREVO_SENDER_NAME: 'SMART SWITCH',
+    BREVO_WEBHOOK_SECRET: '',
+    APP_WEB_URL: 'https://app.smartswitch.example.com',
+    SUPPORT_EMAIL: 'support@smartswitch.example.com',
+    ADMIN_USER_EMAILS: '',
+    EMAIL_ALERT_COOLDOWN_SECONDS: 900,
+    EMAIL_MAX_RETRIES: 3,
     EMAIL_ALERT_WEBHOOK_URL: '',
   }),
 }));
@@ -274,7 +280,7 @@ describe('Notifications Module (Simulated Channel & DB Fixtures)', () => {
     });
 
     const emailAttempt = out.deliveries.find((d) => d.channel === 'email');
-    expect(emailAttempt?.status).toBe('SENT');
+    expect(emailAttempt?.status).toBe('ACCEPTED_BY_BREVO');
     expect(emailAttempt?.providerMessageId).toBe('<brevo-msg-123@smtp-relay.mailin.fr>');
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.brevo.com/v3/smtp/email',

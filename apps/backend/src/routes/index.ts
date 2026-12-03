@@ -14,12 +14,15 @@ import chargingRoutes from './charging.routes.js';
 import automationRuleRouter, { deviceAutomationRouter } from './automation.routes.js';
 import scheduleItemRouter, { deviceScheduleRouter } from './schedule.routes.js';
 import historyRoutes from './history.routes.js';
-import notificationRoutes from './notification.routes.js';
+import notificationRoutes, { preferencesSchema } from './notification.routes.js';
 import telemetryRoutes from './telemetry.routes.js';
 import { analyticsRouter, globalHistoryRouter, reportsRouter } from './analytics.routes.js';
+import webhookRoutes from './webhook.routes.js';
+import adminRoutes from './admin.routes.js';
 import { notificationController } from '../controllers/notification.controller.js';
 import { dashboardOverviewService } from '../services/dashboard-overview.service.js';
 import { authenticateUser } from '../middleware/authenticate.js';
+import { validateBody } from '../middleware/validate.js';
 
 const router = Router();
 
@@ -74,7 +77,14 @@ router.use('/devices/:deviceId', historyRoutes);
 router.use('/devices/:deviceId/telemetry', telemetryRoutes);
 router.use('/notifications', notificationRoutes);
 router.get('/notification-preferences', authenticateUser, notificationController.getPreferences);
-router.put('/notification-preferences', authenticateUser, notificationController.updatePreferences);
+router.put(
+  '/notification-preferences',
+  authenticateUser,
+  validateBody(preferencesSchema),
+  notificationController.updatePreferences
+);
+router.use('/webhooks', webhookRoutes);
+router.use('/admin', adminRoutes);
 router.use('/history', globalHistoryRouter);
 router.use('/analytics', analyticsRouter);
 router.use('/reports', reportsRouter);

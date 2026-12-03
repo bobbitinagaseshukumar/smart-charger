@@ -79,12 +79,26 @@ export const chargingSessionService = {
         .single();
 
       if (created) {
+        const startEventType =
+          input.triggerMode === 'manual'
+            ? 'manual_charging_started'
+            : input.triggerMode === 'scheduled'
+            ? 'scheduled_charging_started'
+            : input.triggerLabel === 'min_threshold_reached'
+            ? 'min_threshold_reached'
+            : 'charging_started';
+
         await notificationDispatcherService.dispatch({
           userId: input.ownerId,
           deviceId: input.deviceId,
           deviceName: input.deviceName,
-          eventType: 'charging_started',
+          eventType: startEventType,
           sourceEventId: `session_start_${input.sourceEventId}`,
+          metadata: {
+            batteryPercentage: input.batteryPercentage ?? null,
+            chargingMode: input.automationMode ?? input.triggerMode ?? 'Automatic',
+            reason: input.triggerLabel ?? 'Confirmed by Smart Switch controller',
+          },
         });
       }
 
@@ -144,10 +158,16 @@ export const chargingSessionService = {
         resolvedStopReason === 'target_reached'
           ? 'target_reached'
           : resolvedStopReason === 'duration_elapsed'
-          ? 'duration_expired'
+          ? 'charging_duration_completed'
+          : resolvedStopReason === 'schedule_ended'
+          ? 'scheduled_charging_completed'
           : isInterrupted
           ? 'charging_interrupted'
+          : input.triggerMode === 'manual'
+          ? 'manual_charging_stopped'
           : 'charging_stopped';
+
+      const durationMinutes = Math.round(durationSeconds / 60);
 
       await notificationDispatcherService.dispatch({
         userId: input.ownerId,
@@ -155,6 +175,13 @@ export const chargingSessionService = {
         deviceName: input.deviceName,
         eventType,
         sourceEventId: `session_stop_${input.sourceEventId}`,
+        metadata: {
+          batteryPercentage: input.batteryPercentage ?? null,
+          durationMinutes,
+          estimatedEnergyWh: input.estimatedEnergyWh ?? null,
+          chargingMode: input.automationMode ?? input.triggerMode ?? 'Automatic',
+          reason: resolvedStopReason.replace(/_/g, ' '),
+        },
       });
     }
 

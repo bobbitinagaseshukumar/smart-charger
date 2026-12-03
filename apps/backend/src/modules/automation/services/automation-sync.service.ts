@@ -12,6 +12,7 @@ import {
 } from '../interfaces/controller-automation.interface.js';
 import type { ConfigurationRow } from '../repositories/automation.repository.js';
 import type { ScheduleDefinition } from '../domain/automation.types.js';
+import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
 
 export const automationSyncService = {
   buildControllerPayload(input: {
@@ -174,6 +175,32 @@ export const automationSyncService = {
         },
         timestamp: nowIso,
       });
+
+      if (!isSynchronized) {
+        await notificationDispatcherService
+          .dispatch({
+            userId: device.owner_id as string,
+            deviceId: device.id as string,
+            deviceIdentifier: ack.device_identifier,
+            eventType: 'device_config_sync_failed',
+            sourceEventId: `sync_fail_${device.id}_v${ack.applied_configuration_version}_${Date.now()}`,
+            metadata: {
+              reason: `Controller status ${ack.execution_status} at applied version v${ack.applied_configuration_version} (expected v${activeConfig.configuration_version}).`,
+            },
+          })
+          .catch(() => undefined);
+      } else if (activeConfig.sync_status === SyncStatus.CONFLICT || activeConfig.sync_status === SyncStatus.FAILED) {
+        await notificationDispatcherService
+          .dispatch({
+            userId: device.owner_id as string,
+            deviceId: device.id as string,
+            deviceIdentifier: ack.device_identifier,
+            eventType: 'automation_resumed',
+            sourceEventId: `sync_ok_${device.id}_v${ack.applied_configuration_version}`,
+            metadata: { resolvedAutomatically: true },
+          })
+          .catch(() => undefined);
+      }
     }
   },
 };

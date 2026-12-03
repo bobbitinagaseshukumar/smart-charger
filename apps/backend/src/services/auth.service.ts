@@ -6,6 +6,7 @@ import {
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { verifyFirebaseIdToken } from '../utils/firebaseTokenVerifier.js';
+import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const authService = {
@@ -22,6 +23,15 @@ export const authService = {
     if (error || !data.session || !data.user) {
       throw new ApiError(401, 'UNAUTHORIZED', error?.message ?? 'Invalid email or password.');
     }
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: data.user.id,
+        eventType: 'new_login_detected',
+        sourceEventId: `login_${data.user.id}_${Date.now()}`,
+        metadata: { clientSummary: 'Email & password sign-in' },
+      })
+      .catch(() => undefined);
 
     return {
       accessToken: data.session.access_token,
@@ -95,6 +105,15 @@ export const authService = {
       throw new ApiError(401, 'GOOGLE_SESSION_FAILED', 'Unable to verify Google login session.');
     }
 
+    await notificationDispatcherService
+      .dispatch({
+        userId: verified.user.id,
+        eventType: 'new_login_detected',
+        sourceEventId: `google_login_${verified.user.id}_${Date.now()}`,
+        metadata: { clientSummary: 'Google Sign-In (Firebase OAuth)' },
+      })
+      .catch(() => undefined);
+
     return {
       accessToken: verified.session.access_token,
       refreshToken: verified.session.refresh_token,
@@ -131,6 +150,16 @@ export const authService = {
     }
 
     const requiresEmailVerification = !data.session;
+    if (data.user?.id) {
+      await notificationDispatcherService
+        .dispatch({
+          userId: data.user.id,
+          eventType: requiresEmailVerification ? 'email_verification' : 'welcome_email',
+          sourceEventId: `register_${data.user.id}`,
+          metadata: { reason: 'New Smart Switch account registration.' },
+        })
+        .catch(() => undefined);
+    }
     return {
       message: requiresEmailVerification
         ? 'Account created. Please check your email to verify your address.'
@@ -156,6 +185,13 @@ export const authService = {
     if (error) {
       throw new ApiError(400, 'PASSWORD_RESET_FAILED', error.message);
     }
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        eventType: 'password_changed',
+        sourceEventId: `pw_reset_${auth.userId}_${Date.now()}`,
+      })
+      .catch(() => undefined);
     return { message: 'Password updated successfully.' };
   },
 
@@ -213,6 +249,23 @@ export const authService = {
     const { error } = await client.auth.resetPasswordForEmail(email);
     if (error) {
       throw new ApiError(400, 'PASSWORD_RECOVERY_FAILED', 'Unable to initiate password recovery.');
+    }
+    try {
+      const admin = createSupabaseAdminClient();
+      const { data: profile } = await admin
+        .from('profiles')
+        .select('id')
+        .eq('email', email.trim())
+        .maybeSingle();
+      if (profile?.id) {
+        await notificationDispatcherService.dispatch({
+          userId: profile.id as string,
+          eventType: 'password_reset_requested',
+          sourceEventId: `pw_req_${profile.id}_${Date.now()}`,
+        });
+      }
+    } catch {
+      // Never disclose whether account exists on password recovery errors
     }
     return {
       message: 'If an account matches that email address, recovery instructions have been sent.',

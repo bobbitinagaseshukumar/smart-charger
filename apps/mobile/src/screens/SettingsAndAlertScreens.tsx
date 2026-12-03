@@ -70,15 +70,32 @@ export const NotificationsScreen: React.FC = () => {
 };
 
 export const NotificationSettingsScreen: React.FC = () => {
-  const { palette } = useMobileApp();
+  const { palette, devices } = useMobileApp();
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [testEmailStatus, setTestEmailStatus] = useState<string | null>(null);
+  const [sendingTest, setSendingTest] = useState(false);
 
   useEffect(() => {
     void mobileServices.notification.getPreferences().then((res) => {
       if (res.ok) setPrefs(res.data);
     });
   }, []);
+
+  const updateDevicePref = (deviceId: string, enabled: boolean) => {
+    if (!prefs) return;
+    const current = prefs.devicePreferences ?? {};
+    setPrefs({
+      ...prefs,
+      devicePreferences: {
+        ...current,
+        [deviceId]: {
+          ...(current[deviceId] ?? {}),
+          email_enabled: enabled,
+        },
+      },
+    });
+  };
 
   return (
     <ScrollView
@@ -91,30 +108,134 @@ export const NotificationSettingsScreen: React.FC = () => {
           description="Connect to the SMART SWITCH backend to load and update notification preferences."
         />
       ) : (
-        <AppCard>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-            <Text style={{ color: palette.textPrimary }}>Push Notifications</Text>
-            <Switch
-              value={prefs.pushEnabled}
-              onValueChange={(v) => setPrefs({ ...prefs, pushEnabled: v })}
+        <>
+          <AppCard>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary, marginBottom: 6 }}>
+              Email &amp; Push Notification Settings
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 14 }}>
+              Critical hardware safety faults and mandatory security alerts cannot be silenced.
+            </Text>
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Push Notifications</Text>
+              <Switch
+                value={prefs.pushEnabled}
+                onValueChange={(v) => setPrefs({ ...prefs, pushEnabled: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary, fontWeight: '700' }}>Email Notifications (Brevo)</Text>
+              <Switch
+                value={prefs.emailAlertsEnabled}
+                onValueChange={(v) => setPrefs({ ...prefs, emailAlertsEnabled: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Informational Emails</Text>
+              <Switch
+                value={prefs.informationalEmails ?? true}
+                onValueChange={(v) => setPrefs({ ...prefs, informationalEmails: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Charging Updates</Text>
+              <Switch
+                value={prefs.chargingUpdatesEnabled ?? prefs.categories?.CHARGING_STARTED ?? true}
+                onValueChange={(v) =>
+                  setPrefs({
+                    ...prefs,
+                    chargingUpdatesEnabled: v,
+                    categories: {
+                      ...prefs.categories,
+                      CHARGING_STARTED: v,
+                      CHARGING_STOPPED: v,
+                      TARGET_REACHED: v,
+                    },
+                  })
+                }
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Warning Emails</Text>
+              <Switch
+                value={prefs.warningEmails ?? true}
+                onValueChange={(v) => setPrefs({ ...prefs, warningEmails: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Account &amp; Security Emails</Text>
+              <Switch
+                value={prefs.accountSecurityEmails ?? true}
+                onValueChange={(v) => setPrefs({ ...prefs, accountSecurityEmails: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Daily Charging Summary</Text>
+              <Switch
+                value={prefs.dailySummaryEnabled ?? false}
+                onValueChange={(v) => setPrefs({ ...prefs, dailySummaryEnabled: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}>
+              <Text style={{ color: palette.textPrimary }}>Monthly Charging Report</Text>
+              <Switch
+                value={prefs.monthlySummaryEnabled ?? true}
+                onValueChange={(v) => setPrefs({ ...prefs, monthlySummaryEnabled: v })}
+              />
+            </View>
+
+            {devices.length > 0 && (
+              <View style={{ marginBottom: 14 }}>
+                <Text style={{ fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+                  Per-Device Email Alerts
+                </Text>
+                {devices.map((d) => (
+                  <View key={d.id} style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <Text style={{ color: palette.textSecondary }}>{d.name}</Text>
+                    <Switch
+                      value={prefs.devicePreferences?.[d.id]?.email_enabled ?? true}
+                      onValueChange={(v) => updateDevicePref(d.id, v)}
+                    />
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
+            <AppButton
+              title="Save Notification Preferences"
+              onPress={async () => {
+                const res = await mobileServices.notification.updatePreferences(prefs);
+                setMsg(res.ok ? 'Email preferences saved.' : res.error.message);
+              }}
             />
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}>
-            <Text style={{ color: palette.textPrimary }}>Security Email Alerts</Text>
-            <Switch
-              value={prefs.emailAlertsEnabled}
-              onValueChange={(v) => setPrefs({ ...prefs, emailAlertsEnabled: v })}
-            />
-          </View>
-          {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
-          <AppButton
-            title="Save Notification Preferences"
-            onPress={async () => {
-              const res = await mobileServices.notification.updatePreferences(prefs);
-              setMsg(res.ok ? 'Preferences saved.' : res.error.message);
-            }}
-          />
-        </AppCard>
+
+            <View style={{ marginTop: 12 }}>
+              <AppButton
+                title={sendingTest ? 'Sending Test Email...' : 'Send Test Email'}
+                variant="outline"
+                onPress={async () => {
+                  setSendingTest(true);
+                  setTestEmailStatus(null);
+                  const res = await mobileServices.notification.sendTestEmail();
+                  setSendingTest(false);
+                  if (res.ok) {
+                    setTestEmailStatus(
+                      `Accepted by Brevo (${res.data.status}) -> ${res.data.recipientEmail}` +
+                        (res.data.providerMessageId ? ` [ID: ${res.data.providerMessageId}]` : '')
+                    );
+                  } else {
+                    setTestEmailStatus(`Failed: ${res.error.message}`);
+                  }
+                }}
+              />
+              {testEmailStatus && (
+                <Text style={{ color: palette.info, marginTop: 8, fontSize: 12 }}>{testEmailStatus}</Text>
+              )}
+            </View>
+          </AppCard>
+        </>
       )}
     </ScrollView>
   );

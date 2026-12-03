@@ -28,6 +28,12 @@ const envSchema = z.object({
   BREVO_API_KEY: z.string().default(''),
   BREVO_SENDER_EMAIL: z.string().default(''),
   BREVO_SENDER_NAME: z.string().default('SMART SWITCH'),
+  BREVO_WEBHOOK_SECRET: z.string().default(''),
+  APP_WEB_URL: z.string().default('https://smart-charger.vercel.app'),
+  SUPPORT_EMAIL: z.string().default('support@smartswitch.app'),
+  ADMIN_USER_EMAILS: z.string().default(''),
+  EMAIL_ALERT_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(900),
+  EMAIL_MAX_RETRIES: z.coerce.number().int().min(1).max(10).default(3),
   EMAIL_ALERT_WEBHOOK_URL: z.string().default(''),
   TELEMETRY_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(90),
 });

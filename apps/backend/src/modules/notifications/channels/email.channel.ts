@@ -1,48 +1,34 @@
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
-import { getEnv } from '../../../config/env.js';
+import type { NotificationEventType } from '../domain/notification.enums.js';
 import type { ChannelDispatchResult } from '../domain/notification.types.js';
-
-const BREVO_SEND_EMAIL_URL = 'https://api.brevo.com/v3/smtp/email';
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { brevoEmailService } from '../services/brevo-email.service.js';
+import { emailLayoutService } from '../services/email-layout.service.js';
 
 /**
- * Email alert channel supporting Brevo Transactional Email API v3 (BREVO_API_KEY + BREVO_SENDER_EMAIL)
- * and optional HTTPS relay webhook fallback (EMAIL_ALERT_WEBHOOK_URL).
- * Safely skips without failure when unconfigured so core notifications always persist.
+ * Smart Switch Email Delivery Channel backed by Brevo Transactional API v3.
+ * Renders full responsive HTML + plain-text templates with user timezone formatting,
+ * tracks provider message IDs, and distinguishes acceptance from inbox delivery.
  */
 export const emailChannel = {
   async send(input: {
     userId: string;
     notificationId: string;
+    eventType?: NotificationEventType;
+    deviceId?: string | null;
+    deviceName?: string | null;
+    deviceIdentifier?: string | null;
     title: string;
     message: string;
     severity: string;
     category: string;
+    createdAt?: string;
+    idempotencyKey?: string;
+    metadata?: Record<string, unknown>;
   }): Promise<ChannelDispatchResult> {
-    const env = getEnv();
-    const useBrevo = Boolean(env.BREVO_API_KEY.trim() && env.BREVO_SENDER_EMAIL.trim());
-    const useWebhook = Boolean(env.EMAIL_ALERT_WEBHOOK_URL.trim());
-
-    if (!useBrevo && !useWebhook) {
-      return {
-        channel: 'email',
-        status: 'SKIPPED_UNCONFIGURED',
-        errorMessage: 'Configure BREVO_API_KEY + BREVO_SENDER_EMAIL (or EMAIL_ALERT_WEBHOOK_URL) to enable email alerts.',
-      };
-    }
-
     const admin = createSupabaseAdminClient();
     const { data: profile } = await admin
       .from('profiles')
-      .select('email, full_name')
+      .select('email, full_name, timezone')
       .eq('id', input.userId)
       .maybeSingle();
 
@@ -51,86 +37,155 @@ export const emailChannel = {
         channel: 'email',
         status: 'SKIPPED_UNCONFIGURED',
         errorMessage: 'User has no destination email address.',
+        retryable: false,
       };
     }
 
-    const subject = `[SMART SWITCH] ${input.title}`;
-
-    try {
-      if (useBrevo) {
-        const response = await fetch(BREVO_SEND_EMAIL_URL, {
-          method: 'POST',
-          headers: {
-            'api-key': env.BREVO_API_KEY.trim(),
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            sender: {
-              email: env.BREVO_SENDER_EMAIL.trim(),
-              name: env.BREVO_SENDER_NAME.trim() || 'SMART SWITCH',
-            },
-            to: [
-              {
-                email: profile.email,
-                name: profile.full_name || profile.email,
-              },
-            ],
-            subject,
-            textContent: `${input.message}\n\nCategory: ${input.category}\nSeverity: ${input.severity}`,
-            htmlContent: `<div style="font-family:sans-serif;line-height:1.5"><h3>${escapeHtml(
-              input.title
-            )}</h3><p>${escapeHtml(input.message)}</p><p style="color:#666;font-size:12px">Category: ${escapeHtml(
-              input.category
-            )} | Severity: ${escapeHtml(input.severity)}</p></div>`,
-          }),
-        });
-
-        if (!response.ok) {
-          return {
-            channel: 'email',
-            status: 'FAILED',
-            errorMessage: `Brevo API returned HTTP ${response.status}`,
-          };
+    let resolvedDeviceName = input.deviceName ?? null;
+    let resolvedDeviceIdentifier = input.deviceIdentifier ?? null;
+    if (input.deviceId && (!resolvedDeviceName || !resolvedDeviceIdentifier)) {
+      try {
+        const { data: dev } = await admin
+          .from('devices')
+          .select('device_name, device_identifier')
+          .eq('id', input.deviceId)
+          .maybeSingle();
+        if (dev) {
+          resolvedDeviceName = resolvedDeviceName ?? (dev.device_name as string | null);
+          resolvedDeviceIdentifier = resolvedDeviceIdentifier ?? (dev.device_identifier as string | null);
         }
-
-        const json = (await response.json().catch(() => ({}))) as { messageId?: string };
-        return {
-          channel: 'email',
-          status: 'SENT',
-          providerMessageId: json.messageId,
-        };
+      } catch {
+        // Optional enrichment failure must never block email delivery
       }
-
-      const response = await fetch(env.EMAIL_ALERT_WEBHOOK_URL.trim(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: profile.email,
-          recipientName: profile.full_name,
-          subject,
-          text: input.message,
-          severity: input.severity,
-          category: input.category,
-          notificationId: input.notificationId,
-        }),
-      });
-
-      if (!response.ok) {
-        return {
-          channel: 'email',
-          status: 'FAILED',
-          errorMessage: `Email relay returned HTTP ${response.status}`,
-        };
-      }
-
-      return { channel: 'email', status: 'SENT' };
-    } catch (err) {
-      return {
-        channel: 'email',
-        status: 'FAILED',
-        errorMessage: err instanceof Error ? err.message : 'Email delivery error.',
-      };
     }
+
+    const eventType: NotificationEventType = input.eventType ?? 'device_error';
+    const rendered = emailLayoutService.renderEmail({
+      eventType,
+      recipientEmail: profile.email as string,
+      userName: (profile.full_name as string | null) ?? null,
+      timezone: (profile.timezone as string | null) ?? 'UTC',
+      deviceId: input.deviceId,
+      deviceName: resolvedDeviceName,
+      deviceIdentifier: resolvedDeviceIdentifier,
+      occurredAtIso: input.createdAt ?? new Date().toISOString(),
+      customTitle: input.title,
+      customMessage: input.message,
+      metadata: input.metadata,
+    });
+
+    const outcome = await brevoEmailService.sendEmail({
+      toEmail: profile.email as string,
+      toName: (profile.full_name as string | null) ?? null,
+      subject: rendered.subject,
+      htmlContent: rendered.htmlContent,
+      textContent: rendered.textContent,
+      idempotencyKey: input.idempotencyKey ?? `email_${input.notificationId}`,
+      tags: [rendered.category, rendered.templateId, rendered.priority],
+    });
+
+    return {
+      channel: 'email',
+      status: outcome.status,
+      providerMessageId: outcome.providerMessageId,
+      providerStatus: outcome.providerStatus,
+      recipientEmail: profile.email as string,
+      subject: rendered.subject,
+      templateId: rendered.templateId,
+      templateVersion: rendered.templateVersion,
+      errorMessage: outcome.errorMessage,
+      retryable: outcome.retryable,
+    };
+  },
+
+  /**
+   * Sends a standalone transactional email directly (e.g. account deletion confirmation after
+   * profile cascade or pre-auth password reset request) and persists a delivery ledger row.
+   */
+  async sendDirectTransactional(input: {
+    userId?: string | null;
+    recipientEmail: string;
+    userName?: string | null;
+    timezone?: string | null;
+    eventType: NotificationEventType;
+    deviceId?: string | null;
+    deviceName?: string | null;
+    deviceIdentifier?: string | null;
+    sourceEventId: string;
+    customTitle?: string;
+    customMessage?: string;
+    metadata?: Record<string, unknown>;
+    persistAttempt?: boolean;
+  }): Promise<ChannelDispatchResult> {
+    const nowIso = new Date().toISOString();
+    const rendered = emailLayoutService.renderEmail({
+      eventType: input.eventType,
+      recipientEmail: input.recipientEmail,
+      userName: input.userName,
+      timezone: input.timezone ?? 'UTC',
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+      deviceIdentifier: input.deviceIdentifier,
+      occurredAtIso: nowIso,
+      customTitle: input.customTitle,
+      customMessage: input.customMessage,
+      metadata: input.metadata,
+    });
+
+    const idempotencyKey = `direct:${input.eventType}:${input.recipientEmail.toLowerCase()}:${input.sourceEventId}`;
+    const outcome = await brevoEmailService.sendEmail({
+      toEmail: input.recipientEmail,
+      toName: input.userName,
+      subject: rendered.subject,
+      htmlContent: rendered.htmlContent,
+      textContent: rendered.textContent,
+      idempotencyKey,
+      tags: [rendered.category, rendered.templateId, rendered.priority],
+    });
+
+    if (input.persistAttempt !== false) {
+      try {
+        const admin = createSupabaseAdminClient();
+        await admin.from('notification_delivery_attempts').insert({
+          notification_id: null,
+          user_id: input.userId ?? null,
+          channel: 'email',
+          status: outcome.status,
+          attempt_count: 1,
+          max_attempts: 3,
+          next_retry_at:
+            outcome.status === 'FAILED' && outcome.retryable
+              ? new Date(Date.now() + 60_000).toISOString()
+              : null,
+          provider_message_id: outcome.providerMessageId ?? null,
+          provider_name: 'brevo',
+          provider_status: outcome.providerStatus,
+          recipient_email: input.recipientEmail,
+          subject: rendered.subject,
+          template_id: rendered.templateId,
+          template_version: rendered.templateVersion,
+          priority: rendered.priority,
+          idempotency_key: idempotencyKey,
+          accepted_at: outcome.status === 'ACCEPTED_BY_BREVO' ? nowIso : null,
+          error_message: outcome.errorMessage ?? null,
+          metadata: input.metadata ?? {},
+        });
+      } catch {
+        // Non-blocking audit insert failure
+      }
+    }
+
+    return {
+      channel: 'email',
+      status: outcome.status,
+      providerMessageId: outcome.providerMessageId,
+      providerStatus: outcome.providerStatus,
+      recipientEmail: input.recipientEmail,
+      subject: rendered.subject,
+      templateId: rendered.templateId,
+      templateVersion: rendered.templateVersion,
+      errorMessage: outcome.errorMessage,
+      retryable: outcome.retryable,
+    };
   },
 };

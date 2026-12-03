@@ -1,6 +1,7 @@
 import { createSupabaseAdminClient } from '../config/supabase.js';
 import { ApiError } from '../utils/ApiError.js';
 import { hashSecret, timingSafeCompareHex } from '../utils/commandId.js';
+import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const deviceService = {
@@ -106,6 +107,17 @@ export const deviceService = {
       throw new ApiError(500, 'DEVICE_CLAIM_FAILED', 'Unable to bind device to account.');
     }
 
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId: updated.id as string,
+        deviceName: updated.device_name as string,
+        deviceIdentifier: updated.device_identifier as string,
+        eventType: 'device_registered',
+        sourceEventId: `dev_reg_${updated.id}_${Date.now()}`,
+      })
+      .catch(() => undefined);
+
     return updated;
   },
 
@@ -151,12 +163,23 @@ export const deviceService = {
     if (!data) {
       throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device not found.');
     }
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId: data.id as string,
+        deviceName: data.device_name as string,
+        deviceIdentifier: data.device_identifier as string,
+        eventType: 'device_configuration_changed',
+        sourceEventId: `dev_cfg_${data.id}_${Date.now()}`,
+        metadata: { reason: 'Device name or active status updated.' },
+      })
+      .catch(() => undefined);
     return data;
   },
 
   async deleteDevice(auth: AuthenticatedUserContext, deviceId: string) {
     // Verify ownership via RLS first
-    await this.getDeviceById(auth, deviceId);
+    const existing = await this.getDeviceById(auth, deviceId);
 
     const admin = createSupabaseAdminClient();
     const { error } = await admin
@@ -183,6 +206,17 @@ export const deviceService = {
       .from('charging_schedules')
       .update({ enabled: false })
       .eq('device_id', deviceId);
+
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId,
+        deviceName: (existing?.device_name as string | null) ?? null,
+        deviceIdentifier: (existing?.device_identifier as string | null) ?? null,
+        eventType: 'device_removed',
+        sourceEventId: `dev_del_${deviceId}_${Date.now()}`,
+      })
+      .catch(() => undefined);
 
     return { removed: true, deviceId };
   },
