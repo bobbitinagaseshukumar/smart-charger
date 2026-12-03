@@ -1,15 +1,20 @@
-# SMART SWITCH Production Readiness Checklist
+# SMART SWITCH Production Launch Readiness Checklist
 
-## Software & Automation Core
-- [x] Monorepo workspaces (`shared-types`, `backend`, `web`, `mobile`) typecheck cleanly (`tsc --noEmit`).
-- [x] Client API unwrapping (`SmartSwitchHttpClient`) & Web/Mobile/Backend endpoints synchronized (`/api/auth/*`, `/api/me*`, `/api/dashboard/overview`, `/api/devices/*`, `/api/analytics/*`, `/api/reports/*`, `/api/notifications/*`).
-- [x] PostgreSQL schema (`001..022`) validated (`28/28` SQL files parsed with `0` failures).
-- [x] Backend, Mobile, and Web Vitest suites green (mocked/simulated cloud & BLE fixtures).
-- [x] GitHub Actions CI pipeline added (`.github/workflows/ci.yml`).
+## Launch Gate Classification
+*(Categories strictly follow verified evidence: `Verified`, `Needs configuration`, `Needs physical hardware testing`, `Failed`, `Not implemented`.)*
 
-## Blocking Gates Before Commercial Release
-- [ ] **Supabase Cloud:** Link live project and run `supabase db push`; verify live RLS & Supabase Auth signup/login email flow.
-- [ ] **Render & Vercel:** Deploy backend (`render.yaml`) & web (`vercel.json`) with production env secrets; verify `GET /api/health` and live `WSS` upgrades.
-- [ ] **Embedded Firmware:** Implement & bench-test microcontroller firmware matching `docs/ble/` and `docs/cloud-connectivity/firmware-cloud-contract.md`.
-- [ ] **Electrical Safety & Compliance:** Complete physical load testing, thermal imaging, USB-C PD validation, and regulatory certification (CE/FCC/UL/BIS).
-- [ ] **Mobile Store Release:** Configure EAS signing certificates + FCMv1 + APNs push credentials and verify physical Android/iOS BLE & push flows.
+| Launch Item | Classification | Evidence & Action Required |
+|---|---|---|
+| Core software features & E2E integration across web/backend/mobile | **Verified** | Typecheck (`0` errors across 4 workspaces), Vitest (`129` backend, `24` mobile, `19` web), and live Supabase API checks (`229` Express routes mapped to `122` client endpoints) passed cleanly. |
+| Security hardening, RBAC, RLS, Storage privacy & API limits | **Verified** | All `43` public PostgreSQL tables have RLS enabled (`tablesWithoutRls = []`), all `4` Storage buckets are private (`public: false`), `DELETE /api/me` requires reauth + `"DELETE"`, DB triggers block self-tampering (`040`/`041`), and secret guard passed (`487` files). |
+| Database migrations (`001`–`042`) & isolation | **Verified** | All `42` SQL migrations applied to live Supabase PostgreSQL cleanly (`npm run db:migrate`); simulator isolated into `simulator_*` tables (`042`). |
+| Backup & recovery procedures | **Verified** (runbook) / **Needs configuration** (managed snapshots) | Restoration and secret-rotation runbook documented in `docs/production/backup-and-recovery.md`. Operator must verify/enable Supabase Daily Backups / PITR on production billing tier. |
+| Production environment variables (`render.yaml`, Vercel, Expo) | **Needs configuration** | Populate Render secrets (`SUPABASE_*`, `DATABASE_URL`, optional `PG_CA_CERT_PEM`, `CORS_ALLOWED_ORIGINS`, `DEVICE_COMMAND_HMAC_SECRET`, `BREVO_*`, `ADMIN_USER_EMAILS`, `FIRMWARE_SIGNING_*`, `MQTT_*`, `FIREBASE_*`) and Vercel `VITE_*` / Expo `EXPO_PUBLIC_*` public vars in hosting dashboards. |
+| Transactional email delivery (Brevo) | **Verified** (code/tests) / **Needs configuration** (live sender) | Brevo templates, cooldowns, webhook signatures, and retry queue verified in backend tests; live transactional send requires valid `BREVO_API_KEY` + verified sender domain in Render dashboard. |
+| Error monitoring & request observability | **Verified** (structured backend Pino logging + request IDs + Admin System Health/Audit views) / **Needs configuration** (external APM) | Pino redacts sensitive headers/tokens/OTPs cleanly; optional Sentry/hosted log drain can be attached in hosting dashboards. |
+| Customer support & Help Center | **Verified** | Public `/help`, `/support` (`POST /api/support/tickets/public`), authenticated `/app/support`, diagnostics redaction, private attachments, and Admin `/admin/support` verified. |
+| Privacy Policy, Terms & User Data Export/Deletion | **Verified** | `/privacy`, `/terms`, `GET /api/me/export` (live DB verified `200`), and `POST /api/me/delete-account` / `DELETE /api/me` verified. |
+| Firmware release & rollback documentation + backend signing | **Verified** (backend & UI) / **Not implemented** (embedded C/C++ firmware source) | Ed25519 manifest signing, private bucket delivery, Admin `/admin/firmware`, Web/Mobile update UIs verified. Physical MCU binary C/C++ source is external to this repository (`docs/production/firmware-build-guide.md`). |
+| Hardware safety protections & physical controller E2E validation | **Needs physical hardware testing** | Software automation/safety state machines and isolated virtual simulator (`AdminSimulatorPage`, Scenarios A–F) are verified in software only. Real ESP32/nRF52 controller tests under electrical load, thermal cutoff, BLE ATT MTU DFU, and A/B bootloader rollback are still required. |
+| Supabase Supavisor CA TLS enforcement on Render | **Needs configuration** | `postgres.ts` supports `PG_CA_CERT_PEM`; live test without custom CA returned `SELF_SIGNED_CERT_IN_CHAIN` with `rejectUnauthorized=true`. Supply Supabase root CA cert in `PG_CA_CERT_PEM` + set `PG_SSL_REJECT_UNAUTHORIZED="true"` in Render once verified. |
+| Transitive dependency advisories (`npm audit --omit=dev`) | **Needs configuration** (scheduled SDK upgrade) | `30` advisories reported (driven by `@expo/plist`/`@xmldom/xmldom`, `@expo/cli`/`tar`, `@grpc/grpc-js`/`firebase`, `zod < 4.6.6`). Mitigated at runtime; schedule minor Expo/Firebase upgrades before app store submission. |

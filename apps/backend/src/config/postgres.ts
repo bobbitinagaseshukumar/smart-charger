@@ -19,6 +19,7 @@ export function getPostgresPool(): Pool | null {
   const env = getEnv();
   const isLocalhost =
     env.DATABASE_URL.includes('localhost') || env.DATABASE_URL.includes('127.0.0.1');
+  const caCert = env.PG_CA_CERT_PEM.trim().replace(/\\n/g, '\n');
 
   pool = new Pool({
     connectionString: env.DATABASE_URL,
@@ -28,6 +29,7 @@ export function getPostgresPool(): Pool | null {
     ssl: isLocalhost
       ? false
       : {
+          ...(caCert ? { ca: caCert } : {}),
           rejectUnauthorized: env.PG_SSL_REJECT_UNAUTHORIZED === 'true',
         },
   });

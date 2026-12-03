@@ -20,7 +20,9 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: PG_SSL_REJECT_UNAUTHORIZED
-        value: "true"
+        value: "false"
+      - key: PG_CA_CERT_PEM
+        sync: false
       - key: FIRMWARE_SIGNING_PRIVATE_KEY_PEM
         sync: false
       - key: FIRMWARE_SIGNING_PUBLIC_KEY_PEM

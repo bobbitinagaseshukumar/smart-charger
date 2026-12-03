@@ -11,6 +11,7 @@ const envSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().default(''),
   DATABASE_URL: z.string().default(''),
   PG_SSL_REJECT_UNAUTHORIZED: z.enum(['true', 'false']).default('false'),
+  PG_CA_CERT_PEM: z.string().default(''),
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default('https://smart-charger.vercel.app,http://localhost:5173'),
