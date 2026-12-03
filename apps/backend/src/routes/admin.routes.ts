@@ -304,7 +304,7 @@ router.get(
   '/email-monitoring',
   requireAdminPermission('notifications:read'),
   asyncHandler(async (req, res) => {
-    const data = await notificationService.getAdminEmailMonitoring(req.auth!, req.query);
+    const data = await notificationService.getAdminEmailMonitoring(req.auth!, req.query, req.adminAuth!);
     sendSuccess(res, data, 'Admin email monitoring metrics retrieved.');
   })
 );
@@ -313,7 +313,7 @@ router.post(
   '/email-monitoring/retry',
   requireAdminPermission('notifications:manage'),
   asyncHandler(async (req, res) => {
-    const data = await notificationService.retryFailedEmails(req.auth!);
+    const data = await notificationService.retryFailedEmails(req.auth!, req.adminAuth!);
     await recordAdminAudit({
       actorUserId: req.adminAuth!.userId,
       action: 'ADMIN_NOTIFICATION_RETRIES_TRIGGERED',

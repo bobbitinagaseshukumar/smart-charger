@@ -11,6 +11,28 @@ import {
   resolveEffectiveAdminPermissions,
 } from './admin-auth.service.js';
 
+function formatDeviceEventRow(e: Record<string, unknown>, fallbackDeviceId?: string) {
+  const payload =
+    e.event_payload && typeof e.event_payload === 'object'
+      ? (e.event_payload as Record<string, unknown>)
+      : {};
+  const summaryRaw =
+    typeof payload.summary === 'string' && payload.summary.trim()
+      ? payload.summary
+      : typeof payload.message === 'string' && payload.message.trim()
+        ? payload.message
+        : String(e.event_type);
+
+  return {
+    id: String(e.id),
+    deviceId: String(e.device_id ?? fallbackDeviceId ?? ''),
+    eventType: String(e.event_type),
+    eventSource: String(e.event_source ?? 'device_event'),
+    occurredAt: String(e.occurred_at),
+    summary: summaryRaw,
+  };
+}
+
 export const adminOperationsService = {
   async listDevices(query: Record<string, unknown>) {
     const admin = createSupabaseAdminClient();
@@ -20,11 +42,11 @@ export const adminOperationsService = {
     let q = admin
       .from('devices')
       .select(
-        'id, device_identifier, device_name, device_model, firmware_version, owner_id, connection_status, relay_state, safety_lock_active, last_seen_at, created_at',
+        'id, device_identifier, device_name, device_model, firmware_version, owner_id, connection_status, relay_state, device_status, last_seen_at, registered_at',
         { count: 'exact' }
       )
       .is('deleted_at', null)
-      .order('created_at', { ascending: false });
+      .order('registered_at', { ascending: false });
 
     if (typeof query.connectionStatus === 'string' && query.connectionStatus.trim()) {
       q = q.eq('connection_status', query.connectionStatus.trim());
@@ -43,6 +65,7 @@ export const adminOperationsService = {
 
     const ownerMap = new Map<string, { email: string | null; name: string | null }>();
     const activeFaultMap = new Map<string, number>();
+    const safetyLockedSet = new Set<string>();
 
     if (ownerIds.length > 0) {
       const { data: owners } = await admin.from('profiles').select('id, email, full_name').in('id', ownerIds);
@@ -55,14 +78,25 @@ export const adminOperationsService = {
     }
 
     if (devIds.length > 0) {
-      const { data: faults } = await admin
-        .from('device_faults')
-        .select('device_id')
-        .in('device_id', devIds)
-        .eq('status', 'ACTIVE');
-      for (const f of faults ?? []) {
+      const [faultsRes, cfgRes] = await Promise.all([
+        admin
+          .from('device_faults')
+          .select('device_id')
+          .in('device_id', devIds)
+          .eq('status', 'ACTIVE'),
+        admin
+          .from('charging_configurations')
+          .select('device_id, safety_locked')
+          .in('device_id', devIds),
+      ]);
+      for (const f of faultsRes.data ?? []) {
         const did = String(f.device_id);
         activeFaultMap.set(did, (activeFaultMap.get(did) ?? 0) + 1);
+      }
+      for (const c of cfgRes.data ?? []) {
+        if (c.safety_locked) {
+          safetyLockedSet.add(String(c.device_id));
+        }
       }
     }
 
@@ -79,10 +113,10 @@ export const adminOperationsService = {
         ownerName: owner?.name ?? null,
         connectionStatus: String(d.connection_status ?? 'offline'),
         relayState: String(d.relay_state ?? 'UNKNOWN'),
-        safetyLocked: Boolean(d.safety_lock_active),
+        safetyLocked: safetyLockedSet.has(String(d.id)) || String(d.device_status ?? '') === 'fault',
         activeFaultCount: activeFaultMap.get(String(d.id)) ?? 0,
         lastSeenAt: (d.last_seen_at as string | null) ?? null,
-        registeredAt: String(d.created_at),
+        registeredAt: String(d.registered_at),
       };
     });
 
@@ -104,7 +138,7 @@ export const adminOperationsService = {
     const { data: d, error } = await admin
       .from('devices')
       .select(
-        'id, device_identifier, device_name, device_model, firmware_version, owner_id, connection_status, relay_state, safety_lock_active, last_seen_at, created_at'
+        'id, device_identifier, device_name, device_model, firmware_version, owner_id, connection_status, relay_state, device_status, last_seen_at, registered_at'
       )
       .eq('id', deviceId)
       .is('deleted_at', null)
@@ -117,7 +151,7 @@ export const adminOperationsService = {
       throw new ApiError(404, 'NOT_FOUND', 'Device not found.');
     }
 
-    const [ownerRes, telRes, cmdRes, faultRes, evtRes] = await Promise.all([
+    const [ownerRes, telRes, cmdRes, faultRes, evtRes, cfgRes] = await Promise.all([
       d.owner_id
         ? admin.from('profiles').select('id, email, full_name').eq('id', d.owner_id).maybeSingle()
         : Promise.resolve({ data: null }),
@@ -129,9 +163,9 @@ export const adminOperationsService = {
         .limit(30),
       admin
         .from('device_commands')
-        .select('id, command_type, command_status, issued_at, acked_at, failure_reason')
+        .select('id, command_type, command_status, created_at, sent_at, acknowledged_at, error_message')
         .eq('device_id', deviceId)
-        .order('issued_at', { ascending: false })
+        .order('created_at', { ascending: false })
         .limit(25),
       admin
         .from('device_faults')
@@ -141,10 +175,15 @@ export const adminOperationsService = {
         .limit(20),
       admin
         .from('device_events')
-        .select('id, event_type, summary, created_at')
+        .select('id, device_id, event_type, event_payload, event_source, occurred_at')
         .eq('device_id', deviceId)
-        .order('created_at', { ascending: false })
+        .order('occurred_at', { ascending: false })
         .limit(25),
+      admin
+        .from('charging_configurations')
+        .select('safety_locked')
+        .eq('device_id', deviceId)
+        .maybeSingle(),
     ]);
 
     const faults = (faultRes.data ?? []) as Array<Record<string, unknown>>;
@@ -161,10 +200,10 @@ export const adminOperationsService = {
         ownerName: (ownerRes.data?.full_name as string | null) ?? null,
         connectionStatus: String(d.connection_status ?? 'offline'),
         relayState: String(d.relay_state ?? 'UNKNOWN'),
-        safetyLocked: Boolean(d.safety_lock_active),
+        safetyLocked: Boolean(cfgRes.data?.safety_locked) || String(d.device_status ?? '') === 'fault',
         activeFaultCount: faults.filter((f) => f.status === 'ACTIVE').length,
         lastSeenAt: (d.last_seen_at as string | null) ?? null,
-        registeredAt: String(d.created_at),
+        registeredAt: String(d.registered_at),
       },
       telemetryHistory: (telRes.data ?? []).map((t) => ({
         id: String(t.id),
@@ -182,19 +221,12 @@ export const adminOperationsService = {
         id: String(c.id),
         commandType: String(c.command_type),
         status: String(c.command_status),
-        issuedAt: String(c.issued_at),
-        ackedAt: (c.acked_at as string | null) ?? null,
-        failureReason: (c.failure_reason as string | null) ?? null,
+        issuedAt: String(c.sent_at ?? c.created_at),
+        ackedAt: (c.acknowledged_at as string | null) ?? null,
+        failureReason: (c.error_message as string | null) ?? null,
       })),
       faults,
-      activity: (evtRes.data ?? []).map((e) => ({
-        id: String(e.id),
-        deviceId,
-        eventType: String(e.event_type),
-        eventSource: 'device_event',
-        occurredAt: String(e.created_at),
-        summary: String(e.summary ?? e.event_type),
-      })),
+      activity: (evtRes.data ?? []).map((e) => formatDeviceEventRow(e as Record<string, unknown>, deviceId)),
     };
   },
 
@@ -330,7 +362,7 @@ export const adminOperationsService = {
     let q = admin
       .from('charging_sessions')
       .select(
-        'id, device_id, owner_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, start_trigger, stop_reason, actual_controller_state, session_status, battery_source, measured_energy_wh, estimated_energy_wh',
+        'id, device_id, owner_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, start_trigger, stop_reason, actual_controller_state, session_status, telemetry_source, measured_energy_wh, estimated_energy_wh',
         { count: 'exact' }
       )
       .order('started_at', { ascending: false });
@@ -411,7 +443,7 @@ export const adminOperationsService = {
           stopReason: (s.stop_reason as string | null) ?? null,
           actualControllerState: (s.actual_controller_state as string | null) ?? null,
           sessionStatus: (s.session_status as 'completed' | 'interrupted' | 'failed' | 'active' | 'unknown') ?? 'unknown',
-          telemetrySource: (s.battery_source as string | null) ?? null,
+          telemetrySource: (s.telemetry_source as string | null) ?? null,
           measuredEnergyWh: s.measured_energy_wh !== null && s.measured_energy_wh !== undefined ? Number(s.measured_energy_wh) : null,
           estimatedEnergyWh: s.estimated_energy_wh !== null && s.estimated_energy_wh !== undefined ? Number(s.estimated_energy_wh) : null,
           ownerEmail: o?.email ?? null,
@@ -439,8 +471,8 @@ export const adminOperationsService = {
     const [evtRes, faultRes] = await Promise.all([
       admin
         .from('device_events')
-        .select('id, device_id, event_type, summary, created_at')
-        .order('created_at', { ascending: false })
+        .select('id, device_id, event_type, event_payload, event_source, occurred_at')
+        .order('occurred_at', { ascending: false })
         .limit(limit),
       admin
         .from('device_faults')
@@ -450,14 +482,7 @@ export const adminOperationsService = {
     ]);
 
     return {
-      events: (evtRes.data ?? []).map((e) => ({
-        id: String(e.id),
-        deviceId: String(e.device_id),
-        eventType: String(e.event_type),
-        eventSource: 'device_event',
-        occurredAt: String(e.created_at),
-        summary: String(e.summary ?? e.event_type),
-      })),
+      events: (evtRes.data ?? []).map((e) => formatDeviceEventRow(e as Record<string, unknown>)),
       faults: faultRes.data ?? [],
     };
   },

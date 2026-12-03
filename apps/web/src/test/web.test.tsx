@@ -22,6 +22,9 @@ import { CriticalAlertsPage } from '../pages/dashboard/NotificationCenterPages';
 import { AnalyticsDashboardPage } from '../pages/dashboard/AnalyticsAndReportsPages';
 import { DeviceFirmwarePage } from '../pages/dashboard/FirmwarePages';
 import { AdminSimulatorPage } from '../pages/admin/AdminSimulatorPage';
+import { AdminLoginPage } from '../pages/admin/AdminAuthAndOverviewPages';
+import { AdminChargingPage, AdminUsersPage } from '../pages/admin/AdminUsersAndDevicesPages';
+import { AdminSettingsPage } from '../pages/admin/AdminCommsSupportAuditPages';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -676,5 +679,120 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
     expect(await screen.findByText(/SIMULATED DEVICE ENVIRONMENT ONLY/i)).toBeInTheDocument();
     expect(screen.getAllByText(/SIMULATED DEVICE/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('protects Admin Portal routes and renders AdminLoginPage, AdminUsersPage, AdminChargingPage & AdminSettingsPage', async () => {
+    renderAt('/admin/users');
+    expect(screen.getByRole('heading', { name: /SMART SWITCH Admin Portal/i })).toBeInTheDocument();
+    cleanup();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/admin/users')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                items: [
+                  {
+                    id: 'u-1',
+                    fullName: 'Customer One',
+                    email: 'customer@example.com',
+                    accountStatus: 'active',
+                    deviceCount: 1,
+                    openSupportTickets: 0,
+                    lastLoginAt: null,
+                    createdAt: '2026-12-01T00:00:00Z',
+                  },
+                ],
+                page: 1,
+                limit: 50,
+                total: 1,
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/admin/charging')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                sessions: [],
+                faults: [],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/admin/roles')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: [
+                {
+                  userId: 'a-1',
+                  email: 'super@example.com',
+                  fullName: 'Super Admin',
+                  role: 'super_admin',
+                  roleLabel: 'Super Admin',
+                  permissions: ['users:read', 'users:delete', 'roles:manage'],
+                  isActive: true,
+                  grantedBy: null,
+                  grantReason: null,
+                  source: 'database',
+                  createdAt: '2026-12-01T00:00:00Z',
+                  updatedAt: '2026-12-01T00:00:00Z',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.includes('/api/admin/settings')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: [
+                {
+                  key: 'emergency_off_enabled',
+                  value: true,
+                  description: 'Enable emergency OFF',
+                  updatedBy: null,
+                  updatedAt: '2026-12-01T00:00:00Z',
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: false, status: 401, json: async () => ({}) };
+      })
+    );
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <AdminProvider>
+            <MemoryRouter initialEntries={['/admin/users']}>
+              <AdminLoginPage />
+              <AdminUsersPage />
+              <AdminChargingPage />
+              <AdminSettingsPage />
+            </MemoryRouter>
+          </AdminProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText('Customer One')).toBeInTheDocument();
+    expect(await screen.findByText('Platform Charging Activity')).toBeInTheDocument();
+    expect(await screen.findByText('emergency_off_enabled')).toBeInTheDocument();
   });
 });

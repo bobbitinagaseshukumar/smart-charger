@@ -2,7 +2,7 @@ import { ApiError } from '../../../utils/ApiError.js';
 import { parsePagination } from '../../../utils/pagination.js';
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import { websocketGateway } from '../../../integrations/websocket/websocket.server.js';
-import type { AuthenticatedUserContext } from '../../../types/express.js';
+import type { AdminAuthContext, AuthenticatedUserContext } from '../../../types/express.js';
 import type {
   NotificationPreferenceRecord,
   PerDeviceNotificationPreference,
@@ -987,15 +987,19 @@ export const moduleNotificationService = {
     );
   },
 
-  async getAdminEmailMonitoring(auth: AuthenticatedUserContext, query: Record<string, unknown>) {
-    if (!isAdminContext(auth)) {
+  async getAdminEmailMonitoring(
+    auth: AuthenticatedUserContext,
+    query: Record<string, unknown>,
+    adminAuth?: AdminAuthContext
+  ) {
+    if (!adminAuth && !isAdminContext(auth)) {
       throw new ApiError(403, 'FORBIDDEN', 'Admin privileges are required to view global email monitoring.');
     }
     return emailMonitoringService.getAdminMonitoringSummary(query);
   },
 
-  async retryFailedEmails(auth: AuthenticatedUserContext) {
-    if (!isAdminContext(auth)) {
+  async retryFailedEmails(auth: AuthenticatedUserContext, adminAuth?: AdminAuthContext) {
+    if (!adminAuth && !isAdminContext(auth)) {
       throw new ApiError(403, 'FORBIDDEN', 'Admin privileges are required to trigger manual delivery retries.');
     }
     return notificationDispatcherService.retryFailedDeliveries();

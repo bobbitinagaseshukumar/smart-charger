@@ -390,6 +390,7 @@ export const AdminSettingsPage: React.FC = () => {
   const [newRole, setNewRole] = useState<AdminRole>('read_only_admin');
   const [roleReason, setRoleReason] = useState('');
   const [confirmRoleOpen, setConfirmRoleOpen] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<AdminRoleAssignmentDto | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -416,7 +417,7 @@ export const AdminSettingsPage: React.FC = () => {
         <h2 className="card-title">Administrative Role Assignments</h2>
         <table className="table">
           <thead>
-            <tr><th>Admin</th><th>Role</th><th>Status</th><th>Key Permissions</th></tr>
+            <tr><th>Admin</th><th>Role</th><th>Status</th><th>Key Permissions</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {roles.map((r) => (
@@ -425,6 +426,13 @@ export const AdminSettingsPage: React.FC = () => {
                 <td>{r.roleLabel}</td>
                 <td>{r.isActive ? 'Active' : 'Revoked'}</td>
                 <td style={{ fontSize: 12 }}>{r.permissions.slice(0, 6).join(', ')}{r.permissions.length > 6 ? ` +${r.permissions.length - 6}` : ''}</td>
+                <td>
+                  {hasPermission('roles:manage') && r.isActive && !r.userId.startsWith('bootstrap:') && (
+                    <AppButton size="sm" variant="danger" onClick={() => setRevokeTarget(r)}>
+                      Revoke
+                    </AppButton>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -503,6 +511,25 @@ export const AdminSettingsPage: React.FC = () => {
           setNotice(res.ok ? `Role ${res.data.roleLabel} granted to ${res.data.email ?? res.data.userId}.` : res.error.message);
           setTargetUserId('');
           setRoleReason('');
+          await load();
+        }}
+      />
+
+      <ConfirmationDialog
+        open={Boolean(revokeTarget)}
+        title="Revoke Administrative Role?"
+        message={`Revoke ${revokeTarget?.roleLabel ?? 'admin'} access from ${revokeTarget?.email ?? revokeTarget?.userId ?? ''}? All active administrative permissions for this user will immediately stop working.`}
+        confirmLabel="Revoke Role"
+        variant="danger"
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={async () => {
+          if (!revokeTarget) return;
+          const target = revokeTarget;
+          setRevokeTarget(null);
+          const res = await webServices.admin.revokeRole(target.userId, {
+            reason: `Revoked ${target.role} from Admin Settings UI`,
+          });
+          setNotice(res.ok ? `Revoked admin access for ${target.email ?? target.userId}.` : res.error.message);
           await load();
         }}
       />

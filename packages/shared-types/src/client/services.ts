@@ -1392,6 +1392,17 @@ export function createAdminService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
+    deleteUser: (
+      userId: string,
+      payload: { reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ deleted: boolean }>> =>
+      http.request(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        body: payload,
+        signal,
+      }),
+
     listDevices: (
       params?: { q?: string; connectionStatus?: string; page?: number; limit?: number },
       signal?: AbortSignal

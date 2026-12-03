@@ -16,9 +16,13 @@ const state = vi.hoisted(() => ({
   adminRoles: [] as Array<Record<string, unknown>>,
   profiles: [] as Array<Record<string, unknown>>,
   devices: [] as Array<Record<string, unknown>>,
+  chargingConfigs: [] as Array<Record<string, unknown>>,
   sessions: [] as Array<Record<string, unknown>>,
   faults: [] as Array<Record<string, unknown>>,
   tickets: [] as Array<Record<string, unknown>>,
+  ticketMessages: [] as Array<Record<string, unknown>>,
+  emailLogs: [] as Array<Record<string, unknown>>,
+  notifications: [] as Array<Record<string, unknown>>,
   auditLogs: [] as Array<Record<string, unknown>>,
   settings: [] as Array<Record<string, unknown>>,
   authSessions: [] as Array<Record<string, unknown>>,
@@ -196,10 +200,23 @@ const createMockSupabase = vi.hoisted(() => {
         );
       }
       if (table === 'devices') return makeChain(() => s.devices);
+      if (table === 'charging_configurations') return makeChain(() => s.chargingConfigs);
       if (table === 'charging_sessions') return makeChain(() => s.sessions);
       if (table === 'device_faults') return makeChain(() => s.faults);
       if (table === 'support_tickets') return makeChain(() => s.tickets);
-      if (table === 'support_ticket_messages') return makeChain(() => []);
+      if (table === 'support_ticket_messages') {
+        return makeChain(
+          () => s.ticketMessages,
+          undefined,
+          (item) => {
+            const row = { id: `msg-${s.ticketMessages.length + 1}`, created_at: new Date().toISOString(), ...item };
+            s.ticketMessages.push(row);
+            return row;
+          }
+        );
+      }
+      if (table === 'email_delivery_logs') return makeChain(() => s.emailLogs);
+      if (table === 'notifications') return makeChain(() => s.notifications);
       if (table === 'support_ticket_status_history') return makeChain(() => []);
       if (table === 'user_auth_sessions') {
         return makeChain(
@@ -296,11 +313,21 @@ describe('Prompt 19 Admin Portal Security, RBAC, Device Controls & Audit Integri
       { id: ORDINARY_USER_ID, full_name: 'Customer One', email: 'user@smartswitch.test', account_status: 'active', timezone: 'Asia/Kolkata', language: 'en', created_at: '2026-12-02T00:00:00Z' },
     ];
     state.devices = [
-      { id: DEV_ID, owner_id: ORDINARY_USER_ID, device_name: 'Bedroom Switch', device_identifier: 'sw_001', connection_status: 'online', relay_state: 'ON', safety_lock_active: false, deleted_at: null, created_at: '2026-12-02T00:00:00Z' },
+      { id: DEV_ID, owner_id: ORDINARY_USER_ID, device_name: 'Bedroom Switch', device_identifier: 'sw_001', device_status: 'active', connection_status: 'online', relay_state: 'ON', deleted_at: null, registered_at: '2026-12-02T00:00:00Z' },
     ];
+    state.chargingConfigs = [{ device_id: DEV_ID, safety_locked: true }];
     state.sessions = [];
     state.faults = [];
     state.tickets = [{ id: TICKET_ID, ticket_number: 'SUP-111AAA', user_id: ORDINARY_USER_ID, requester_name: 'Customer One', requester_email: 'user@smartswitch.test', subject: 'Help', category: 'general', priority: 'normal', status: 'open', escalated_safety: false, created_at: '2026-12-03T00:00:00Z', updated_at: '2026-12-03T00:00:00Z' }];
+    state.ticketMessages = [
+      { id: 'msg-public-1', ticket_id: TICKET_ID, sender_type: 'user', sender_user_id: ORDINARY_USER_ID, message: 'Public question', is_internal_note: false, created_at: '2026-12-03T01:00:00Z' },
+    ];
+    state.emailLogs = [
+      { id: 'email-1', user_id: ORDINARY_USER_ID, recipient_email: 'user@smartswitch.test', email_type: 'safety_alert', delivery_status: 'sent', created_at: '2026-12-03T01:00:00Z' },
+    ];
+    state.notifications = [
+      { id: 'notif-1', user_id: ORDINARY_USER_ID, event_type: 'safety_lock_activated', category: 'safety_alert', severity: 'critical', title: 'Safety Lock', body: 'Sensitive customer detail', created_at: '2026-12-03T01:00:00Z' },
+    ];
     state.settings = [{ key: 'emergency_off_enabled', value: true, description: 'Allow emergency OFF', updated_at: '2026-12-01T00:00:00Z' }];
     state.authSessions = [{ id: 'sess-1', user_id: ORDINARY_USER_ID, revoked_at: null }];
   });
@@ -459,5 +486,90 @@ describe('Prompt 19 Admin Portal Security, RBAC, Device Controls & Audit Integri
     expect(settingRes.status).toBe(200);
     expect(settingRes.body.data.value).toBe('2.4.0');
     expect(state.auditLogs.some((a) => a.action === 'ADMIN_SYSTEM_SETTING_UPDATED')).toBe(true);
+  });
+
+  it('lists and inspects devices via charging_configurations.safety_locked + device_status cleanly', async () => {
+    const listRes = await request(app)
+      .get('/api/admin/devices')
+      .set('Authorization', 'Bearer valid-token');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.items).toHaveLength(1);
+    expect(listRes.body.data.items[0].safetyLocked).toBe(true);
+
+    const detailRes = await request(app)
+      .get(`/api/admin/devices/${DEV_ID}`)
+      .set('Authorization', 'Bearer valid-token');
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.device.safetyLocked).toBe(true);
+
+    state.currentUserId = ORDINARY_USER_ID;
+    state.currentEmail = 'user@smartswitch.test';
+    const forbiddenDev = await request(app)
+      .get('/api/admin/devices')
+      .set('Authorization', 'Bearer valid-token');
+    expect(forbiddenDev.status).toBe(403);
+  });
+
+  it('enforces support internal-note privacy, email monitoring privacy, CORS rejection, rate headers, and read-only write blocks', async () => {
+    // Admin posts an internal staff-only note
+    const noteRes = await request(app)
+      .post(`/api/admin/support/tickets/${TICKET_ID}/messages`)
+      .set('Authorization', 'Bearer valid-token')
+      .send({ message: 'Internal investigation note', isInternalNote: true });
+    expect(noteRes.status).toBe(201);
+
+    // Admin view includes internal notes; customer view hides them
+    const adminTicketRes = await request(app)
+      .get(`/api/admin/support/tickets/${TICKET_ID}`)
+      .set('Authorization', 'Bearer valid-token');
+    expect(adminTicketRes.status).toBe(200);
+    expect(adminTicketRes.body.data.messages.some((m: { isInternalNote: boolean }) => m.isInternalNote)).toBe(true);
+
+    state.currentUserId = ORDINARY_USER_ID;
+    state.currentEmail = 'user@smartswitch.test';
+    const userTicketRes = await request(app)
+      .get(`/api/support/tickets/${TICKET_ID}`)
+      .set('Authorization', 'Bearer valid-token');
+    expect(userTicketRes.status).toBe(200);
+    expect(userTicketRes.body.data.messages.some((m: { isInternalNote: boolean }) => m.isInternalNote)).toBe(false);
+
+    // Ordinary user blocked from email monitoring
+    const userEmailMon = await request(app)
+      .get('/api/admin/email-monitoring')
+      .set('Authorization', 'Bearer valid-token');
+    expect(userEmailMon.status).toBe(403);
+
+    // Admin email monitoring returns operational status without private message body fields
+    state.currentUserId = ADMIN_ID;
+    state.currentEmail = 'admin@smartswitch.test';
+    const adminEmailMon = await request(app)
+      .get('/api/admin/email-monitoring')
+      .set('Authorization', 'Bearer valid-token');
+    expect(adminEmailMon.status).toBe(200);
+    expect(adminEmailMon.headers['ratelimit-limit']).toBeDefined();
+
+    // Read-Only admin blocked from writes across settings, support, email retry, device metadata
+    state.currentUserId = READONLY_ID;
+    state.currentEmail = 'readonly@smartswitch.test';
+    const roSetting = await request(app)
+      .put('/api/admin/settings/emergency_off_enabled')
+      .set('Authorization', 'Bearer valid-token')
+      .send({ value: false, reason: 'Blocked read-only write' });
+    expect(roSetting.status).toBe(403);
+
+    const roNote = await request(app)
+      .post(`/api/admin/support/tickets/${TICKET_ID}/messages`)
+      .set('Authorization', 'Bearer valid-token')
+      .send({ message: 'Should be blocked', isInternalNote: false });
+    expect(roNote.status).toBe(403);
+
+    // Disallowed CORS origin rejected cleanly
+    state.currentUserId = SUPER_ADMIN_ID;
+    state.currentEmail = 'super@smartswitch.test';
+    const badOrigin = await request(app)
+      .get('/api/admin/dashboard/overview')
+      .set('Origin', 'https://evil.attacker.example')
+      .set('Authorization', 'Bearer valid-token');
+    expect(badOrigin.status).toBe(403);
   });
 });

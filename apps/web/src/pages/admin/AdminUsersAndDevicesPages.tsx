@@ -24,11 +24,13 @@ export const AdminUsersPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [q, setQ] = useState(searchParams.get('q') ?? '');
   const [statusFilter, setStatusFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [users, setUsers] = useState<AdminUserSummaryDto[]>([]);
   const [selected, setSelected] = useState<AdminUserDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [actionModal, setActionModal] = useState<{ type: 'suspend' | 'restore'; user: AdminUserSummaryDto } | null>(null);
+  const [actionModal, setActionModal] = useState<{ type: 'suspend' | 'restore' | 'delete'; user: AdminUserSummaryDto } | null>(null);
   const [reason, setReason] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -36,7 +38,13 @@ export const AdminUsersPage: React.FC = () => {
   const load = async () => {
     setLoading(true);
     setError(null);
-    const res = await webServices.admin.listUsers({ q: q || undefined, status: statusFilter || undefined, limit: 50 });
+    const res = await webServices.admin.listUsers({
+      q: q || undefined,
+      status: statusFilter || undefined,
+      from: fromDate ? new Date(`${fromDate}T00:00:00Z`).toISOString() : undefined,
+      to: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
+      limit: 50,
+    });
     setLoading(false);
     if (res.ok) setUsers(res.data.items);
     else setError(res.error.message);
@@ -54,6 +62,22 @@ export const AdminUsersPage: React.FC = () => {
   const executeAccountAction = async () => {
     if (!actionModal || reason.trim().length < 3) return;
     setActionLoading(true);
+    if (actionModal.type === 'delete') {
+      const delRes = await webServices.admin.deleteUser(actionModal.user.id, { reason: reason.trim() });
+      setActionLoading(false);
+      const deletedUserId = actionModal.user.id;
+      setActionModal(null);
+      setReason('');
+      if (delRes.ok) {
+        setNotice(`Account ${deletedUserId.slice(0, 8)} permanently deleted. Audit event logged.`);
+        if (selected?.user.id === deletedUserId) setSelected(null);
+        await load();
+      } else {
+        setNotice(delRes.error.message);
+      }
+      return;
+    }
+
     const res =
       actionModal.type === 'suspend'
         ? await webServices.admin.suspendUser(actionModal.user.id, { reason: reason.trim(), notifyUser: true })
@@ -85,6 +109,8 @@ export const AdminUsersPage: React.FC = () => {
             <option value="pending_verification">Pending Verification</option>
           </select>
         </div>
+        <AppInput label="Registered From" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+        <AppInput label="Registered To" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
         <AppButton size="sm" onClick={() => void load()}>Search</AppButton>
       </div>
 
@@ -113,13 +139,16 @@ export const AdminUsersPage: React.FC = () => {
                   <td>{u.deviceCount}</td>
                   <td>{u.openSupportTickets}</td>
                   <td style={{ fontSize: 12 }}>{new Date(u.createdAt).toLocaleDateString()}</td>
-                  <td style={{ display: 'flex', gap: 6 }}>
+                  <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <AppButton size="sm" variant="outline" onClick={() => void inspectUser(u.id)}>Inspect</AppButton>
                     {hasPermission('users:manage') && u.accountStatus !== 'suspended' && (
                       <AppButton size="sm" variant="danger" onClick={() => setActionModal({ type: 'suspend', user: u })}>Suspend</AppButton>
                     )}
                     {hasPermission('users:manage') && u.accountStatus === 'suspended' && (
                       <AppButton size="sm" variant="success" onClick={() => setActionModal({ type: 'restore', user: u })}>Restore</AppButton>
+                    )}
+                    {hasPermission('users:delete') && (
+                      <AppButton size="sm" variant="danger" onClick={() => setActionModal({ type: 'delete', user: u })}>Delete</AppButton>
                     )}
                   </td>
                 </tr>
@@ -163,7 +192,11 @@ export const AdminUsersPage: React.FC = () => {
         <div className="modal-backdrop" role="dialog" aria-modal="true">
           <div className="modal-panel">
             <h2 style={{ marginTop: 0 }}>
-              {actionModal.type === 'suspend' ? 'Confirm Account Suspension' : 'Confirm Account Restoration'}
+              {actionModal.type === 'suspend'
+                ? 'Confirm Account Suspension'
+                : actionModal.type === 'restore'
+                  ? 'Confirm Account Restoration'
+                  : 'Confirm Permanent Account Deletion'}
             </h2>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               Target: {actionModal.user.email ?? actionModal.user.id}. Provide a clear administrative audit reason:
@@ -172,12 +205,12 @@ export const AdminUsersPage: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <AppButton variant="secondary" onClick={() => { setActionModal(null); setReason(''); }}>Cancel</AppButton>
               <AppButton
-                variant={actionModal.type === 'suspend' ? 'danger' : 'success'}
+                variant={actionModal.type === 'restore' ? 'success' : 'danger'}
                 loading={actionLoading}
                 disabled={reason.trim().length < 3}
                 onClick={() => void executeAccountAction()}
               >
-                Confirm {actionModal.type === 'suspend' ? 'Suspend' : 'Restore'}
+                Confirm {actionModal.type === 'suspend' ? 'Suspend' : actionModal.type === 'restore' ? 'Restore' : 'Delete'}
               </AppButton>
             </div>
           </div>
@@ -332,6 +365,10 @@ export const AdminChargingPage: React.FC = () => {
   const [data, setData] = useState<AdminChargingActivityDto | null>(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
+  const [userIdFilter, setUserIdFilter] = useState('');
+  const [deviceIdFilter, setDeviceIdFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -339,8 +376,12 @@ export const AdminChargingPage: React.FC = () => {
     setLoading(true);
     setError(null);
     const res = await webServices.admin.listChargingActivity({
+      userId: userIdFilter.trim() || undefined,
+      deviceId: deviceIdFilter.trim() || undefined,
       status: statusFilter || undefined,
       mode: modeFilter || undefined,
+      from: fromDate ? new Date(`${fromDate}T00:00:00Z`).toISOString() : undefined,
+      to: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
     });
     setLoading(false);
     if (res.ok) setData(res.data);
@@ -354,50 +395,87 @@ export const AdminChargingPage: React.FC = () => {
   return (
     <div>
       <AppHeader title="Platform Charging Activity" subtitle="Monitor active, completed, interrupted, and faulted charging sessions." />
-      <div className="card" style={{ marginBottom: 16, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <select className="select" aria-label="Session status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="">All Statuses</option>
-          <option value="active">Active</option>
-          <option value="completed">Completed</option>
-          <option value="interrupted">Interrupted</option>
-          <option value="failed">Failed</option>
-        </select>
-        <select className="select" aria-label="Charging mode" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)}>
-          <option value="">All Modes</option>
-          <option value="AUTO_SOC">Auto SoC</option>
-          <option value="SCHEDULED">Scheduled</option>
-          <option value="TIMER">Timer</option>
-          <option value="MANUAL">Manual</option>
-        </select>
+      <div className="card" style={{ marginBottom: 16, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <AppInput label="User UUID" value={userIdFilter} onChange={(e) => setUserIdFilter(e.target.value)} />
+        <AppInput label="Device UUID" value={deviceIdFilter} onChange={(e) => setDeviceIdFilter(e.target.value)} />
+        <div>
+          <label htmlFor="session-status-filter" className="field-label">Status</label>
+          <select id="session-status-filter" className="select" aria-label="Session status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="completed">Completed</option>
+            <option value="interrupted">Interrupted</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="charging-mode-filter" className="field-label">Mode</label>
+          <select id="charging-mode-filter" className="select" aria-label="Charging mode" value={modeFilter} onChange={(e) => setModeFilter(e.target.value)}>
+            <option value="">All Modes</option>
+            <option value="AUTO_SOC">Auto SoC</option>
+            <option value="SCHEDULED">Scheduled</option>
+            <option value="TIMER">Timer</option>
+            <option value="MANUAL">Manual</option>
+          </select>
+        </div>
+        <AppInput label="From" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+        <AppInput label="To" type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+        <AppButton size="sm" onClick={() => void load()}>Filter</AppButton>
       </div>
 
       {loading ? (
         <AppLoader label="Loading charging activity..." />
       ) : error || !data ? (
         <ErrorState message={error ?? 'Failed loading charging activity.'} onRetry={() => void load()} />
-      ) : data.sessions.length === 0 ? (
-        <EmptyState title="No sessions recorded" description="No platform charging sessions match the current filters." />
       ) : (
-        <div className="card table-wrap">
-          <table className="table">
-            <thead>
-              <tr><th>Device</th><th>Owner</th><th>Mode</th><th>Start</th><th>End</th><th>Controller State</th><th>Status</th></tr>
-            </thead>
-            <tbody>
-              {data.sessions.map((s) => (
-                <tr key={s.id}>
-                  <td><strong>{s.deviceName}</strong></td>
-                  <td style={{ fontSize: 12 }}>{s.ownerEmail ?? '—'}</td>
-                  <td>{(s.automationMode ?? s.triggerMode).replace(/_/g, ' ')}</td>
-                  <td style={{ fontSize: 12 }}>{new Date(s.startedAt).toLocaleString()}</td>
-                  <td style={{ fontSize: 12 }}>{s.stoppedAt ? new Date(s.stoppedAt).toLocaleString() : 'Active'}</td>
-                  <td>{s.latestCommandAck ?? '—'}</td>
-                  <td>{s.sessionStatus}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {data.sessions.length === 0 ? (
+            <EmptyState title="No sessions recorded" description="No platform charging sessions match the current filters." />
+          ) : (
+            <div className="card table-wrap" style={{ marginBottom: 18 }}>
+              <table className="table">
+                <thead>
+                  <tr><th>Device</th><th>Owner</th><th>Mode</th><th>Start</th><th>End</th><th>Controller State</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {data.sessions.map((s) => (
+                    <tr key={s.id}>
+                      <td><strong>{s.deviceName}</strong></td>
+                      <td style={{ fontSize: 12 }}>{s.ownerEmail ?? '—'}</td>
+                      <td>{(s.automationMode ?? s.triggerMode).replace(/_/g, ' ')}</td>
+                      <td style={{ fontSize: 12 }}>{new Date(s.startedAt).toLocaleString()}</td>
+                      <td style={{ fontSize: 12 }}>{s.stoppedAt ? new Date(s.stoppedAt).toLocaleString() : 'Active'}</td>
+                      <td>{s.latestCommandAck ?? '—'}</td>
+                      <td>{s.sessionStatus}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {data.faults.length > 0 && (
+            <div className="card table-wrap">
+              <h2 className="card-title">Recent Device-Reported Faults ({data.faults.length})</h2>
+              <table className="table">
+                <thead>
+                  <tr><th>Code</th><th>Severity</th><th>Description</th><th>Status</th><th>Detected</th></tr>
+                </thead>
+                <tbody>
+                  {data.faults.map((f) => (
+                    <tr key={f.id}>
+                      <td><strong>{f.fault_code}</strong></td>
+                      <td>{f.severity}</td>
+                      <td>{f.description}</td>
+                      <td>{f.status}</td>
+                      <td style={{ fontSize: 12 }}>{new Date(f.detected_at).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
