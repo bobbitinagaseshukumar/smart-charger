@@ -1,10 +1,13 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { AdminProvider, useAdmin } from './context/AdminContext';
 import { DashboardProvider } from './context/DashboardContext';
 import { PublicLayout } from './components/layout/PublicLayout';
 import { DashboardLayout } from './components/layout/DashboardLayout';
+import { AdminLayout } from './components/layout/AdminLayout';
+import { AppLoader } from './components';
 import { HomePage } from './pages/public/HomePage';
 import {
   CompatibilityPage,
@@ -14,6 +17,7 @@ import {
   ProductPage,
   SecurityPage as PublicSecurityPage,
 } from './pages/public/ProductAndTechPages';
+import { HelpArticleDetailPage, HelpCenterPage } from './pages/public/HelpCenterPages';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/public/SupportAndLegalPages';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
 import { OverviewPage } from './pages/dashboard/OverviewPage';
@@ -39,12 +43,65 @@ import {
   ReportsAndSettingsPage,
   SessionDetailPage,
 } from './pages/dashboard/AnalyticsAndReportsPages';
+import {
+  AdminActivityPage,
+  AdminDashboardPage,
+  AdminLoginPage,
+  AdminSystemHealthPage,
+} from './pages/admin/AdminAuthAndOverviewPages';
+import {
+  AdminChargingPage,
+  AdminDevicesPage,
+  AdminUsersPage,
+} from './pages/admin/AdminUsersAndDevicesPages';
+import {
+  AdminAuditLogsPage,
+  AdminNotificationsPage,
+  AdminSettingsPage,
+  AdminSupportPage,
+} from './pages/admin/AdminCommsSupportAuditPages';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
+  return <>{children}</>;
+};
+
+const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
+  const { adminSession, checkingAdmin, adminDeniedMessage } = useAdmin();
+
+  if (!isAuthenticated) {
+    return <Navigate to="/admin/login" replace />;
+  }
+
+  if (checkingAdmin) {
+    return (
+      <div style={{ padding: 48 }}>
+        <AppLoader label="Verifying administrative authorization..." />
+      </div>
+    );
+  }
+
+  if (!adminSession) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <div className="card" style={{ maxWidth: 460 }}>
+          <h1 style={{ marginTop: 0, color: 'var(--danger)' }}>Access Denied</h1>
+          <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
+            {adminDeniedMessage || 'Your account does not hold administrative privileges to view this portal.'}
+          </p>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <Link to="/app" className="btn btn-outline btn-sm">Return to User Dashboard</Link>
+            <Link to="/admin/login" className="btn btn-primary btn-sm">Admin Sign In</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return <>{children}</>;
 };
 
@@ -57,6 +114,8 @@ export const AppRoutes: React.FC = () => (
       <Route path="/features" element={<FeaturesPage />} />
       <Route path="/compatibility" element={<CompatibilityPage />} />
       <Route path="/security" element={<PublicSecurityPage />} />
+      <Route path="/help" element={<HelpCenterPage />} />
+      <Route path="/help/articles/:slug" element={<HelpArticleDetailPage />} />
       <Route path="/faq" element={<FaqPage />} />
       <Route path="/support" element={<SupportPage />} />
       <Route path="/login" element={<LoginPage />} />
@@ -96,6 +155,28 @@ export const AppRoutes: React.FC = () => (
       <Route path="support" element={<DashboardSupportPage />} />
     </Route>
 
+    <Route path="/admin/login" element={<AdminLoginPage />} />
+    <Route
+      path="/admin"
+      element={
+        <RequireAdmin>
+          <AdminLayout />
+        </RequireAdmin>
+      }
+    >
+      <Route index element={<Navigate to="/admin/dashboard" replace />} />
+      <Route path="dashboard" element={<AdminDashboardPage />} />
+      <Route path="users" element={<AdminUsersPage />} />
+      <Route path="devices" element={<AdminDevicesPage />} />
+      <Route path="charging" element={<AdminChargingPage />} />
+      <Route path="notifications" element={<AdminNotificationsPage />} />
+      <Route path="support" element={<AdminSupportPage />} />
+      <Route path="activity" element={<AdminActivityPage />} />
+      <Route path="system-health" element={<AdminSystemHealthPage />} />
+      <Route path="settings" element={<AdminSettingsPage />} />
+      <Route path="audit-logs" element={<AdminAuditLogsPage />} />
+    </Route>
+
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>
 );
@@ -104,11 +185,13 @@ export const App: React.FC = () => {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <DashboardProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </DashboardProvider>
+        <AdminProvider>
+          <DashboardProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </DashboardProvider>
+        </AdminProvider>
       </AuthProvider>
     </ThemeProvider>
   );

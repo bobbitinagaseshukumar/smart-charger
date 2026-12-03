@@ -9,6 +9,7 @@ import {
 } from '@smart-switch/shared-types';
 import { ThemeProvider } from '../context/ThemeContext';
 import { AuthProvider } from '../context/AuthContext';
+import { AdminProvider } from '../context/AdminContext';
 import { DashboardProvider } from '../context/DashboardContext';
 import { AppRoutes } from '../App';
 import {
@@ -32,11 +33,13 @@ function renderAt(initialPath: string) {
   return render(
     <ThemeProvider>
       <AuthProvider>
-        <DashboardProvider>
-          <MemoryRouter initialEntries={[initialPath]}>
-            <AppRoutes />
-          </MemoryRouter>
-        </DashboardProvider>
+        <AdminProvider>
+          <DashboardProvider>
+            <MemoryRouter initialEntries={[initialPath]}>
+              <AppRoutes />
+            </MemoryRouter>
+          </DashboardProvider>
+        </AdminProvider>
       </AuthProvider>
     </ThemeProvider>
   );
@@ -426,5 +429,33 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
 
     expect(screen.getByRole('heading', { name: /Charging Analytics/i })).toBeInTheDocument();
+  });
+
+  it('protects /admin routes via RequireAdmin and renders Help Center & Admin Login cleanly', () => {
+    cleanup();
+    renderAt('/admin/dashboard');
+    expect(screen.getByText(/SMART SWITCH Admin Portal/i)).toBeInTheDocument();
+
+    cleanup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            query: '',
+            categories: [
+              { categoryKey: 'bluetooth', categoryLabel: 'Bluetooth Connection', articleCount: 1 },
+            ],
+            articles: [],
+            faqs: [],
+          },
+        }),
+      }))
+    );
+    renderAt('/help');
+    expect(screen.getByRole('heading', { name: /SMART SWITCH Help Center/i })).toBeInTheDocument();
   });
 });

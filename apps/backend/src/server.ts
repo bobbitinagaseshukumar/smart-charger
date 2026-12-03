@@ -13,6 +13,7 @@ import { deviceReconciliationService } from './modules/device-cloud/services/dev
 import { deviceHeartbeatService } from './modules/device-cloud/services/device-heartbeat.service.js';
 import { deviceCommandDeliveryService } from './modules/device-cloud/services/device-command-delivery.service.js';
 import { processExpiredDurationSessions } from './modules/automation/jobs/duration.processor.js';
+import { recordBackgroundJobOutcome } from './utils/jobHealthTracker.js';
 
 const env = getEnv();
 const app = createApp();
@@ -45,9 +46,14 @@ initializeMqttSubscriber(async (deviceIdentifier, channel, msg) => {
 
 const heartbeatSweepTimer = setInterval(() => {
   if (!isSupabaseConfigured()) return;
-  void deviceHeartbeatService.markMissedHeartbeatsOffline().catch((err) => {
-    logger.warn({ err: err instanceof Error ? err.message : 'heartbeat_sweep_err' }, 'Heartbeat sweep skipped.');
-  });
+  void deviceHeartbeatService
+    .markMissedHeartbeatsOffline()
+    .then(() => recordBackgroundJobOutcome('heartbeat_sweep', 'ok'))
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : 'heartbeat_sweep_err';
+      recordBackgroundJobOutcome('heartbeat_sweep', 'error', msg);
+      logger.warn({ err: msg }, 'Heartbeat sweep skipped.');
+    });
   void processExpiredDurationSessions(async ({ deviceId, ownerId, commandIdentifier }) => {
     await deviceCommandDeliveryService.dispatchRemoteCommand({
       deviceId,
@@ -56,9 +62,13 @@ const heartbeatSweepTimer = setInterval(() => {
       payload: { reason: 'duration_elapsed' },
       commandIdentifier,
     });
-  }).catch((err) => {
-    logger.warn({ err: err instanceof Error ? err.message : 'duration_sweep_err' }, 'Duration expiry sweep skipped.');
-  });
+  })
+    .then(() => recordBackgroundJobOutcome('duration_expiry_sweep', 'ok'))
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : 'duration_sweep_err';
+      recordBackgroundJobOutcome('duration_expiry_sweep', 'error', msg);
+      logger.warn({ err: msg }, 'Duration expiry sweep skipped.');
+    });
 }, 30_000);
 heartbeatSweepTimer.unref();
 

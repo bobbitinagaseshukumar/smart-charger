@@ -1,45 +1,84 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AppButton, AppInput } from '../../components';
+import { webServices } from '../../services/webServices';
 
 export const SupportPage: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [subject, setSubject] = useState('');
+  const [category, setCategory] = useState<'general' | 'pairing' | 'bluetooth' | 'wifi' | 'safety_fault'>('general');
   const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStatusMsg(null);
+    setErrorMsg(null);
     if (!name.trim() || !email.trim() || !message.trim()) {
-      setStatusMsg('Please complete all fields before submitting.');
+      setErrorMsg('Please complete all fields before submitting.');
       return;
     }
-    setStatusMsg(
-      'Support submission interface is ready. Connect the backend support endpoint in Phase 3 to dispatch tickets.'
-    );
+    setSubmitting(true);
+    const res = await webServices.support.submitPublicTicket({
+      name: name.trim(),
+      email: email.trim(),
+      subject: subject.trim() || 'Contact & Support Request',
+      category,
+      message: message.trim(),
+    });
+    setSubmitting(false);
+
+    if (res.ok) {
+      setStatusMsg(
+        `Ticket ${res.data.ticketNumber} submitted (${res.data.status}). Sign in anytime to attach diagnostics or track replies in My Support Tickets.`
+      );
+      setSubject('');
+      setMessage('');
+    } else {
+      setErrorMsg(res.error.message || 'Unable to submit support request.');
+    }
   };
 
   return (
     <section className="section">
       <div className="container" style={{ maxWidth: 680 }}>
-        <h1 style={{ margin: '0 0 8px', fontSize: 32 }}>Contact &amp; Support</h1>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <h1 style={{ margin: '0 0 8px', fontSize: 32 }}>Contact &amp; Support</h1>
+          <Link to="/help" className="btn btn-outline btn-sm">Browse Help Center</Link>
+        </div>
         <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
-          Need assistance with pairing, Wi-Fi setup, or safety rules? Send our engineering support
-          team a message.
+          Need assistance with pairing, Wi-Fi setup, or safety rules? Submit a real tracked ticket to our support engineering team.
         </p>
 
         <form className="card" onSubmit={handleSubmit}>
           <AppInput label="Full Name" value={name} onChange={(e) => setName(e.target.value)} required />
-          <AppInput
-            label="Email Address"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
+          <AppInput label="Email Address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <AppInput label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} required />
           <div className="field">
-            <label htmlFor="support-msg" className="field-label">
-              How can we help?
-            </label>
+            <label htmlFor="pub-sup-cat" className="field-label">Category</label>
+            <select
+              id="pub-sup-cat"
+              className="select"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as typeof category)}
+            >
+              <option value="general">General Question</option>
+              <option value="pairing">Device Pairing</option>
+              <option value="bluetooth">Bluetooth Connection</option>
+              <option value="wifi">Wi-Fi Connection</option>
+              <option value="safety_fault">Hardware Safety Concern</option>
+            </select>
+          </div>
+          {category === 'safety_fault' && (
+            <div style={{ padding: 10, borderRadius: 8, background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 12, marginBottom: 12 }}>
+              Safety Warning: Unplug energized hardware immediately if you detect overheating, smoke, or physical damage. Never bypass controller safety protections.
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="support-msg" className="field-label">How can we help?</label>
             <textarea
               id="support-msg"
               rows={4}
@@ -49,10 +88,9 @@ export const SupportPage: React.FC = () => {
               required
             />
           </div>
-          {statusMsg && (
-            <p style={{ fontSize: 13, color: 'var(--info)', marginBottom: 14 }}>{statusMsg}</p>
-          )}
-          <AppButton type="submit">Submit Request</AppButton>
+          {errorMsg && <p role="alert" style={{ fontSize: 13, color: 'var(--danger)', marginBottom: 12 }}>{errorMsg}</p>}
+          {statusMsg && <p style={{ fontSize: 13, color: 'var(--success)', marginBottom: 12 }}>{statusMsg}</p>}
+          <AppButton type="submit" loading={submitting}>Submit Support Ticket</AppButton>
         </form>
       </div>
     </section>

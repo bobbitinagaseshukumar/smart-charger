@@ -379,26 +379,4 @@ export {
   AccountPreferencesPage,
 } from './AccountManagementPages';
 
-export const DashboardSupportPage: React.FC = () => (
-  <div>
-    <AppHeader title="Help & Support" subtitle="Operational guidance and troubleshooting for your SMART SWITCH." />
-    <div className="grid-2">
-      <div className="card">
-        <h2 className="card-title">Hardware Offline Troubleshooting</h2>
-        <ul style={{ fontSize: 14, color: 'var(--text-secondary)', paddingLeft: 18 }}>
-          <li>Verify the wall outlet has mains power and the switch status LED is lit.</li>
-          <li>If your Wi-Fi password changed, use the SMART SWITCH Mobile App over BLE to update Wi-Fi credentials.</li>
-          <li>Saved schedules and safety limits keep running locally during internet outages.</li>
-        </ul>
-      </div>
-      <div className="card">
-        <h2 className="card-title">OS Battery Automation Notes</h2>
-        <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
-          Automatic percentage charging requires battery telemetry from your smartphone. Keep
-          background permission enabled on Android or configure the guided Shortcuts automation on
-          iOS for unattended triggers.
-        </p>
-      </div>
-    </div>
-  </div>
-);
+export { DashboardSupportPage } from './DashboardSupportPages';

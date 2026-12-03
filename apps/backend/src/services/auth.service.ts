@@ -28,6 +28,20 @@ export const authService = {
       throw new ApiError(401, 'UNAUTHORIZED', error?.message ?? 'Invalid email or password.');
     }
 
+    try {
+      const admin = createSupabaseAdminClient();
+      const { data: prof } = await admin
+        .from('profiles')
+        .select('account_status')
+        .eq('id', data.user.id)
+        .maybeSingle();
+      if (prof?.account_status === 'suspended') {
+        throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+    }
+
     await recordUserAuthSession({
       userId: data.user.id,
       accessToken: data.session.access_token,

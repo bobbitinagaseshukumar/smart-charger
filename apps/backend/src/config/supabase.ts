@@ -53,11 +53,15 @@ export function createUserScopedSupabaseClient(userAccessToken: string): Supabas
     );
   }
   return createClient(baseUrl, env.SUPABASE_ANON_KEY, {
-    global: {
-      headers: {
-        Authorization: `Bearer ${userAccessToken}`,
-      },
-    },
+    ...(userAccessToken
+      ? {
+          global: {
+            headers: {
+              Authorization: `Bearer ${userAccessToken}`,
+            },
+          },
+        }
+      : {}),
     auth: {
       persistSession: false,
       autoRefreshToken: false,

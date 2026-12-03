@@ -7,6 +7,9 @@ import {
   evaluatePasswordPolicy,
   spacing,
   type AppNotification,
+  type HelpArticleDto,
+  type HelpCategorySummaryDto,
+  type HelpFaqDto,
   type NotificationFilterTab,
   type NotificationPreferences,
   type SecurityOverviewResponse,
@@ -801,22 +804,103 @@ export const LanguageSettingsScreen: React.FC = () => {
 };
 
 export const HelpCentreScreen: React.FC = () => {
+  const nav = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const { palette } = useMobileApp();
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const [categories, setCategories] = useState<HelpCategorySummaryDto[]>([]);
+  const [articles, setArticles] = useState<HelpArticleDto[]>([]);
+  const [faqs, setFaqs] = useState<HelpFaqDto[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadHelp = async (qVal = query, catVal = category) => {
+    setLoading(true);
+    const res = await mobileServices.help.search({
+      q: qVal.trim() || undefined,
+      category: catVal || undefined,
+    });
+    setLoading(false);
+    if (res.ok) {
+      setCategories(res.data.categories);
+      setArticles(res.data.articles);
+      setFaqs(res.data.faqs);
+    }
+  };
+
+  useEffect(() => {
+    void loadHelp('', '');
+  }, []);
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
     >
-      <AppCard>
-        <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary, marginBottom: 6 }}>
-          Background Battery Monitoring (Android &amp; iOS)
-        </Text>
-        <Text style={{ fontSize: 13, color: palette.textSecondary, lineHeight: 20 }}>
-          Android uses a Foreground Service when automatic percentage mode is armed. iOS restricts
-          continuous background polling; use BLE background wake or Apple Shortcuts automations for
-          reliable unattended percentage triggers.
-        </Text>
-      </AppCard>
+      <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary, marginBottom: 10 }}>
+        Help &amp; Support Center
+      </Text>
+
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <AppButton title="Guided Troubleshooting" size="sm" onPress={() => nav.navigate('Troubleshooting')} />
+        <AppButton title="My Support Tickets" size="sm" variant="outline" onPress={() => nav.navigate('MySupportTickets')} />
+        <AppButton title="New Ticket" size="sm" variant="outline" onPress={() => nav.navigate('CreateSupportTicket')} />
+      </View>
+
+      <AppInput label="Search Help Articles & FAQs" value={query} onChangeText={setQuery} placeholder="Bluetooth, Wi-Fi, OTP, battery..." />
+      <View style={{ marginBottom: 12 }}>
+        <AppButton title={loading ? 'Searching...' : 'Search'} size="sm" onPress={() => void loadHelp(query, category)} />
+      </View>
+
+      {categories.length > 0 && (
+        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          <AppButton
+            title="All"
+            size="sm"
+            variant={!category ? 'primary' : 'outline'}
+            onPress={() => { setCategory(''); void loadHelp(query, ''); }}
+          />
+          {categories.slice(0, 8).map((c) => (
+            <AppButton
+              key={c.categoryKey}
+              title={c.categoryLabel}
+              size="sm"
+              variant={category === c.categoryKey ? 'primary' : 'outline'}
+              onPress={() => { setCategory(c.categoryKey); void loadHelp(query, c.categoryKey); }}
+            />
+          ))}
+        </View>
+      )}
+
+      {articles.length === 0 ? (
+        <EmptyState title="No matching articles" description="Try another keyword or open a support ticket." />
+      ) : (
+        articles.slice(0, 8).map((a) => (
+          <View key={a.slug} style={{ marginBottom: 8 }}>
+            <AppCard>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: palette.accent }}>{a.categoryLabel}</Text>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginTop: 2 }}>{a.title}</Text>
+              <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4, marginBottom: 8 }}>{a.summary}</Text>
+              <AppButton title="Read Guide" size="sm" variant="outline" onPress={() => nav.navigate('HelpArticleDetail', { slug: a.slug })} />
+            </AppCard>
+          </View>
+        ))
+      )}
+
+      {faqs.length > 0 && (
+        <View style={{ marginTop: 10 }}>
+          <AppCard>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+              Frequently Asked Questions
+            </Text>
+            {faqs.slice(0, 6).map((f) => (
+              <View key={f.slug} style={{ marginBottom: 10 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary }}>{f.question}</Text>
+                <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 2 }}>{f.answer}</Text>
+              </View>
+            ))}
+          </AppCard>
+        </View>
+      )}
     </ScrollView>
   );
 };

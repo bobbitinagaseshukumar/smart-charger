@@ -134,5 +134,12 @@ export type NotificationEventType =
   | 'scheduled_maintenance_reminder'
   | 'device_health_report'
   | 'monthly_charging_report'
+  // Support Lifecycle Emails
+  | 'support_ticket_submitted'
+  | 'support_ticket_assigned'
+  | 'support_ticket_replied'
+  | 'support_ticket_escalated'
+  | 'support_ticket_resolved'
+  | 'support_ticket_closed'
   // Diagnostic
   | 'test_email';

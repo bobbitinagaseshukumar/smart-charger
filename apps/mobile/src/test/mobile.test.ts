@@ -34,7 +34,7 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: vi.fn(async () => undefined),
 }));
 
-import { resolveAnalyticsDateRange, SmartSwitchHttpClient } from '@smart-switch/shared-types';
+import { createHelpService, createSupportService, resolveAnalyticsDateRange, SmartSwitchHttpClient } from '@smart-switch/shared-types';
 import { batteryService } from '../services/batteryService';
 import { bluetoothService } from '../services/bluetoothService';
 import { pushRegistrationService } from '../services/pushRegistrationService';
@@ -103,5 +103,15 @@ describe('SMART SWITCH Mobile Services', () => {
     const customRange = resolveAnalyticsDateRange('CUSTOM', 'UTC', '2026-12-01', '2026-12-03');
     expect(customRange.fromIso).toBe('2026-12-01T00:00:00.000Z');
     expect(customRange.toIso).toBe('2026-12-03T23:59:59.999Z');
+  });
+
+  it('rejects empty support diagnostics/help calls honestly when backend API URL is unconfigured', async () => {
+    const client = new SmartSwitchHttpClient({ baseUrl: '', getAccessToken: () => null });
+    const sup = createSupportService(client);
+    const help = createHelpService(client);
+    const diagRes = await sup.getDeviceDiagnostics('dev-1');
+    const helpRes = await help.search({ q: 'bluetooth' });
+    expect(diagRes.ok).toBe(false);
+    expect(helpRes.ok).toBe(false);
   });
 });

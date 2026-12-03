@@ -1,6 +1,17 @@
 import type {
   AccountPreferences,
+  AdminAuditLogDto,
+  AdminChargingActivityDto,
+  AdminDashboardOverviewDto,
+  AdminDeviceDetailDto,
+  AdminDeviceSummaryDto,
   AdminEmailMonitoringResponse,
+  AdminRoleAssignmentDto,
+  AdminSessionContextDto,
+  AdminSystemHealthDto,
+  AdminSystemSettingDto,
+  AdminUserDetailDto,
+  AdminUserSummaryDto,
   AnalyticsOverviewSummary,
   ApiResult,
   AuthSession,
@@ -20,6 +31,7 @@ import type {
   CreateGroupRequest,
   CreateRoomRequest,
   CreateScheduleRequest,
+  CreateSupportTicketRequest,
   CriticalAlertItem,
   DashboardOverviewResponse,
   DeleteAccountRequest,
@@ -28,6 +40,7 @@ import type {
   DeviceAnalyticsResponse,
   DeviceCommandEntry,
   DeviceDetailBundle,
+  DeviceDiagnosticReportDto,
   DeviceFaultDto,
   DeviceGroup,
   DeviceHealthSnapshotDto,
@@ -35,6 +48,8 @@ import type {
   DeviceRoom,
   EmailDeliveryListResponse,
   ForgotPasswordRequest,
+  HelpArticleDto,
+  HelpSearchResponseDto,
   HistoryFilterParams,
   IssueCommandRequest,
   LoginRequest,
@@ -57,6 +72,9 @@ import type {
   ResetPasswordRequest,
   SecurityOverviewResponse,
   SecuritySessionInfo,
+  SupportAttachmentDto,
+  SupportTicketDetailDto,
+  SupportTicketDto,
   TestEmailResponse,
   UpdateAccountPreferencesRequest,
   UpdateAutomationRuleRequest,
@@ -71,6 +89,8 @@ import type {
   VerifyPasswordOtpResponse,
 } from '../api/contracts';
 import type {
+  AdminPermission,
+  AdminRole,
   ChargingHistoryEntry,
   ChargingRuleConfig,
   ChargingSchedule,
@@ -89,6 +109,9 @@ export interface SmartSwitchApiServices {
   notification: ReturnType<typeof createNotificationService>;
   analytics: ReturnType<typeof createAnalyticsService>;
   monitoring: ReturnType<typeof createMonitoringService>;
+  help: ReturnType<typeof createHelpService>;
+  support: ReturnType<typeof createSupportService>;
+  admin: ReturnType<typeof createAdminService>;
   websocket: SmartSwitchWebSocketService;
 }
 
@@ -1162,6 +1185,374 @@ export class SmartSwitchWebSocketService {
   }
 }
 
+export function createHelpService(http: SmartSwitchHttpClient) {
+  return {
+    search: (
+      params?: { q?: string; category?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<HelpSearchResponseDto>> => {
+      const qs = new URLSearchParams();
+      if (params?.q) qs.set('q', params.q);
+      if (params?.category) qs.set('category', params.category);
+      const q = qs.toString();
+      return http.request<HelpSearchResponseDto>(`/api/help${q ? `?${q}` : ''}`, {
+        signal,
+        skipAuth: true,
+      });
+    },
+
+    getArticle: (slug: string, signal?: AbortSignal): Promise<ApiResult<{ article: HelpArticleDto; related: HelpArticleDto[] }>> =>
+      http.request(`/api/help/articles/${encodeURIComponent(slug)}`, { signal, skipAuth: true }),
+
+    submitArticleFeedback: (
+      slug: string,
+      payload: { helpful: boolean; comment?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ recorded: boolean }>> =>
+      http.request(`/api/help/articles/${encodeURIComponent(slug)}/feedback`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+  };
+}
+
+export function createSupportService(http: SmartSwitchHttpClient) {
+  return {
+    submitPublicTicket: (
+      payload: CreateSupportTicketRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportTicketDto>> =>
+      http.request<SupportTicketDto>('/api/support/tickets/public', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    listMyTickets: (signal?: AbortSignal): Promise<ApiResult<SupportTicketDto[]>> =>
+      http.request<SupportTicketDto[]>('/api/support/tickets', { signal }),
+
+    createTicket: (
+      payload: CreateSupportTicketRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportTicketDto>> =>
+      http.request<SupportTicketDto>('/api/support/tickets', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getMyTicketDetail: (ticketId: string, signal?: AbortSignal): Promise<ApiResult<SupportTicketDetailDto>> =>
+      http.request<SupportTicketDetailDto>(`/api/support/tickets/${encodeURIComponent(ticketId)}`, { signal }),
+
+    replyMyTicket: (
+      ticketId: string,
+      message: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ id: string }>> =>
+      http.request(`/api/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+        method: 'POST',
+        body: { message },
+        signal,
+      }),
+
+    getDeviceDiagnostics: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceDiagnosticReportDto>> =>
+      http.request<DeviceDiagnosticReportDto>(`/api/support/diagnostics/${encodeURIComponent(deviceId)}`, {
+        signal,
+      }),
+
+    uploadAttachment: (
+      ticketId: string,
+      payload: { fileName: string; mimeType: string; contentBase64: string; messageId?: string | null },
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportAttachmentDto>> =>
+      http.request<SupportAttachmentDto>(`/api/support/tickets/${encodeURIComponent(ticketId)}/attachments`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getAttachmentSignedUrl: (
+      ticketId: string,
+      attachmentId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ url: string; expiresInSeconds: number }>> =>
+      http.request<{ url: string; expiresInSeconds: number }>(
+        `/api/support/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
+        { signal }
+      ),
+
+    submitFeedback: (
+      ticketId: string,
+      payload: { rating: number; comment?: string; resolutionConfirmed?: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportTicketDto>> =>
+      http.request<SupportTicketDto>(`/api/support/tickets/${encodeURIComponent(ticketId)}/feedback`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    reopenTicket: (
+      ticketId: string,
+      reason: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportTicketDto>> =>
+      http.request<SupportTicketDto>(`/api/support/tickets/${encodeURIComponent(ticketId)}/reopen`, {
+        method: 'POST',
+        body: { reason },
+        signal,
+      }),
+  };
+}
+
+export function createAdminService(http: SmartSwitchHttpClient) {
+  return {
+    login: (
+      payload: LoginRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AuthSession & { admin: AdminSessionContextDto }>> =>
+      http.request<AuthSession & { admin: AdminSessionContextDto }>('/api/admin/auth/login', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    getSession: (signal?: AbortSignal): Promise<ApiResult<AdminSessionContextDto>> =>
+      http.request<AdminSessionContextDto>('/api/admin/session', { signal }),
+
+    getDashboardOverview: (signal?: AbortSignal): Promise<ApiResult<AdminDashboardOverviewDto>> =>
+      http.request<AdminDashboardOverviewDto>('/api/admin/dashboard/overview', { signal }),
+
+    getSystemHealth: (signal?: AbortSignal): Promise<ApiResult<AdminSystemHealthDto>> =>
+      http.request<AdminSystemHealthDto>('/api/admin/system-health', { signal }),
+
+    listUsers: (
+      params?: { q?: string; status?: string; from?: string; to?: string; page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: AdminUserSummaryDto[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.q) qs.set('q', params.q);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/admin/users${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getUserDetail: (userId: string, signal?: AbortSignal): Promise<ApiResult<AdminUserDetailDto>> =>
+      http.request<AdminUserDetailDto>(`/api/admin/users/${encodeURIComponent(userId)}`, { signal }),
+
+    suspendUser: (
+      userId: string,
+      payload: { reason: string; notifyUser?: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ userId: string; accountStatus: string }>> =>
+      http.request(`/api/admin/users/${encodeURIComponent(userId)}/suspend`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    restoreUser: (
+      userId: string,
+      payload: { reason: string; notifyUser?: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ userId: string; accountStatus: string }>> =>
+      http.request(`/api/admin/users/${encodeURIComponent(userId)}/restore`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    listDevices: (
+      params?: { q?: string; connectionStatus?: string; page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: AdminDeviceSummaryDto[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.q) qs.set('q', params.q);
+      if (params?.connectionStatus) qs.set('connectionStatus', params.connectionStatus);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/admin/devices${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getDeviceDetail: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<AdminDeviceDetailDto>> =>
+      http.request<AdminDeviceDetailDto>(`/api/admin/devices/${encodeURIComponent(deviceId)}`, { signal }),
+
+    updateDeviceMetadata: (
+      deviceId: string,
+      payload: { firmwareVersion?: string; reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ updated: boolean }>> =>
+      http.request(`/api/admin/devices/${encodeURIComponent(deviceId)}/metadata`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    issueEmergencyOff: (
+      deviceId: string,
+      payload: { reason: string },
+      signal?: AbortSignal
+    ): Promise<
+      ApiResult<{
+        commandId: string;
+        commandIdentifier: string;
+        status: string;
+        controllerAcknowledged: boolean;
+        message: string;
+      }>
+    > =>
+      http.request(`/api/admin/devices/${encodeURIComponent(deviceId)}/emergency-off`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    listChargingActivity: (
+      params?: { userId?: string; deviceId?: string; status?: string; mode?: string; from?: string; to?: string; page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AdminChargingActivityDto>> => {
+      const qs = new URLSearchParams();
+      if (params?.userId) qs.set('userId', params.userId);
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.mode) qs.set('mode', params.mode);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request<AdminChargingActivityDto>(`/api/admin/charging${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getNotificationsOverview: (signal?: AbortSignal): Promise<ApiResult<AdminEmailMonitoringResponse>> =>
+      http.request<AdminEmailMonitoringResponse>('/api/admin/email-monitoring', { signal }),
+
+    retryFailedNotifications: (signal?: AbortSignal): Promise<ApiResult<{ retried: number }>> =>
+      http.request<{ retried: number }>('/api/admin/email-monitoring/retry', { method: 'POST', signal }),
+
+    listSupportTickets: (
+      params?: { q?: string; status?: string; priority?: string; page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: SupportTicketDto[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.q) qs.set('q', params.q);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.priority) qs.set('priority', params.priority);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/admin/support/tickets${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getSupportTicketDetail: (ticketId: string, signal?: AbortSignal): Promise<ApiResult<SupportTicketDetailDto>> =>
+      http.request<SupportTicketDetailDto>(`/api/admin/support/tickets/${encodeURIComponent(ticketId)}`, { signal }),
+
+    updateSupportTicket: (
+      ticketId: string,
+      payload: { status?: string; priority?: string; assignedAdminId?: string | null; escalatedSafety?: boolean; reason?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<SupportTicketDto>> =>
+      http.request<SupportTicketDto>(`/api/admin/support/tickets/${encodeURIComponent(ticketId)}`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    addSupportTicketMessage: (
+      ticketId: string,
+      payload: { message: string; isInternalNote: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ id: string }>> =>
+      http.request(`/api/admin/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getSupportAttachmentSignedUrl: (
+      ticketId: string,
+      attachmentId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ url: string; expiresInSeconds: number }>> =>
+      http.request<{ url: string; expiresInSeconds: number }>(
+        `/api/admin/support/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachmentId)}/url`,
+        { signal }
+      ),
+
+    listActivityFeed: (
+      params?: { limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ events: DeviceActivityEntry[]; faults: DeviceFaultDto[] }>> => {
+      const q = params?.limit ? `?limit=${params.limit}` : '';
+      return http.request(`/api/admin/activity${q}`, { signal });
+    },
+
+    listAuditLogs: (
+      params?: { action?: string; result?: string; q?: string; page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: AdminAuditLogDto[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.action) qs.set('action', params.action);
+      if (params?.result) qs.set('result', params.result);
+      if (params?.q) qs.set('q', params.q);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/admin/audit-logs${q ? `?${q}` : ''}`, { signal });
+    },
+
+    listRoles: (signal?: AbortSignal): Promise<ApiResult<AdminRoleAssignmentDto[]>> =>
+      http.request<AdminRoleAssignmentDto[]>('/api/admin/roles', { signal }),
+
+    upsertRole: (
+      userId: string,
+      payload: { role: AdminRole; permissions?: AdminPermission[]; isActive?: boolean; reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AdminRoleAssignmentDto>> =>
+      http.request<AdminRoleAssignmentDto>(`/api/admin/roles/${encodeURIComponent(userId)}`, {
+        method: 'PUT',
+        body: payload,
+        signal,
+      }),
+
+    revokeRole: (
+      userId: string,
+      payload: { reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ revoked: boolean }>> =>
+      http.request<{ revoked: boolean }>(`/api/admin/roles/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        body: payload,
+        signal,
+      }),
+
+    listSettings: (signal?: AbortSignal): Promise<ApiResult<AdminSystemSettingDto[]>> =>
+      http.request<AdminSystemSettingDto[]>('/api/admin/settings', { signal }),
+
+    updateSetting: (
+      key: string,
+      payload: { value: unknown; reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AdminSystemSettingDto>> =>
+      http.request<AdminSystemSettingDto>(`/api/admin/settings/${encodeURIComponent(key)}`, {
+        method: 'PUT',
+        body: payload,
+        signal,
+      }),
+  };
+}
+
 export function createSmartSwitchServices(options: {
   apiBaseUrl: string;
   wsUrl: string;
@@ -1194,6 +1585,9 @@ export function createSmartSwitchServices(options: {
     notification: createNotificationService(http),
     analytics: createAnalyticsService(http),
     monitoring: createMonitoringService(http),
+    help: createHelpService(http),
+    support: createSupportService(http),
+    admin: createAdminService(http),
     websocket: new SmartSwitchWebSocketService(options.wsUrl, options.getAccessToken),
   };
 }

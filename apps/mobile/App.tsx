@@ -51,6 +51,13 @@ import {
   SessionDetailScreen,
 } from './src/screens/AnalyticsAndSessionScreens';
 import {
+  CreateSupportTicketScreen,
+  HelpArticleDetailScreen,
+  MySupportTicketsScreen,
+  SupportTicketDetailScreen,
+  TroubleshootingScreen,
+} from './src/screens/HelpAndSupportScreens';
+import {
   CriticalAlertsScreen,
   NotificationDetailScreen,
   NotificationHistoryScreen,
@@ -172,6 +179,11 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="ThemeSettings" component={ThemeSettingsScreen} options={{ title: 'Theme Settings' }} />
             <AppStack.Screen name="LanguageSettings" component={LanguageSettingsScreen} options={{ title: 'Language Preferences' }} />
             <AppStack.Screen name="HelpCentre" component={HelpCentreScreen} options={{ title: 'Help Centre' }} />
+            <AppStack.Screen name="HelpArticleDetail" component={HelpArticleDetailScreen} options={{ title: 'Help Guide' }} />
+            <AppStack.Screen name="Troubleshooting" component={TroubleshootingScreen} options={{ title: 'Guided Troubleshooting' }} />
+            <AppStack.Screen name="MySupportTickets" component={MySupportTicketsScreen} options={{ title: 'My Support Tickets' }} />
+            <AppStack.Screen name="CreateSupportTicket" component={CreateSupportTicketScreen} options={{ title: 'Submit Ticket' }} />
+            <AppStack.Screen name="SupportTicketDetail" component={SupportTicketDetailScreen} options={{ title: 'Ticket Conversation' }} />
             <AppStack.Screen name="About" component={AboutScreen} options={{ title: 'About SMART SWITCH' }} />
             <AppStack.Screen name="LogoutConfirm" component={LogoutConfirmScreen} options={{ title: 'Log Out' }} />
           </AppStack.Navigator>

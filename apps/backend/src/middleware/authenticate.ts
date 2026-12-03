@@ -23,6 +23,20 @@ export const authenticateUser = asyncHandler(
       throw new ApiError(401, 'INVALID_TOKEN', 'Authentication token is invalid or expired.');
     }
 
+    try {
+      const { data: profileStatusRow } = await supabase
+        .from('profiles')
+        .select('account_status')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      if (profileStatusRow?.account_status === 'suspended') {
+        throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'This account has been suspended by an administrator.');
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+    }
+
     const providersRaw = data.user.app_metadata?.providers;
     const authProviders = Array.isArray(providersRaw)
       ? providersRaw.map((p) => String(p))

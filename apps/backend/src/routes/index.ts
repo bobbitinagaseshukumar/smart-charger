@@ -20,6 +20,8 @@ import telemetryRoutes from './telemetry.routes.js';
 import { analyticsRouter, globalHistoryRouter, reportsRouter } from './analytics.routes.js';
 import webhookRoutes from './webhook.routes.js';
 import adminRoutes from './admin.routes.js';
+import supportRoutes from './support.routes.js';
+import helpRoutes from './help.routes.js';
 import { notificationController } from '../controllers/notification.controller.js';
 import { dashboardOverviewService } from '../services/dashboard-overview.service.js';
 import { authenticateUser } from '../middleware/authenticate.js';
@@ -88,6 +90,8 @@ router.put(
 );
 router.use('/webhooks', webhookRoutes);
 router.use('/admin', adminRoutes);
+router.use('/support', supportRoutes);
+router.use('/help', helpRoutes);
 router.use('/history', globalHistoryRouter);
 router.use('/analytics', analyticsRouter);
 router.use('/reports', reportsRouter);

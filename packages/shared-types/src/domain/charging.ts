@@ -528,3 +528,102 @@ export function resolveAnalyticsDateRange(
   };
 }
 
+export type AdminRole = 'super_admin' | 'admin' | 'support_admin' | 'read_only_admin';
+
+export type AdminPermission =
+  | 'users:read'
+  | 'users:manage'
+  | 'users:delete'
+  | 'devices:read'
+  | 'devices:manage'
+  | 'devices:command_emergency_off'
+  | 'charging:read'
+  | 'notifications:read'
+  | 'notifications:manage'
+  | 'support:read'
+  | 'support:manage'
+  | 'audit:read'
+  | 'firmware:manage'
+  | 'settings:read'
+  | 'settings:manage'
+  | 'roles:manage';
+
+export const ADMIN_ROLE_LABELS: Record<AdminRole, string> = {
+  super_admin: 'Super Admin',
+  admin: 'Admin',
+  support_admin: 'Support Admin',
+  read_only_admin: 'Read-only Administrator',
+};
+
+export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
+  super_admin: [
+    'users:read',
+    'users:manage',
+    'users:delete',
+    'devices:read',
+    'devices:manage',
+    'devices:command_emergency_off',
+    'charging:read',
+    'notifications:read',
+    'notifications:manage',
+    'support:read',
+    'support:manage',
+    'audit:read',
+    'firmware:manage',
+    'settings:read',
+    'settings:manage',
+    'roles:manage',
+  ],
+  admin: [
+    'users:read',
+    'users:manage',
+    'devices:read',
+    'devices:manage',
+    'devices:command_emergency_off',
+    'charging:read',
+    'notifications:read',
+    'notifications:manage',
+    'support:read',
+    'support:manage',
+    'audit:read',
+    'firmware:manage',
+    'settings:read',
+    'settings:manage',
+  ],
+  support_admin: [
+    'users:read',
+    'devices:read',
+    'charging:read',
+    'notifications:read',
+    'support:read',
+    'support:manage',
+    'audit:read',
+    'settings:read',
+  ],
+  read_only_admin: [
+    'users:read',
+    'devices:read',
+    'charging:read',
+    'notifications:read',
+    'support:read',
+    'audit:read',
+    'settings:read',
+  ],
+};
+
+export function resolveEffectiveAdminPermissions(
+  role: AdminRole,
+  extraPermissions: AdminPermission[] = []
+): AdminPermission[] {
+  const base = ADMIN_ROLE_PERMISSIONS[role] ?? [];
+  const merged = new Set<AdminPermission>(base);
+  for (const perm of extraPermissions) {
+    // Only super_admin may hold roles:manage or users:delete
+    if (role !== 'super_admin' && (perm === 'roles:manage' || perm === 'users:delete')) {
+      continue;
+    }
+    merged.add(perm);
+  }
+  return Array.from(merged);
+}
+

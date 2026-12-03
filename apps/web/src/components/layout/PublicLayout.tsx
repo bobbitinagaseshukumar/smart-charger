@@ -15,6 +15,7 @@ export const PublicLayout: React.FC = () => {
     { to: '/features', label: 'Features' },
     { to: '/compatibility', label: 'Compatibility' },
     { to: '/security', label: 'Security & Safety' },
+    { to: '/help', label: 'Help Center' },
     { to: '/faq', label: 'FAQ' },
     { to: '/support', label: 'Support' },
   ];

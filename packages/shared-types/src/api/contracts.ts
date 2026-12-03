@@ -999,3 +999,374 @@ export interface ReportSettingsDto {
   electricityRatePerKwh: number | null;
   electricityCurrency: string;
 }
+
+export interface AdminSessionContextDto {
+  userId: string;
+  email: string;
+  fullName: string;
+  role: import('../domain/charging').AdminRole;
+  roleLabel: string;
+  permissions: import('../domain/charging').AdminPermission[];
+  source: 'database' | 'env_bootstrap';
+}
+
+export interface AdminServiceCheckDto {
+  name: string;
+  status: 'healthy' | 'degraded' | 'unavailable';
+  detail: string;
+  checkedAt: string;
+}
+
+export interface AdminDashboardOverviewDto {
+  generatedAt: string;
+  statistics: {
+    totalUsers: number;
+    activeUsers: number;
+    suspendedUsers: number;
+    newRegistrations7d: number;
+    totalDevices: number;
+    onlineDevices: number;
+    offlineDevices: number;
+    activeChargingSessions: number;
+    completedChargingSessions: number;
+    reportedDeviceFaults: number;
+    activeDeviceFaults: number;
+    openSupportTickets: number;
+    escalatedSupportTickets: number;
+  };
+  systemStatus: {
+    backendApi: AdminServiceCheckDto;
+    database: AdminServiceCheckDto;
+    supabaseAuth: AdminServiceCheckDto;
+    emailService: AdminServiceCheckDto;
+    deviceComms: AdminServiceCheckDto;
+    backgroundJobs: AdminServiceCheckDto;
+  };
+  recentTrends: Array<{
+    date: string;
+    sessions: number;
+    newUsers: number;
+    faults: number;
+  }>;
+}
+
+export interface AdminSystemHealthDto {
+  checkedAt: string;
+  overallStatus: 'healthy' | 'degraded';
+  checks: AdminServiceCheckDto[];
+  metrics: {
+    wsConnectedDevices: number;
+    wsConnectedUsers: number;
+    mqttConfigured: boolean;
+    mqttConnected: boolean;
+    brevoConfigured: boolean;
+    brevoSenderVerified: boolean | null;
+    failedEmails24h: number;
+    activeFaults: number;
+    backgroundSweeps: Array<{
+      name: string;
+      intervalSeconds: number;
+      lastRunAt: string | null;
+      lastOutcome: 'ok' | 'error' | 'not_started_in_process';
+      lastError: string | null;
+    }>;
+  };
+  recentFailures: Array<{
+    id: string;
+    source: 'fault' | 'email_delivery' | 'audit';
+    title: string;
+    detail: string;
+    occurredAt: string;
+  }>;
+}
+
+export interface AdminUserSummaryDto {
+  id: string;
+  fullName: string;
+  email: string | null;
+  accountStatus: string;
+  deviceCount: number;
+  openSupportTickets: number;
+  lastLoginAt: string | null;
+  createdAt: string;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+}
+
+export interface AdminUserDetailDto {
+  user: AdminUserSummaryDto & {
+    phoneNumber: string | null;
+    timezone: string;
+    language: string;
+    suspendedBy: string | null;
+  };
+  devices: Array<{
+    id: string;
+    name: string;
+    publicDeviceId: string;
+    connectionStatus: string;
+    relayState: string;
+    firmwareVersion: string | null;
+    lastSeenAt: string | null;
+  }>;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    resourceType: string;
+    result: string;
+    createdAt: string;
+  }>;
+  supportHistory: SupportTicketDto[];
+}
+
+export interface AdminDeviceSummaryDto {
+  id: string;
+  publicDeviceId: string;
+  name: string;
+  model: string;
+  firmwareVersion: string | null;
+  ownerId: string | null;
+  ownerEmail: string | null;
+  ownerName: string | null;
+  connectionStatus: string;
+  relayState: string;
+  safetyLocked: boolean;
+  activeFaultCount: number;
+  lastSeenAt: string | null;
+  registeredAt: string;
+}
+
+export interface AdminDeviceDetailDto {
+  device: AdminDeviceSummaryDto;
+  telemetryHistory: Array<{
+    id: string;
+    voltage: number | null;
+    current: number | null;
+    temperature: number | null;
+    batteryPercentage: number | null;
+    source: string;
+    reportedAt: string;
+  }>;
+  commandHistory: Array<{
+    id: string;
+    commandType: string;
+    status: string;
+    issuedAt: string;
+    ackedAt: string | null;
+    failureReason: string | null;
+  }>;
+  faults: DeviceFaultDto[];
+  activity: DeviceActivityEntry[];
+}
+
+export interface AdminChargingActivityDto {
+  sessions: Array<
+    ChargingSessionRecord & {
+      ownerEmail: string | null;
+      ownerName: string | null;
+      latestCommandAck: string | null;
+    }
+  >;
+  faults: Array<
+    DeviceFaultDto & {
+      deviceName: string;
+      publicDeviceId: string | null;
+    }
+  >;
+  page: number;
+  limit: number;
+  total: number | null;
+}
+
+export interface AdminAuditLogDto {
+  id: string;
+  actorUserId: string | null;
+  actorEmail: string | null;
+  deviceId: string | null;
+  action: string;
+  resourceType: string;
+  resourceId: string | null;
+  result: 'success' | 'failure' | 'denied';
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AdminRoleAssignmentDto {
+  userId: string;
+  email: string | null;
+  fullName: string | null;
+  role: import('../domain/charging').AdminRole;
+  roleLabel: string;
+  permissions: import('../domain/charging').AdminPermission[];
+  isActive: boolean;
+  grantedBy: string | null;
+  grantReason: string | null;
+  source: 'database' | 'env_bootstrap';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminSystemSettingDto {
+  key: string;
+  value: unknown;
+  description: string | null;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface SupportTicketDto {
+  id: string;
+  ticketNumber: string;
+  userId: string | null;
+  requesterName: string;
+  requesterEmail: string;
+  deviceId: string | null;
+  deviceName?: string | null;
+  sessionId?: string | null;
+  subject: string;
+  category: string;
+  priority: 'low' | 'normal' | 'high' | 'critical';
+  status: 'submitted' | 'open' | 'in_progress' | 'waiting_user' | 'escalated' | 'resolved' | 'closed';
+  assignedAdminId: string | null;
+  assignedAdminEmail?: string | null;
+  escalatedSafety: boolean;
+  diagnosticReport?: DeviceDiagnosticReportDto | null;
+  satisfactionRating?: number | null;
+  satisfactionComment?: string | null;
+  resolutionConfirmed?: boolean | null;
+  unreadByUser?: boolean;
+  unreadByAdmin?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupportTicketMessageDto {
+  id: string;
+  ticketId: string;
+  authorUserId: string | null;
+  authorRole: 'user' | 'admin' | 'system';
+  isInternalNote: boolean;
+  message: string;
+  createdAt: string;
+}
+
+export interface SupportAttachmentDto {
+  id: string;
+  ticketId: string;
+  messageId: string | null;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  scanStatus: string;
+  createdAt: string;
+}
+
+export interface SupportTicketStatusHistoryDto {
+  id: string;
+  ticketId: string;
+  changedBy: string | null;
+  previousStatus: string | null;
+  newStatus: string | null;
+  previousPriority: string | null;
+  newPriority: string | null;
+  previousAssignedAdminId: string | null;
+  newAssignedAdminId: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface DeviceDiagnosticReportDto {
+  generatedAt: string;
+  deviceId: string;
+  publicDeviceId: string;
+  deviceName: string;
+  hardwareModel: string;
+  firmwareVersion: string | null;
+  connectionStatus: string;
+  connectionType: string | null;
+  lastSeenAt: string | null;
+  relayState: string;
+  safetyLocked: boolean;
+  recentFaults: Array<{ code: string; severity: string; status: string; detectedAt: string }>;
+  recentCommandFailures: Array<{ commandType: string; status: string; reason: string | null; issuedAt: string }>;
+  telemetryAvailability: {
+    hasRecentElectricalTelemetry: boolean;
+    hasRecentBatteryTelemetry: boolean;
+    lastTelemetryAt: string | null;
+  };
+  appVersion: string;
+  redactionNotice: string;
+}
+
+export interface SupportTicketDetailDto {
+  ticket: SupportTicketDto;
+  messages: SupportTicketMessageDto[];
+  attachments?: SupportAttachmentDto[];
+  statusHistory?: SupportTicketStatusHistoryDto[];
+}
+
+export interface CreateSupportTicketRequest {
+  name?: string;
+  email?: string;
+  deviceId?: string | null;
+  sessionId?: string | null;
+  subject: string;
+  category?:
+    | 'general'
+    | 'account'
+    | 'login_otp'
+    | 'pairing'
+    | 'bluetooth'
+    | 'wifi'
+    | 'charging'
+    | 'automation'
+    | 'hardware'
+    | 'safety_fault'
+    | 'bug_report'
+    | 'feature_request'
+    | 'connectivity'
+    | 'firmware'
+    | 'billing';
+  priority?: 'low' | 'normal' | 'high' | 'critical';
+  message: string;
+  diagnosticReport?: DeviceDiagnosticReportDto | null;
+}
+
+export interface HelpArticleDto {
+  id: string;
+  slug: string;
+  categoryKey: string;
+  categoryLabel: string;
+  title: string;
+  summary: string;
+  steps: string[];
+  warnings: string[];
+  relatedSlugs: string[];
+  isPopular: boolean;
+  viewCount: number;
+  updatedAt: string;
+}
+
+export interface HelpFaqDto {
+  id: string;
+  slug: string;
+  categoryKey: string;
+  question: string;
+  answer: string;
+  relatedArticleSlug: string | null;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface HelpCategorySummaryDto {
+  categoryKey: string;
+  categoryLabel: string;
+  articleCount: number;
+}
+
+export interface HelpSearchResponseDto {
+  query: string;
+  categories: HelpCategorySummaryDto[];
+  articles: HelpArticleDto[];
+  faqs: HelpFaqDto[];
+}

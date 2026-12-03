@@ -24,7 +24,15 @@ export interface EmailEventSpec {
   automationImpact?: string;
   recommendedAction: string;
   ctaLabel: string;
-  screen: 'DeviceDetails' | 'ChargingControl' | 'Automation' | 'Faults' | 'Notifications' | 'Security' | 'History';
+  screen:
+    | 'DeviceDetails'
+    | 'ChargingControl'
+    | 'Automation'
+    | 'Faults'
+    | 'Notifications'
+    | 'Security'
+    | 'History'
+    | 'MySupportTickets';
   webPath: string;
 }
 
@@ -1816,6 +1824,118 @@ export const EMAIL_EVENTS_CATALOG: Record<NotificationEventType, EmailEventSpec>
     ctaLabel: 'View Analytics & History',
     screen: 'History',
     webPath: '/app/history',
+  }),
+
+  // =========================================================================
+  // SUPPORT TICKET LIFECYCLE
+  // =========================================================================
+  support_ticket_submitted: spec({
+    templateId: 'support_ticket_submitted',
+    category: 'MAINTENANCE',
+    severity: 'info',
+    priority: 'IMPORTANT',
+    mandatory: false,
+    cooldownSeconds: 0,
+    tone: 'info',
+    subjectPrefix: 'Support Request Received',
+    title: 'Support Request Submitted',
+    heading: 'We Received Your Support Request',
+    statusLabel: 'Ticket Submitted',
+    defaultSummary: 'Your support ticket has been logged and assigned a unique tracking number.',
+    recommendedAction: 'Track replies and attach diagnostic screenshots anytime from Help & Support.',
+    ctaLabel: 'View Support Tickets',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
+  }),
+  support_ticket_assigned: spec({
+    templateId: 'support_ticket_assigned',
+    category: 'MAINTENANCE',
+    severity: 'info',
+    priority: 'INFO',
+    mandatory: false,
+    cooldownSeconds: 300,
+    tone: 'info',
+    subjectPrefix: 'Support Agent Assigned',
+    title: 'Support Specialist Assigned',
+    heading: 'Your Ticket Is Being Reviewed',
+    statusLabel: 'Assigned',
+    defaultSummary: 'A SMART SWITCH support specialist has been assigned to investigate your request.',
+    recommendedAction: 'Watch your Support Inbox for updates or additional questions.',
+    ctaLabel: 'Open Ticket',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
+  }),
+  support_ticket_replied: spec({
+    templateId: 'support_ticket_replied',
+    category: 'MAINTENANCE',
+    severity: 'info',
+    priority: 'IMPORTANT',
+    mandatory: false,
+    cooldownSeconds: 60,
+    tone: 'info',
+    subjectPrefix: 'New Support Reply',
+    title: 'New Support Team Reply',
+    heading: 'Engineering Support Replied to Your Ticket',
+    statusLabel: 'Waiting / Replied',
+    defaultSummary: 'Support posted a public update on your ticket.',
+    recommendedAction: 'Sign in to SMART SWITCH Help & Support to read the full response and reply.',
+    ctaLabel: 'Read Support Reply',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
+  }),
+  support_ticket_escalated: spec({
+    templateId: 'support_ticket_escalated',
+    category: 'SAFETY_FAULT',
+    severity: 'critical',
+    priority: 'CRITICAL',
+    mandatory: true,
+    cooldownSeconds: 0,
+    tone: 'critical',
+    subjectPrefix: 'URGENT – Safety Support Escalation',
+    title: 'Safety Support Ticket Escalated',
+    heading: 'Safety Request Escalated for Priority Review',
+    statusLabel: 'Escalated',
+    defaultSummary: 'Your safety-related report has been escalated to senior engineering support.',
+    recommendedAction: 'Disconnect energized hardware immediately if overheating, odor, or physical damage is present. Never bypass safety protections.',
+    ctaLabel: 'View Support Ticket',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
+  }),
+  support_ticket_resolved: spec({
+    templateId: 'support_ticket_resolved',
+    category: 'MAINTENANCE',
+    severity: 'info',
+    priority: 'IMPORTANT',
+    mandatory: false,
+    cooldownSeconds: 0,
+    tone: 'success',
+    subjectPrefix: 'Support Ticket Resolved',
+    title: 'Support Ticket Marked Resolved',
+    heading: 'Your Support Request Was Resolved',
+    statusLabel: 'Resolved',
+    defaultSummary: 'Our team marked your support ticket as resolved.',
+    recommendedAction: 'Confirm the fix or submit feedback / reopen the ticket inside My Support Tickets.',
+    ctaLabel: 'Confirm & Rate Support',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
+  }),
+  support_ticket_closed: spec({
+    templateId: 'support_ticket_closed',
+    category: 'MAINTENANCE',
+    severity: 'info',
+    priority: 'INFO',
+    mandatory: false,
+    cooldownSeconds: 0,
+    tone: 'info',
+    subjectPrefix: 'Support Ticket Closed',
+    title: 'Support Ticket Closed',
+    heading: 'Support Request Closed',
+    statusLabel: 'Closed',
+    defaultSummary: 'Your support ticket has been closed cleanly.',
+    recommendedAction: 'Open a new ticket anytime if you encounter further questions.',
+    ctaLabel: 'Open Help Center',
+    screen: 'MySupportTickets',
+    webPath: '/app/support',
   }),
 
   // =========================================================================

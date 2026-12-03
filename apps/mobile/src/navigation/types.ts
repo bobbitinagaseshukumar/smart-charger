@@ -44,6 +44,11 @@ export type AppStackParamList = {
   ThemeSettings: undefined;
   LanguageSettings: undefined;
   HelpCentre: undefined;
+  HelpArticleDetail: { slug: string };
+  Troubleshooting: undefined;
+  MySupportTickets: undefined;
+  CreateSupportTicket: undefined;
+  SupportTicketDetail: { ticketId: string };
   About: undefined;
   LogoutConfirm: undefined;
 };

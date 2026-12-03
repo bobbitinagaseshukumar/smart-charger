@@ -1,4 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AdminPermission, AdminRole } from '@smart-switch/shared-types';
+
+export interface AdminAuthContext {
+  userId: string;
+  email: string;
+  role: AdminRole;
+  roleLabel: string;
+  permissions: AdminPermission[];
+  source: 'database' | 'env_bootstrap';
+}
 
 export interface AuthenticatedUserContext {
   userId: string;
@@ -25,6 +35,7 @@ declare global {
   namespace Express {
     interface Request {
       auth?: AuthenticatedUserContext;
+      adminAuth?: AdminAuthContext;
       deviceAuth?: AuthenticatedDeviceContext;
       requestId?: string;
     }

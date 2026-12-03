@@ -61,6 +61,7 @@ interface AuthContextValue {
   authError: ApiError | null;
   login: (payload: LoginRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<AuthSession>>;
   loginWithGoogle: () => Promise<ApiResult<AuthSession>>;
+  applyAuthSession: (session: AuthSession, rememberMe?: boolean) => void;
   register: (payload: RegisterRequest) => Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -179,6 +180,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     handleForceLogout();
   };
 
+  const applyAuthSession = useCallback((session: AuthSession, rememberMe = false) => {
+    setWebAccessToken(session.accessToken);
+    if (session.refreshToken) {
+      persistSessionRefreshToken(session.refreshToken, rememberMe);
+    }
+    setUser(session.user);
+    void webServices.websocket.connect();
+  }, []);
+
   const refreshProfile = async () => {
     const res = await webServices.user.getProfile();
     if (res.ok) {
@@ -195,6 +205,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authError,
         login,
         loginWithGoogle,
+        applyAuthSession,
         register,
         logout,
         refreshProfile,

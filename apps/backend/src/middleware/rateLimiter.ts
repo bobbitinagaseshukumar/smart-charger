@@ -80,3 +80,16 @@ export const sensitiveAccountRateLimiter = rateLimit({
     timestamp: new Date().toISOString(),
   },
 });
+
+export const adminRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Admin rate limit exceeded. Please pause briefly before continuing.',
+    code: 'ADMIN_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});
