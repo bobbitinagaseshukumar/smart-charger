@@ -10,6 +10,8 @@ import type {
 
 export type DesiredChargingState = 'ON' | 'OFF';
 
+export type StaleTelemetryPolicy = 'PAUSE_AUTOMATION' | 'HOLD_OFF' | 'KEEP_LAST_SAFE_STATE';
+
 export interface ThresholdConfig {
   startPercentage: number;
   stopPercentage: number;
@@ -39,6 +41,8 @@ export interface ScheduleDefinition {
   repeatWeekly: boolean;
   isOneTime: boolean;
   scheduledDate: string | null; // YYYY-MM-DD in schedule timezone
+  scheduleAction?: 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY';
+  priority?: number;
   enabled: boolean;
   lastTriggeredWindowKey?: string | null;
 }
@@ -86,6 +90,7 @@ export interface DeviceAutomationContext {
   configurationVersion: number;
   appliedVersion: number;
   syncStatus: SyncStatus;
+  staleTelemetryPolicy?: StaleTelemetryPolicy;
   nowMs?: number;
 }
 

@@ -74,6 +74,15 @@ export function resolveChargingPriority(input: {
     };
   }
 
+  // Paused mode suspends automatic scheduling and threshold decisions while safety limits stay armed
+  if (input.mode === AutomationMode.PAUSED) {
+    return {
+      desiredState: 'OFF',
+      winningRule: WinningRuleCategory.SAFE_DEFAULT_OFF,
+      reason: 'Automation is paused; automatic charging suspended while hardware safety limits stay active.',
+    };
+  }
+
   // 5a. Duration charging mode
   if (input.mode === AutomationMode.DURATION) {
     if (input.duration.isActive) {

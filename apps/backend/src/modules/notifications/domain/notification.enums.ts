@@ -41,6 +41,7 @@ export type NotificationEventType =
   | 'charging_command_failed'
   | 'automation_enabled'
   | 'automation_disabled'
+  | 'automation_paused'
   | 'threshold_updated'
   | 'schedule_started'
   | 'schedule_ended'

@@ -38,6 +38,9 @@ export function deriveMachineState(input: {
   ) {
     return AutomationMachineState.DURATION_ACTIVE;
   }
+  if (input.mode === AutomationMode.PAUSED) {
+    return AutomationMachineState.PAUSED;
+  }
   if (input.mode === AutomationMode.SCHEDULE && input.desiredState === 'OFF') {
     return AutomationMachineState.WAITING_FOR_SCHEDULE;
   }

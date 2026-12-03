@@ -1,15 +1,24 @@
 import React from 'react';
 import { Battery, BatteryWarning } from 'lucide-react';
-import type { BatteryTelemetrySnapshot, RelayState } from '@smart-switch/shared-types';
+import type {
+  BatteryTelemetrySnapshot,
+  RelayState,
+  StaleTelemetryPolicy,
+  TelemetryFreshnessState,
+} from '@smart-switch/shared-types';
 
 export interface BatteryPercentageCardProps {
   telemetry: BatteryTelemetrySnapshot | null;
   hardwareRelayState: RelayState;
+  freshness?: TelemetryFreshnessState;
+  stalePolicy?: StaleTelemetryPolicy;
 }
 
 export const BatteryPercentageCard: React.FC<BatteryPercentageCardProps> = ({
   telemetry,
   hardwareRelayState,
+  freshness,
+  stalePolicy,
 }) => {
   const sourceLabels: Record<string, string> = {
     LIVE_OS: 'Live phone OS reading',
@@ -19,6 +28,9 @@ export const BatteryPercentageCard: React.FC<BatteryPercentageCardProps> = ({
 
   const source = telemetry?.source ?? 'UNAVAILABLE';
   const pct = telemetry?.percentage;
+  const effectiveFreshness =
+    freshness ??
+    (telemetry?.isStale ? 'STALE' : pct !== null && pct !== undefined ? 'FRESH' : 'UNAVAILABLE');
 
   return (
     <div className="card">
@@ -34,13 +46,27 @@ export const BatteryPercentageCard: React.FC<BatteryPercentageCardProps> = ({
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 10 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
         <span style={{ fontSize: 32, fontWeight: 700 }}>
           {pct !== null && pct !== undefined ? `${pct}%` : '—'}
         </span>
         <span className="badge badge-neutral">
           Hardware Switch State: {hardwareRelayState}
         </span>
+        <span
+          className={`badge ${
+            effectiveFreshness === 'FRESH'
+              ? 'badge-success'
+              : effectiveFreshness === 'STALE'
+                ? 'badge-warning'
+                : 'badge-neutral'
+          }`}
+        >
+          Telemetry: {effectiveFreshness}
+        </span>
+        {stalePolicy && (
+          <span className="badge badge-neutral">Fallback: {stalePolicy}</span>
+        )}
       </div>
 
       <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>

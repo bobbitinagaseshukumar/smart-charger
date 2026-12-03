@@ -6,6 +6,7 @@ import {
   parsePairingQrPayload,
   spacing,
   validateScheduleInput,
+  type AutomationStatusSummary,
   type ChargingSchedule,
   type CommandLifecycleStatus,
   type DeviceDetailBundle,
@@ -481,6 +482,14 @@ export const ChargingControlScreen: React.FC<
   const bleStatus = useBleDeviceStatus();
   const [cmdStatus, setCmdStatus] = useState<CommandLifecycleStatus>('IDLE');
   const [cmdMsg, setCmdMsg] = useState<string | null>(null);
+  const [autoStatus, setAutoStatus] = useState<AutomationStatusSummary | null>(null);
+
+  useEffect(() => {
+    if (!selectedDevice) return;
+    void mobileServices.automation.getAutomationStatus(selectedDevice.id).then((res) => {
+      if (res.ok) setAutoStatus(res.data);
+    });
+  }, [selectedDevice?.id]);
 
   if (!selectedDevice) {
     return (
@@ -568,12 +577,25 @@ export const ChargingControlScreen: React.FC<
             {bleStatus.telemetry.outputCurrentA ?? '—'}A • {bleStatus.telemetry.temperatureC ?? '—'}°C
           </Text>
         )}
+        {autoStatus && (
+          <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 6 }}>
+            Phone Battery:{' '}
+            {autoStatus.telemetry.percentage !== null
+              ? `${autoStatus.telemetry.percentage}% (${autoStatus.telemetry.freshness})`
+              : `Unavailable (${autoStatus.telemetry.freshness})`}{' '}
+            • State: {autoStatus.machineState}
+          </Text>
+        )}
       </AppCard>
 
-      {bleStatus.lifecycleState === 'HARDWARE_FAULT' && (
+      {(bleStatus.lifecycleState === 'HARDWARE_FAULT' || autoStatus?.safetyLocked) && (
         <ErrorState
           title="Hardware Safety Lock / Fault"
-          message={bleStatus.error ?? 'Hardware safety protection triggered; charging blocked.'}
+          message={
+            autoStatus?.safetyLockReason ??
+            bleStatus.error ??
+            'Hardware safety protection triggered; charging blocked.'
+          }
         />
       )}
 
@@ -622,14 +644,23 @@ export const SchedulesScreen: React.FC<NativeStackScreenProps<AppStackParamList,
   const [start, setStart] = useState('22:00');
   const [end, setEnd] = useState('06:00');
   const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [isOneTime, setIsOneTime] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
+  const [scheduleAction, setScheduleAction] = useState<'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY'>(
+    'CHARGE_WINDOW'
+  );
+  const [priority, setPriority] = useState('10');
   const [msg, setMsg] = useState<string | null>(null);
+
+  const loadSchedules = async (deviceId: string) => {
+    const res = await mobileServices.automation.listSchedules(deviceId);
+    if (res.ok) setSchedules(res.data);
+  };
 
   useEffect(() => {
     if (!selectedDevice) return;
-    void mobileServices.automation.listSchedules(selectedDevice.id).then((res) => {
-      if (res.ok) setSchedules(res.data);
-    });
-  }, [selectedDevice]);
+    void loadSchedules(selectedDevice.id);
+  }, [selectedDevice?.id]);
 
   return (
     <ScrollView
@@ -638,8 +669,8 @@ export const SchedulesScreen: React.FC<NativeStackScreenProps<AppStackParamList,
     >
       <AppCard>
         <Text style={{ fontSize: 13, color: palette.textSecondary }}>
-          Notice: Scheduled charging controls power timing only and does not guarantee reaching a
-          specific battery percentage.
+          Notice: Scheduled charging controls power timing only; hardware safety protections always
+          remain enforced.
         </Text>
       </AppCard>
 
@@ -647,30 +678,88 @@ export const SchedulesScreen: React.FC<NativeStackScreenProps<AppStackParamList,
         <AppInput label="Schedule Label" value={label} onChangeText={setLabel} />
         <AppInput label="Start Time (HH:MM)" value={start} onChangeText={setStart} />
         <AppInput label="End Time (HH:MM)" value={end} onChangeText={setEnd} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+        {start > end && (
+          <Text style={{ fontSize: 12, color: palette.info, marginBottom: 8 }}>
+            Overnight schedule: continues past midnight into the next day.
+          </Text>
+        )}
+
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          {(
+            [
+              ['CHARGE_WINDOW', 'Charge Window'],
+              ['START_ONLY', 'Start Only'],
+              ['STOP_ONLY', 'Hold OFF'],
+            ] as const
+          ).map(([val, title]) => (
             <AppButton
-              key={d}
-              title={d}
+              key={val}
+              title={title}
               size="sm"
-              variant={days.includes(idx) ? 'primary' : 'outline'}
-              onPress={() =>
-                setDays((prev) =>
-                  prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort()
-                )
-              }
+              variant={scheduleAction === val ? 'primary' : 'outline'}
+              onPress={() => setScheduleAction(val)}
             />
           ))}
         </View>
+
+        <AppInput
+          label="Priority (1-100)"
+          keyboardType="number-pad"
+          value={priority}
+          onChangeText={setPriority}
+        />
+
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          <AppButton
+            title={isOneTime ? 'Switch to Weekly' : 'One-Time Date'}
+            size="sm"
+            variant={isOneTime ? 'primary' : 'outline'}
+            onPress={() => setIsOneTime((v) => !v)}
+          />
+          {!isOneTime && (
+            <>
+              <AppButton title="Daily" size="sm" variant="outline" onPress={() => setDays([0, 1, 2, 3, 4, 5, 6])} />
+              <AppButton title="Weekdays" size="sm" variant="outline" onPress={() => setDays([1, 2, 3, 4, 5])} />
+              <AppButton title="Weekends" size="sm" variant="outline" onPress={() => setDays([0, 6])} />
+            </>
+          )}
+        </View>
+
+        {isOneTime ? (
+          <AppInput
+            label="Scheduled Date (YYYY-MM-DD)"
+            value={scheduledDate}
+            onChangeText={setScheduledDate}
+          />
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
+              <AppButton
+                key={d}
+                title={d}
+                size="sm"
+                variant={days.includes(idx) ? 'primary' : 'outline'}
+                onPress={() =>
+                  setDays((prev) =>
+                    prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort()
+                  )
+                }
+              />
+            ))}
+          </View>
+        )}
         {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
         <AppButton
           title="Save Schedule"
           onPress={async () => {
             if (!selectedDevice) return;
+            const effectiveDays = isOneTime
+              ? [new Date(`${scheduledDate}T12:00:00Z`).getUTCDay()]
+              : days;
             const check = validateScheduleInput({
               startTimeLocal: start,
               endTimeLocal: end,
-              daysOfWeek: days,
+              daysOfWeek: effectiveDays,
             });
             if (!check.valid) {
               setMsg(Object.values(check.errors)[0]);
@@ -680,13 +769,17 @@ export const SchedulesScreen: React.FC<NativeStackScreenProps<AppStackParamList,
               label,
               startTimeLocal: start,
               endTimeLocal: end,
-              daysOfWeek: days,
-              repeatWeekly: true,
+              daysOfWeek: effectiveDays,
+              repeatWeekly: !isOneTime,
+              isOneTime,
+              scheduledDate: isOneTime ? scheduledDate : null,
+              scheduleAction,
+              priority: parseInt(priority, 10) || 10,
               enabled: true,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             });
             if (res.ok) {
-              setSchedules((prev) => [...prev, res.data]);
+              await loadSchedules(selectedDevice.id);
               setMsg('Schedule saved.');
             } else {
               setMsg(res.error.message);
@@ -704,12 +797,12 @@ export const SchedulesScreen: React.FC<NativeStackScreenProps<AppStackParamList,
             const res = await mobileServices.automation.updateSchedule(selectedDevice.id, s.id, {
               enabled: !s.enabled,
             });
-            if (res.ok) setSchedules((prev) => prev.map((x) => (x.id === s.id ? res.data : x)));
+            if (res.ok) await loadSchedules(selectedDevice.id);
           }}
           onDelete={async () => {
             if (!selectedDevice) return;
             const res = await mobileServices.automation.deleteSchedule(selectedDevice.id, s.id);
-            if (res.ok) setSchedules((prev) => prev.filter((x) => x.id !== s.id));
+            if (res.ok) await loadSchedules(selectedDevice.id);
           }}
         />
       ))}

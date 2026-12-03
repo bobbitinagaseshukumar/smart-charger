@@ -29,6 +29,9 @@ deviceAutomationRouter.post(
 );
 deviceAutomationRouter.delete('/manual-override', automationController.clearManualOverride);
 deviceAutomationRouter.get('/status', automationController.getStatus);
+deviceAutomationRouter.get('/history', automationController.history);
+deviceAutomationRouter.get('/rules', automationController.list);
+deviceAutomationRouter.post('/rules', validateBody(createAutomationRuleSchema), automationController.create);
 
 export const automationRuleRouter = Router();
 automationRuleRouter.use(authenticateUser);

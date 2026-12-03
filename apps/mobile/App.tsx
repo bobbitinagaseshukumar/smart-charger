@@ -39,7 +39,13 @@ import {
   DevicePairingScreen,
   OwnershipDeviceDetailsScreen,
 } from './src/features/devices/screens/DeviceOnboardingScreens';
-import { DeviceRoomsScreen } from './src/features/devices/screens/DeviceRoomsScreen';
+import {
+  DeviceRoomsScreen,
+} from './src/features/devices/screens/DeviceRoomsScreen';
+import {
+  AutomationHistoryScreen,
+  AutomationRulesScreen,
+} from './src/screens/AutomationScreens';
 import {
   AboutScreen,
   AccountSecurityScreen,
@@ -139,6 +145,8 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="DeviceRooms" component={DeviceRoomsScreen} options={{ title: 'Rooms & Groups' }} />
             <AppStack.Screen name="ChargingControl" component={ChargingControlScreen} options={{ title: 'Charging Control' }} />
             <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />
+            <AppStack.Screen name="AutomationRules" component={AutomationRulesScreen} options={{ title: 'Automation Rules' }} />
+            <AppStack.Screen name="AutomationHistory" component={AutomationHistoryScreen} options={{ title: 'Automation History' }} />
             <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
             <AppStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notification Preferences' }} />
             <AppStack.Screen name="EditProfile" component={EditProfileScreen} options={{ title: 'Edit Profile' }} />

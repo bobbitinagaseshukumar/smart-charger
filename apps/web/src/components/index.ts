@@ -12,6 +12,7 @@ export * from './domain/DeviceCard';
 export * from './domain/ChargingStatusCard';
 export * from './domain/BatteryPercentageCard';
 export * from './domain/AutomationCard';
+export * from './domain/AutomationRulesAndHistory';
 export * from './domain/PercentageSlider';
 export * from './domain/ChargingModeSelector';
 export * from './domain/ScheduleCard';

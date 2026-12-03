@@ -3,7 +3,8 @@ export type ChargingMode =
   | 'MANUAL_OFF'
   | 'AUTO_SOC'
   | 'SCHEDULE'
-  | 'DURATION';
+  | 'DURATION'
+  | 'PAUSED';
 
 export type RelayState = 'ON' | 'OFF' | 'FAULT' | 'UNKNOWN';
 
@@ -76,6 +77,8 @@ export interface SmartSwitchDevice {
   lastErrorAt?: string | null;
 }
 
+export type StaleTelemetryPolicy = 'PAUSE_AUTOMATION' | 'HOLD_OFF' | 'KEEP_LAST_SAFE_STATE';
+
 export interface ChargingRuleConfig {
   deviceId: string;
   mode: ChargingMode;
@@ -87,6 +90,15 @@ export interface ChargingRuleConfig {
   staleTelemetryTimeoutSec: number;
   ruleVersion: number;
   updatedAt: string;
+  staleTelemetryPolicy?: StaleTelemetryPolicy;
+  desiredChargingState?: 'ON' | 'OFF';
+  automationState?: string;
+  syncStatus?: string;
+  appliedVersion?: number;
+  durationExpiresAt?: string | null;
+  durationStatus?: string;
+  safetyLocked?: boolean;
+  safetyLockReason?: string | null;
 }
 
 export interface ChargingSchedule {
@@ -99,6 +111,11 @@ export interface ChargingSchedule {
   repeatWeekly: boolean;
   enabled: boolean;
   timezone: string;
+  isOneTime?: boolean;
+  scheduledDate?: string | null;
+  scheduleAction?: 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY';
+  priority?: number;
+  conflictsWithIds?: string[];
 }
 
 export interface ChargingHistoryEntry {

@@ -4,10 +4,13 @@ import { AutomationMode, OverridePolicy } from '../domain/automation.enums.js';
 export const updateAutomationConfigSchema = z
   .object({
     charging_mode: z.nativeEnum(AutomationMode),
-    start_percentage: z.coerce.number().int().min(0).max(100),
-    stop_percentage: z.coerce.number().int().min(0).max(100),
+    start_percentage: z.coerce.number().int().min(0).max(99),
+    stop_percentage: z.coerce.number().int().min(1).max(100),
     duration_minutes: z.coerce.number().int().min(1).max(720).default(60),
     auto_revert_to_auto: z.boolean().default(true),
+    stale_telemetry_policy: z
+      .enum(['PAUSE_AUTOMATION', 'HOLD_OFF', 'KEEP_LAST_SAFE_STATE'])
+      .optional(),
     expected_version: z.coerce.number().int().min(0).optional(),
     idempotency_key: z.string().trim().min(4).max(120).optional(),
   })
@@ -39,6 +42,8 @@ export const upsertScheduleSchema = z
     repeat_weekly: z.boolean().default(true),
     is_one_time: z.boolean().default(false),
     scheduled_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    schedule_action: z.enum(['CHARGE_WINDOW', 'START_ONLY', 'STOP_ONLY']).default('CHARGE_WINDOW'),
+    priority: z.coerce.number().int().min(1).max(100).default(10),
     enabled: z.boolean().default(true),
   })
   .refine((s) => s.start_time !== s.end_time, {

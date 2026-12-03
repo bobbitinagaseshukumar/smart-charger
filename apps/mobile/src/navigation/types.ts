@@ -26,6 +26,8 @@ export type AppStackParamList = {
   DeviceRooms: undefined;
   ChargingControl: { deviceId?: string } | undefined;
   Schedules: { deviceId?: string } | undefined;
+  AutomationRules: { deviceId: string };
+  AutomationHistory: { deviceId: string };
   Notifications: undefined;
   NotificationSettings: undefined;
   EditProfile: undefined;

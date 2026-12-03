@@ -6,12 +6,15 @@ import type {
   AuthSession,
   AuthUser,
   AutomationAnalyticsResponse,
+  AutomationHistoryEntry,
+  AutomationRuleItem,
   AutomationStatusSummary,
   ChangePasswordRequest,
   ChargingTrendsResponse,
   CommandExecutionResponse,
   CompletePasswordResetRequest,
   CompletePasswordResetResponse,
+  CreateAutomationRuleRequest,
   CreateGroupRequest,
   CreateRoomRequest,
   CreateScheduleRequest,
@@ -49,6 +52,7 @@ import type {
   SecuritySessionInfo,
   TestEmailResponse,
   UpdateAccountPreferencesRequest,
+  UpdateAutomationRuleRequest,
   UpdateDeviceRequest,
   UpdateGroupRequest,
   UpdateProfileRequest,
@@ -480,8 +484,15 @@ export function createDeviceService(http: SmartSwitchHttpClient) {
 
 export function createAutomationService(http: SmartSwitchHttpClient) {
   return {
-    getRule: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> =>
-      http.request<ChargingRuleConfig>(`/api/devices/${encodeURIComponent(deviceId)}/rules`, { signal }),
+    getRule: async (deviceId: string, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> => {
+      const res = await http.request<{ rule?: ChargingRuleConfig; configuration?: ChargingRuleConfig } & ChargingRuleConfig>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation`,
+        { signal }
+      );
+      if (!res.ok) return res;
+      const rule = res.data.rule ?? res.data.configuration ?? res.data;
+      return { ok: true, data: rule as ChargingRuleConfig };
+    },
 
     getAutomationStatus: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<AutomationStatusSummary>> =>
       http.request<AutomationStatusSummary>(
@@ -489,24 +500,105 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
         { signal }
       ),
 
-    updateRule: (deviceId: string, payload: UpdateRuleRequest, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> =>
-      http.request<ChargingRuleConfig>(`/api/devices/${encodeURIComponent(deviceId)}/automation`, {
-        method: 'PUT',
-        body: {
-          charging_mode: payload.mode,
-          start_percentage: payload.startPercent,
-          stop_percentage: payload.stopPercent,
-          duration_minutes: payload.durationMinutes,
-          auto_revert_to_auto: payload.autoRevertToAuto,
-        },
-        signal,
-      }),
+    updateRule: async (deviceId: string, payload: UpdateRuleRequest, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> => {
+      const res = await http.request<{ rule?: ChargingRuleConfig; configuration?: ChargingRuleConfig } & ChargingRuleConfig>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation`,
+        {
+          method: 'PUT',
+          body: {
+            charging_mode: payload.mode,
+            start_percentage: payload.startPercent,
+            stop_percentage: payload.stopPercent,
+            duration_minutes: payload.durationMinutes,
+            auto_revert_to_auto: payload.autoRevertToAuto,
+            ...(payload.staleTelemetryPolicy
+              ? { stale_telemetry_policy: payload.staleTelemetryPolicy }
+              : {}),
+            ...(payload.expectedVersion !== undefined
+              ? { expected_version: payload.expectedVersion }
+              : {}),
+            ...(payload.idempotencyKey ? { idempotency_key: payload.idempotencyKey } : {}),
+          },
+          signal,
+        }
+      );
+      if (!res.ok) return res;
+      const rule = res.data.rule ?? res.data.configuration ?? res.data;
+      return { ok: true, data: rule as ChargingRuleConfig };
+    },
 
     evaluateAutomation: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<unknown>> =>
       http.request(`/api/devices/${encodeURIComponent(deviceId)}/automation/evaluate`, {
         method: 'POST',
         signal,
       }),
+
+    listCustomRules: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<AutomationRuleItem[]>> =>
+      http.request<AutomationRuleItem[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/rules`,
+        { signal }
+      ),
+
+    createCustomRule: (
+      deviceId: string,
+      payload: CreateAutomationRuleRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationRuleItem>> =>
+      http.request<AutomationRuleItem>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/rules`,
+        {
+          method: 'POST',
+          body: {
+            rule_name: payload.ruleName,
+            rule_type: payload.ruleType,
+            trigger_condition: payload.triggerCondition,
+            action: payload.action,
+            priority: payload.priority ?? 10,
+            enabled: payload.enabled ?? true,
+          },
+          signal,
+        }
+      ),
+
+    updateCustomRule: (
+      ruleId: string,
+      payload: UpdateAutomationRuleRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationRuleItem>> =>
+      http.request<AutomationRuleItem>(`/api/automation/${encodeURIComponent(ruleId)}`, {
+        method: 'PATCH',
+        body: {
+          ...(payload.ruleName !== undefined ? { rule_name: payload.ruleName } : {}),
+          ...(payload.ruleType !== undefined ? { rule_type: payload.ruleType } : {}),
+          ...(payload.triggerCondition !== undefined ? { trigger_condition: payload.triggerCondition } : {}),
+          ...(payload.action !== undefined ? { action: payload.action } : {}),
+          ...(payload.priority !== undefined ? { priority: payload.priority } : {}),
+          ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+        },
+        signal,
+      }),
+
+    deleteCustomRule: (ruleId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/automation/${encodeURIComponent(ruleId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    getAutomationHistory: (
+      deviceId: string,
+      filters?: { category?: string; outcome?: string; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationHistoryEntry[]>> => {
+      const qs = new URLSearchParams();
+      if (filters?.category) qs.set('category', filters.category);
+      if (filters?.outcome) qs.set('outcome', filters.outcome);
+      if (filters?.limit) qs.set('limit', String(filters.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<AutomationHistoryEntry[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/history${suffix}`,
+        { signal }
+      );
+    },
 
     setManualOverride: (
       deviceId: string,
@@ -544,7 +636,19 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
     createSchedule: (deviceId: string, payload: CreateScheduleRequest, signal?: AbortSignal): Promise<ApiResult<ChargingSchedule>> =>
       http.request<ChargingSchedule>(`/api/devices/${encodeURIComponent(deviceId)}/schedules`, {
         method: 'POST',
-        body: payload,
+        body: {
+          schedule_name: payload.label,
+          start_time: payload.startTimeLocal,
+          end_time: payload.endTimeLocal,
+          timezone: payload.timezone,
+          repeat_days: payload.daysOfWeek,
+          repeat_weekly: payload.repeatWeekly,
+          is_one_time: payload.isOneTime ?? false,
+          scheduled_date: payload.scheduledDate ?? null,
+          schedule_action: payload.scheduleAction ?? 'CHARGE_WINDOW',
+          priority: payload.priority ?? 10,
+          enabled: payload.enabled,
+        },
         signal,
       }),
 
@@ -556,7 +660,23 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
     ): Promise<ApiResult<ChargingSchedule>> =>
       http.request<ChargingSchedule>(
         `/api/devices/${encodeURIComponent(deviceId)}/schedules/${encodeURIComponent(scheduleId)}`,
-        { method: 'PATCH', body: payload, signal }
+        {
+          method: 'PATCH',
+          body: {
+            ...(payload.label !== undefined ? { schedule_name: payload.label } : {}),
+            ...(payload.startTimeLocal !== undefined ? { start_time: payload.startTimeLocal } : {}),
+            ...(payload.endTimeLocal !== undefined ? { end_time: payload.endTimeLocal } : {}),
+            ...(payload.timezone !== undefined ? { timezone: payload.timezone } : {}),
+            ...(payload.daysOfWeek !== undefined ? { repeat_days: payload.daysOfWeek } : {}),
+            ...(payload.repeatWeekly !== undefined ? { repeat_weekly: payload.repeatWeekly } : {}),
+            ...(payload.isOneTime !== undefined ? { is_one_time: payload.isOneTime } : {}),
+            ...(payload.scheduledDate !== undefined ? { scheduled_date: payload.scheduledDate } : {}),
+            ...(payload.scheduleAction !== undefined ? { schedule_action: payload.scheduleAction } : {}),
+            ...(payload.priority !== undefined ? { priority: payload.priority } : {}),
+            ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+          },
+          signal,
+        }
       ),
 
     deleteSchedule: (deviceId: string, scheduleId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
@@ -569,11 +689,25 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
 
 export function createChargingService(http: SmartSwitchHttpClient) {
   return {
-    issueCommand: (payload: IssueCommandRequest, signal?: AbortSignal): Promise<ApiResult<CommandExecutionResponse>> =>
-      http.request<CommandExecutionResponse>(
-        `/api/devices/${encodeURIComponent(payload.deviceId)}/commands`,
-        { method: 'POST', body: payload, signal }
-      ),
+    issueCommand: (payload: IssueCommandRequest, signal?: AbortSignal): Promise<ApiResult<CommandExecutionResponse>> => {
+      const action =
+        payload.commandType === 'POWER_ON'
+          ? 'on'
+          : payload.commandType === 'POWER_OFF'
+          ? 'off'
+          : 'auto';
+      return http.request<CommandExecutionResponse>(
+        `/api/devices/${encodeURIComponent(payload.deviceId)}/charging/${action}`,
+        {
+          method: 'POST',
+          body: {
+            command_identifier: payload.commandIdentifier,
+            ...(payload.mode ? { charging_mode: payload.mode } : {}),
+          },
+          signal,
+        }
+      );
+    },
 
     reportPhoneBattery: (
       deviceId: string,

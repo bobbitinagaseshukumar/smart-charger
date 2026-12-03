@@ -8,6 +8,7 @@ const ALLOWED_MODE_TRANSITIONS: Record<AutomationMode, AutomationMode[]> = {
     AutomationMode.MANUAL_OFF,
     AutomationMode.SCHEDULE,
     AutomationMode.DURATION,
+    AutomationMode.PAUSED,
   ],
   [AutomationMode.MANUAL_ON]: [
     AutomationMode.AUTO_SOC,
@@ -15,6 +16,7 @@ const ALLOWED_MODE_TRANSITIONS: Record<AutomationMode, AutomationMode[]> = {
     AutomationMode.MANUAL_OFF,
     AutomationMode.SCHEDULE,
     AutomationMode.DURATION,
+    AutomationMode.PAUSED,
   ],
   [AutomationMode.MANUAL_OFF]: [
     AutomationMode.AUTO_SOC,
@@ -22,6 +24,7 @@ const ALLOWED_MODE_TRANSITIONS: Record<AutomationMode, AutomationMode[]> = {
     AutomationMode.MANUAL_OFF,
     AutomationMode.SCHEDULE,
     AutomationMode.DURATION,
+    AutomationMode.PAUSED,
   ],
   [AutomationMode.SCHEDULE]: [
     AutomationMode.AUTO_SOC,
@@ -29,6 +32,7 @@ const ALLOWED_MODE_TRANSITIONS: Record<AutomationMode, AutomationMode[]> = {
     AutomationMode.MANUAL_OFF,
     AutomationMode.SCHEDULE,
     AutomationMode.DURATION,
+    AutomationMode.PAUSED,
   ],
   [AutomationMode.DURATION]: [
     AutomationMode.AUTO_SOC,
@@ -36,6 +40,15 @@ const ALLOWED_MODE_TRANSITIONS: Record<AutomationMode, AutomationMode[]> = {
     AutomationMode.MANUAL_OFF,
     AutomationMode.SCHEDULE,
     AutomationMode.DURATION,
+    AutomationMode.PAUSED,
+  ],
+  [AutomationMode.PAUSED]: [
+    AutomationMode.AUTO_SOC,
+    AutomationMode.MANUAL_ON,
+    AutomationMode.MANUAL_OFF,
+    AutomationMode.SCHEDULE,
+    AutomationMode.DURATION,
+    AutomationMode.PAUSED,
   ],
 };
 

@@ -13,6 +13,7 @@ import {
   type CommandLifecycleStatus,
   type HistoryFilterParams,
   type ManualOverridePolicy,
+  type StaleTelemetryPolicy,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
@@ -256,26 +257,36 @@ export const AutomationScreen: React.FC = () => {
   const [startPercent, setStartPercent] = useState(20);
   const [stopPercent, setStopPercent] = useState(85);
   const [durationMinutes, setDurationMinutes] = useState(60);
+  const [stalePolicy, setStalePolicy] = useState<StaleTelemetryPolicy>('PAUSE_AUTOMATION');
+  const [ruleVersion, setRuleVersion] = useState<number | undefined>(undefined);
   const [overridePolicy, setOverridePolicy] = useState<ManualOverridePolicy>('UNTIL_CANCELLED');
   const [statusSummary, setStatusSummary] = useState<AutomationStatusSummary | null>(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const loadAutomation = async (deviceId: string) => {
+    const [ruleRes, statusRes] = await Promise.all([
+      mobileServices.automation.getRule(deviceId),
+      mobileServices.automation.getAutomationStatus(deviceId),
+    ]);
+    if (ruleRes.ok) {
+      setMode(ruleRes.data.mode);
+      setStartPercent(ruleRes.data.startPercent);
+      setStopPercent(ruleRes.data.stopPercent);
+      setDurationMinutes(ruleRes.data.durationMinutes);
+      setStalePolicy(ruleRes.data.staleTelemetryPolicy ?? 'PAUSE_AUTOMATION');
+      setRuleVersion(ruleRes.data.ruleVersion);
+    }
+    if (statusRes.ok) {
+      setStatusSummary(statusRes.data);
+    }
+  };
+
   useEffect(() => {
     if (!selectedDevice) return;
-    void mobileServices.automation.getRule(selectedDevice.id).then((res) => {
-      if (res.ok) {
-        setMode(res.data.mode);
-        setStartPercent(res.data.startPercent);
-        setStopPercent(res.data.stopPercent);
-        setDurationMinutes(res.data.durationMinutes);
-      }
-    });
-    void mobileServices.automation.getAutomationStatus(selectedDevice.id).then((res) => {
-      if (res.ok) setStatusSummary(res.data);
-    });
-  }, [selectedDevice]);
+    void loadAutomation(selectedDevice.id);
+  }, [selectedDevice?.id]);
 
   const handleSave = async () => {
     setFeedback(null);
@@ -296,9 +307,17 @@ export const AutomationScreen: React.FC = () => {
       stopPercent,
       durationMinutes,
       autoRevertToAuto: true,
+      staleTelemetryPolicy: stalePolicy,
+      expectedVersion: ruleVersion,
     });
     setSaving(false);
-    setFeedback(res.ok ? 'Configuration saved.' : res.error.message);
+    if (res.ok) {
+      setRuleVersion(res.data.ruleVersion);
+      setFeedback(`Configuration v${res.data.ruleVersion} saved.`);
+      await loadAutomation(selectedDevice.id);
+    } else {
+      setFeedback(res.error.message);
+    }
   };
 
   return (
@@ -351,10 +370,44 @@ export const AutomationScreen: React.FC = () => {
               }
             />
 
+            <Text style={{ fontSize: 13, fontWeight: '600', color: palette.textPrimary, marginBottom: 6 }}>
+              Stale / Unavailable Battery Telemetry Fallback
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+              {(
+                [
+                  ['PAUSE_AUTOMATION', 'Pause Safe'],
+                  ['HOLD_OFF', 'Hold OFF'],
+                  ['KEEP_LAST_SAFE_STATE', 'Keep Last Safe'],
+                ] as const
+              ).map(([val, label]) => (
+                <AppButton
+                  key={val}
+                  title={label}
+                  size="sm"
+                  variant={stalePolicy === val ? 'primary' : 'outline'}
+                  onPress={() => setStalePolicy(val)}
+                />
+              ))}
+            </View>
+
             {feedback && (
               <Text style={{ color: palette.info, fontSize: 13, marginBottom: 10 }}>{feedback}</Text>
             )}
-            <AppButton title="Save Configuration" loading={saving} onPress={handleSave} />
+            <View style={{ gap: 8 }}>
+              <AppButton title="Save Configuration" loading={saving} onPress={handleSave} />
+              <AppButton
+                title="Evaluate Rules Now"
+                variant="outline"
+                onPress={async () => {
+                  const res = await mobileServices.automation.evaluateAutomation(selectedDevice.id);
+                  setFeedback(
+                    res.ok ? 'Automation rules evaluated.' : res.error.message
+                  );
+                  await loadAutomation(selectedDevice.id);
+                }}
+              />
+            </View>
           </AppCard>
 
           {statusSummary && (
@@ -369,8 +422,16 @@ export const AutomationScreen: React.FC = () => {
               <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
                 Sync: {statusSummary.sync.syncStatus} (v{statusSummary.sync.appliedVersion}/v
                 {statusSummary.sync.configurationVersion}) • Telemetry:{' '}
-                {statusSummary.telemetry.freshness}
+                {statusSummary.telemetry.freshness}{' '}
+                {statusSummary.telemetry.percentage !== null
+                  ? `(${statusSummary.telemetry.percentage}%)`
+                  : '(Unavailable)'}
               </Text>
+              {statusSummary.safetyLocked && (
+                <Text style={{ fontSize: 12, color: palette.danger, marginTop: 4, fontWeight: '700' }}>
+                  Safety Lock Active: {statusSummary.safetyLockReason ?? 'Protected shutdown enforced'}
+                </Text>
+              )}
               <Text style={{ fontSize: 12, color: palette.accent, marginTop: 4 }}>
                 Rule: {statusSummary.winningRule} — {statusSummary.reason}
               </Text>
@@ -430,11 +491,23 @@ export const AutomationScreen: React.FC = () => {
             </View>
           </AppCard>
 
-          <AppButton
-            title="Manage Weekly Schedules"
-            variant="outline"
-            onPress={() => nav.navigate('Schedules', { deviceId: selectedDevice.id })}
-          />
+          <View style={{ gap: 10 }}>
+            <AppButton
+              title="Manage Weekly & One-Time Schedules"
+              variant="outline"
+              onPress={() => nav.navigate('Schedules', { deviceId: selectedDevice.id })}
+            />
+            <AppButton
+              title="Custom Automation Rules"
+              variant="outline"
+              onPress={() => nav.navigate('AutomationRules', { deviceId: selectedDevice.id })}
+            />
+            <AppButton
+              title="Automation Execution History"
+              variant="outline"
+              onPress={() => nav.navigate('AutomationHistory', { deviceId: selectedDevice.id })}
+            />
+          </View>
         </>
       )}
     </ScrollView>

@@ -249,6 +249,7 @@ export interface IssueCommandRequest {
   durationMinutes?: number;
   temporaryOverride?: boolean;
   transportPreference?: 'AUTO' | 'CLOUD' | 'BLE';
+  commandIdentifier?: string;
 }
 
 export interface CommandExecutionResponse {
@@ -267,6 +268,9 @@ export interface UpdateRuleRequest {
   stopPercent: number;
   durationMinutes: number;
   autoRevertToAuto: boolean;
+  staleTelemetryPolicy?: 'PAUSE_AUTOMATION' | 'HOLD_OFF' | 'KEEP_LAST_SAFE_STATE';
+  expectedVersion?: number;
+  idempotencyKey?: string;
 }
 
 export interface CreateScheduleRequest {
@@ -277,6 +281,62 @@ export interface CreateScheduleRequest {
   repeatWeekly: boolean;
   enabled: boolean;
   timezone: string;
+  isOneTime?: boolean;
+  scheduledDate?: string | null;
+  scheduleAction?: 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY';
+  priority?: number;
+}
+
+export type AutomationRuleType =
+  | 'battery_threshold'
+  | 'time_schedule'
+  | 'charging_duration'
+  | 'manual_override'
+  | 'low_battery_auto_start'
+  | 'high_battery_auto_stop'
+  | 'stale_telemetry_pause'
+  | 'device_offline_fallback';
+
+export interface AutomationRuleItem {
+  id: string;
+  deviceId: string;
+  ruleName: string;
+  ruleType: AutomationRuleType;
+  triggerCondition: Record<string, unknown>;
+  action: Record<string, unknown>;
+  priority: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAutomationRuleRequest {
+  ruleName: string;
+  ruleType: AutomationRuleType;
+  triggerCondition: Record<string, unknown>;
+  action: Record<string, unknown>;
+  priority?: number;
+  enabled?: boolean;
+}
+
+export interface UpdateAutomationRuleRequest {
+  ruleName?: string;
+  ruleType?: AutomationRuleType;
+  triggerCondition?: Record<string, unknown>;
+  action?: Record<string, unknown>;
+  priority?: number;
+  enabled?: boolean;
+}
+
+export interface AutomationHistoryEntry {
+  id: string;
+  deviceId: string;
+  category: 'COMMAND' | 'AUTOMATION' | 'SCHEDULE' | 'SAFETY' | 'TELEMETRY' | 'OVERRIDE';
+  title: string;
+  detail: string;
+  outcome: 'SUCCESS' | 'PENDING' | 'FAILED' | 'WARNING' | 'INFO';
+  source: string;
+  createdAt: string;
 }
 
 export interface HistoryFilterParams {
@@ -570,6 +630,14 @@ export interface AutomationStatusSummary {
     syncStatus: AutomationSyncStatus;
     lastSyncedAt: string | null;
   };
+  duration?: {
+    status: string;
+    expiresAt: string | null;
+    remainingSeconds: number | null;
+  };
+  safetyLocked?: boolean;
+  safetyLockReason?: string | null;
+  activeScheduleId?: string | null;
 }
 
 export interface ManualOverrideRequest {

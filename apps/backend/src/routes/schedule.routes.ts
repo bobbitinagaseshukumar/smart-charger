@@ -21,6 +21,12 @@ deviceScheduleRouter.put(
   validateBody(upsertScheduleSchema),
   scheduleController.replace
 );
+deviceScheduleRouter.patch(
+  '/:scheduleId',
+  validateParams(scheduleIdParamSchema),
+  validateBody(updateScheduleSchema),
+  scheduleController.update
+);
 deviceScheduleRouter.delete(
   '/:scheduleId',
   validateParams(scheduleIdParamSchema),

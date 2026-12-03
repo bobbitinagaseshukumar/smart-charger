@@ -9,11 +9,14 @@ import type {
   ChargingMode,
   ChargingSchedule,
   ManualOverridePolicy,
+  StaleTelemetryPolicy,
 } from '@smart-switch/shared-types';
 import {
   AppButton,
   AppHeader,
   AppInput,
+  AutomationHistorySection,
+  AutomationRulesSection,
   ChargingModeSelector,
   EmptyState,
   PercentageSlider,
@@ -22,6 +25,18 @@ import {
 import { useDashboard } from '../../context/DashboardContext';
 import { webServices } from '../../services/webServices';
 
+const TIMEZONE_OPTIONS = Array.from(
+  new Set([
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    'UTC',
+    'Asia/Kolkata',
+    'America/New_York',
+    'America/Los_Angeles',
+    'Europe/London',
+    'Asia/Tokyo',
+  ])
+);
+
 export const AutomationPage: React.FC = () => {
   const { devices, selectedDevice, selectDevice } = useDashboard();
   const [mode, setMode] = useState<ChargingMode>('AUTO_SOC');
@@ -29,10 +44,13 @@ export const AutomationPage: React.FC = () => {
   const [stopPercent, setStopPercent] = useState(85);
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [autoRevert, setAutoRevert] = useState(true);
+  const [stalePolicy, setStalePolicy] = useState<StaleTelemetryPolicy>('PAUSE_AUTOMATION');
+  const [ruleVersion, setRuleVersion] = useState<number | undefined>(undefined);
   const [overridePolicy, setOverridePolicy] = useState<ManualOverridePolicy>('UNTIL_CANCELLED');
   const [overrideDurationMin, setOverrideDurationMin] = useState(30);
   const [statusSummary, setStatusSummary] = useState<AutomationStatusSummary | null>(null);
   const [saving, setSaving] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
@@ -47,6 +65,8 @@ export const AutomationPage: React.FC = () => {
       setStopPercent(ruleRes.data.stopPercent);
       setDurationMinutes(ruleRes.data.durationMinutes);
       setAutoRevert(ruleRes.data.autoRevertToAuto);
+      setStalePolicy(ruleRes.data.staleTelemetryPolicy ?? 'PAUSE_AUTOMATION');
+      setRuleVersion(ruleRes.data.ruleVersion);
     }
     if (statusRes.ok) {
       setStatusSummary(statusRes.data);
@@ -56,7 +76,7 @@ export const AutomationPage: React.FC = () => {
   useEffect(() => {
     if (!selectedDevice) return;
     void loadAutomation(selectedDevice.id);
-  }, [selectedDevice]);
+  }, [selectedDevice?.id]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,14 +102,31 @@ export const AutomationPage: React.FC = () => {
       stopPercent,
       durationMinutes,
       autoRevertToAuto: autoRevert,
+      staleTelemetryPolicy: stalePolicy,
+      expectedVersion: ruleVersion,
     });
     setSaving(false);
 
-    setFeedback(
-      res.ok
-        ? `Automation rule v${res.data.ruleVersion} saved and queued for hardware sync.`
-        : res.error.message
-    );
+    if (res.ok) {
+      setRuleVersion(res.data.ruleVersion);
+      setFeedback(`Automation rule v${res.data.ruleVersion} saved and queued for hardware sync.`);
+      await loadAutomation(selectedDevice.id);
+    } else {
+      setFeedback(res.error.message);
+    }
+  };
+
+  const handleEvaluateNow = async () => {
+    if (!selectedDevice) return;
+    setEvaluating(true);
+    const res = await webServices.automation.evaluateAutomation(selectedDevice.id);
+    setEvaluating(false);
+    if (res.ok) {
+      setFeedback('Automation rules evaluated against latest battery telemetry and safety state.');
+      await loadAutomation(selectedDevice.id);
+    } else {
+      setFeedback(res.error.message);
+    }
   };
 
   if (devices.length === 0) {
@@ -108,7 +145,7 @@ export const AutomationPage: React.FC = () => {
     <div>
       <AppHeader
         title="Automation Settings"
-        subtitle="Configure battery thresholds, charging mode, and hardware safety parameters."
+        subtitle="Configure battery thresholds, stale-telemetry fallback policies, timed charging, and custom trigger rules."
       />
 
       <form className="card" onSubmit={handleSave} style={{ display: 'grid', gap: 20 }}>
@@ -163,156 +200,215 @@ export const AutomationPage: React.FC = () => {
             onChange={(e) => setDurationMinutes(parseInt(e.target.value, 10) || 1)}
             hint="Used in Duration mode; hardware automatically turns power OFF when elapsed."
           />
-          <div className="field" style={{ justifyContent: 'center' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={autoRevert}
-                onChange={(e) => setAutoRevert(e.target.checked)}
-              />
-              <span style={{ fontSize: 14 }}>
-                Revert temporary manual overrides back to Automatic mode
-              </span>
+
+          <div className="field">
+            <label htmlFor="stale-telemetry-policy" className="field-label">
+              Stale or Unavailable Battery Telemetry Fallback
             </label>
+            <select
+              id="stale-telemetry-policy"
+              className="select"
+              value={stalePolicy}
+              onChange={(e) => setStalePolicy(e.target.value as StaleTelemetryPolicy)}
+            >
+              <option value="PAUSE_AUTOMATION">Pause automatic charging safely</option>
+              <option value="HOLD_OFF">Force relay OFF when telemetry expires</option>
+              <option value="KEEP_LAST_SAFE_STATE">Preserve last safe state until safety timeout</option>
+            </select>
           </div>
         </div>
 
-        {feedback && (
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--info)' }}>{feedback}</p>
-        )}
+        <div className="field">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={autoRevert}
+              onChange={(e) => setAutoRevert(e.target.checked)}
+            />
+            <span style={{ fontSize: 14 }}>
+              Revert temporary manual overrides back to Automatic mode after expiry
+            </span>
+          </label>
+        </div>
 
-        <div>
+        {feedback && <p style={{ margin: 0, fontSize: 13, color: 'var(--info)' }}>{feedback}</p>}
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
           <AppButton type="submit" loading={saving}>
             Save Configuration
+          </AppButton>
+          <AppButton
+            type="button"
+            variant="outline"
+            loading={evaluating}
+            onClick={() => void handleEvaluateNow()}
+          >
+            Evaluate Rules Now
           </AppButton>
         </div>
       </form>
 
       {selectedDevice && (
-        <div className="grid-2" style={{ marginTop: 20 }}>
-          <div className="card">
-            <h2 className="card-title" style={{ marginBottom: 10 }}>
-              Automation Engine &amp; Sync Status
-            </h2>
-            {statusSummary ? (
-              <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
-                <div>
-                  Desired State: <strong>{statusSummary.desiredState}</strong> • Confirmed Controller:{' '}
-                  <strong>{statusSummary.actualRelayState}</strong>
+        <>
+          <div className="grid-2" style={{ marginTop: 20 }}>
+            <div className="card">
+              <h2 className="card-title" style={{ marginBottom: 10 }}>
+                Automation Engine &amp; Sync Status
+              </h2>
+              {statusSummary ? (
+                <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
+                  <div>
+                    Desired State: <strong>{statusSummary.desiredState}</strong> • Confirmed Controller:{' '}
+                    <strong>{statusSummary.actualRelayState}</strong>
+                  </div>
+                  <div>
+                    Machine State: <span className="badge badge-neutral">{statusSummary.machineState}</span>{' '}
+                    Sync:{' '}
+                    <span
+                      className={`badge ${
+                        statusSummary.sync.syncStatus === 'SYNCHRONIZED'
+                          ? 'badge-success'
+                          : 'badge-warning'
+                      }`}
+                    >
+                      {statusSummary.sync.syncStatus} (v{statusSummary.sync.appliedVersion}/v
+                      {statusSummary.sync.configurationVersion})
+                    </span>
+                  </div>
+                  <div>
+                    Battery Telemetry: <strong>{statusSummary.telemetry.freshness}</strong> (
+                    {statusSummary.telemetry.percentage !== null
+                      ? `${statusSummary.telemetry.percentage}%`
+                      : 'Unavailable'}
+                    )
+                  </div>
+                  {statusSummary.safetyLocked && (
+                    <div style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                      Safety Lock Active: {statusSummary.safetyLockReason ?? 'Charging disabled by protection guard'}
+                    </div>
+                  )}
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    Winning Rule: <strong>{statusSummary.winningRule}</strong> — {statusSummary.reason}
+                  </div>
                 </div>
-                <div>
-                  Machine State: <span className="badge badge-neutral">{statusSummary.machineState}</span>{' '}
-                  Sync:{' '}
-                  <span
-                    className={`badge ${
-                      statusSummary.sync.syncStatus === 'SYNCHRONIZED'
-                        ? 'badge-success'
-                        : 'badge-warning'
-                    }`}
-                  >
-                    {statusSummary.sync.syncStatus} (v{statusSummary.sync.appliedVersion}/v
-                    {statusSummary.sync.configurationVersion})
-                  </span>
-                </div>
-                <div>
-                  Battery Telemetry: <strong>{statusSummary.telemetry.freshness}</strong> (
-                  {statusSummary.telemetry.percentage !== null
-                    ? `${statusSummary.telemetry.percentage}%`
-                    : 'Unavailable'}
-                  )
-                </div>
-                <div style={{ color: 'var(--text-secondary)' }}>
-                  Winning Rule: <strong>{statusSummary.winningRule}</strong> — {statusSummary.reason}
-                </div>
+              ) : (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+                  Engine evaluation status will appear once connected to the backend automation API.
+                </p>
+              )}
+            </div>
+
+            <div className="card">
+              <h2 className="card-title" style={{ marginBottom: 10 }}>
+                Manual Override &amp; Duration Controls
+              </h2>
+              <div className="field">
+                <label htmlFor="override-policy" className="field-label">
+                  Override Expiry Policy
+                </label>
+                <select
+                  id="override-policy"
+                  className="select"
+                  value={overridePolicy}
+                  onChange={(e) => setOverridePolicy(e.target.value as ManualOverridePolicy)}
+                >
+                  <option value="UNTIL_CANCELLED">Until manually cancelled</option>
+                  <option value="DURATION">For specified duration</option>
+                  <option value="NEXT_SCHEDULE_TRANSITION">Until next schedule transition</option>
+                </select>
               </div>
-            ) : (
-              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
-                Engine evaluation status will appear once connected to the backend automation API.
-              </p>
-            )}
+              {overridePolicy === 'DURATION' && (
+                <AppInput
+                  label="Override Duration (Minutes)"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={overrideDurationMin}
+                  onChange={(e) => setOverrideDurationMin(parseInt(e.target.value, 10) || 30)}
+                />
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <AppButton
+                  size="sm"
+                  variant="success"
+                  onClick={async () => {
+                    const res = await webServices.automation.setManualOverride(selectedDevice.id, {
+                      state: 'ON',
+                      policy: overridePolicy,
+                      duration_minutes: overridePolicy === 'DURATION' ? overrideDurationMin : undefined,
+                    });
+                    setFeedback(
+                      res.ok
+                        ? 'Manual ON override dispatched (awaiting hardware ACK).'
+                        : res.error.message
+                    );
+                    await loadAutomation(selectedDevice.id);
+                  }}
+                >
+                  Override ON
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="danger"
+                  onClick={async () => {
+                    const res = await webServices.automation.setManualOverride(selectedDevice.id, {
+                      state: 'OFF',
+                      policy: overridePolicy,
+                      duration_minutes: overridePolicy === 'DURATION' ? overrideDurationMin : undefined,
+                    });
+                    setFeedback(
+                      res.ok
+                        ? 'Manual OFF override dispatched (awaiting hardware ACK).'
+                        : res.error.message
+                    );
+                    await loadAutomation(selectedDevice.id);
+                  }}
+                >
+                  Override OFF
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const res = await webServices.automation.clearManualOverride(selectedDevice.id);
+                    setFeedback(res.ok ? 'Manual override cancelled.' : res.error.message);
+                    await loadAutomation(selectedDevice.id);
+                  }}
+                >
+                  Cancel Override
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    const res = await webServices.automation.startDuration(
+                      selectedDevice.id,
+                      durationMinutes
+                    );
+                    setFeedback(res.ok ? `Duration timer (${durationMinutes}m) started.` : res.error.message);
+                    await loadAutomation(selectedDevice.id);
+                  }}
+                >
+                  Start Duration ({durationMinutes}m)
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    const res = await webServices.automation.cancelDuration(selectedDevice.id);
+                    setFeedback(res.ok ? 'Duration session cancelled.' : res.error.message);
+                    await loadAutomation(selectedDevice.id);
+                  }}
+                >
+                  Cancel Duration
+                </AppButton>
+              </div>
+            </div>
           </div>
 
-          <div className="card">
-            <h2 className="card-title" style={{ marginBottom: 10 }}>
-              Manual Override &amp; Duration Controls
-            </h2>
-            <div className="field">
-              <label htmlFor="override-policy" className="field-label">
-                Override Expiry Policy
-              </label>
-              <select
-                id="override-policy"
-                className="select"
-                value={overridePolicy}
-                onChange={(e) => setOverridePolicy(e.target.value as ManualOverridePolicy)}
-              >
-                <option value="UNTIL_CANCELLED">Until manually cancelled</option>
-                <option value="DURATION">For specified duration</option>
-                <option value="NEXT_SCHEDULE_TRANSITION">Until next schedule transition</option>
-              </select>
-            </div>
-            {overridePolicy === 'DURATION' && (
-              <AppInput
-                label="Override Duration (Minutes)"
-                type="number"
-                min={1}
-                max={1440}
-                value={overrideDurationMin}
-                onChange={(e) => setOverrideDurationMin(parseInt(e.target.value, 10) || 30)}
-              />
-            )}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <AppButton
-                size="sm"
-                variant="success"
-                onClick={async () => {
-                  const res = await webServices.automation.setManualOverride(selectedDevice.id, {
-                    state: 'ON',
-                    policy: overridePolicy,
-                    duration_minutes: overridePolicy === 'DURATION' ? overrideDurationMin : undefined,
-                  });
-                  setFeedback(res.ok ? 'Manual ON override dispatched (awaiting hardware ACK).' : res.error.message);
-                }}
-              >
-                Override ON
-              </AppButton>
-              <AppButton
-                size="sm"
-                variant="danger"
-                onClick={async () => {
-                  const res = await webServices.automation.setManualOverride(selectedDevice.id, {
-                    state: 'OFF',
-                    policy: overridePolicy,
-                    duration_minutes: overridePolicy === 'DURATION' ? overrideDurationMin : undefined,
-                  });
-                  setFeedback(res.ok ? 'Manual OFF override dispatched (awaiting hardware ACK).' : res.error.message);
-                }}
-              >
-                Override OFF
-              </AppButton>
-              <AppButton
-                size="sm"
-                variant="outline"
-                onClick={async () => {
-                  const res = await webServices.automation.clearManualOverride(selectedDevice.id);
-                  setFeedback(res.ok ? 'Manual override cancelled.' : res.error.message);
-                }}
-              >
-                Cancel Override
-              </AppButton>
-              <AppButton
-                size="sm"
-                variant="secondary"
-                onClick={async () => {
-                  const res = await webServices.automation.startDuration(selectedDevice.id, durationMinutes);
-                  setFeedback(res.ok ? `Duration timer (${durationMinutes}m) started.` : res.error.message);
-                }}
-              >
-                Start Duration ({durationMinutes}m)
-              </AppButton>
-            </div>
-          </div>
-        </div>
+          <AutomationRulesSection deviceId={selectedDevice.id} />
+          <AutomationHistorySection deviceId={selectedDevice.id} />
+        </>
       )}
     </div>
   );
@@ -329,23 +425,35 @@ const DAYS = [
 ];
 
 export const SchedulesPage: React.FC = () => {
-  const { devices, selectedDevice } = useDashboard();
+  const { devices, selectedDevice, selectDevice } = useDashboard();
   const [schedules, setSchedules] = useState<ChargingSchedule[]>([]);
   const [label, setLabel] = useState('Overnight Window');
   const [startTimeLocal, setStartTimeLocal] = useState('22:00');
   const [endTimeLocal, setEndTimeLocal] = useState('06:00');
+  const [timezone, setTimezone] = useState(
+    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  );
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1, 2, 3, 4, 5]);
   const [repeatWeekly, setRepeatWeekly] = useState(true);
+  const [isOneTime, setIsOneTime] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
+  const [scheduleAction, setScheduleAction] = useState<'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY'>(
+    'CHARGE_WINDOW'
+  );
+  const [priority, setPriority] = useState(10);
   const [enabled, setEnabled] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const refreshSchedules = async (deviceId: string) => {
+    const res = await webServices.automation.listSchedules(deviceId);
+    if (res.ok) setSchedules(res.data);
+  };
+
   useEffect(() => {
     if (!selectedDevice) return;
-    void webServices.automation.listSchedules(selectedDevice.id).then((res) => {
-      if (res.ok) setSchedules(res.data);
-    });
-  }, [selectedDevice]);
+    void refreshSchedules(selectedDevice.id);
+  }, [selectedDevice?.id]);
 
   const toggleDay = (dayId: number) => {
     setDaysOfWeek((prev) =>
@@ -356,7 +464,10 @@ export const SchedulesPage: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const check = validateScheduleInput({ startTimeLocal, endTimeLocal, daysOfWeek });
+    const effectiveDays = isOneTime
+      ? [new Date(`${scheduledDate}T12:00:00Z`).getUTCDay()]
+      : daysOfWeek;
+    const check = validateScheduleInput({ startTimeLocal, endTimeLocal, daysOfWeek: effectiveDays });
     setErrors(check.errors);
     if (!check.valid || !selectedDevice) return;
 
@@ -364,18 +475,24 @@ export const SchedulesPage: React.FC = () => {
       label: label.trim() || 'Scheduled Charging',
       startTimeLocal,
       endTimeLocal,
-      daysOfWeek,
-      repeatWeekly,
+      daysOfWeek: effectiveDays,
+      repeatWeekly: isOneTime ? false : repeatWeekly,
+      isOneTime,
+      scheduledDate: isOneTime ? scheduledDate : null,
+      scheduleAction,
+      priority,
       enabled,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timezone,
     });
     if (res.ok) {
-      setSchedules((prev) => [...prev, res.data]);
-      setFeedback('Schedule created.');
+      await refreshSchedules(selectedDevice.id);
+      setFeedback('Schedule saved and queued for device sync.');
     } else {
       setFeedback(res.error.message);
     }
   };
+
+  const conflictCount = schedules.filter((s) => (s.conflictsWithIds?.length ?? 0) > 0).length;
 
   if (devices.length === 0) {
     return (
@@ -393,7 +510,7 @@ export const SchedulesPage: React.FC = () => {
     <div>
       <AppHeader
         title="Charging Schedules"
-        subtitle="Time-window charging executed locally on hardware."
+        subtitle="Time-window, overnight, one-time, and priority charging schedules synced to hardware."
       />
 
       <div
@@ -407,13 +524,33 @@ export const SchedulesPage: React.FC = () => {
         }}
       >
         <strong>Important Notice:</strong> A scheduled charging window controls when power is
-        supplied; it does not guarantee that your phone will reach a particular battery percentage.
+        supplied; hardware safety limits always take precedence.
       </div>
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <form className="card" onSubmit={handleCreate}>
           <h2 className="card-title" style={{ marginBottom: 14 }}>Create Schedule</h2>
+
+          <div className="field">
+            <label htmlFor="sched-device-select" className="field-label">
+              Device
+            </label>
+            <select
+              id="sched-device-select"
+              className="select"
+              value={selectedDevice?.id ?? ''}
+              onChange={(e) => selectDevice(e.target.value)}
+            >
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <AppInput label="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
+
           <div className="grid-2">
             <AppInput
               label="Start Time"
@@ -431,36 +568,135 @@ export const SchedulesPage: React.FC = () => {
             />
           </div>
 
-          <div className="field">
-            <span className="field-label">Days of Week</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {DAYS.map((d) => {
-                const active = daysOfWeek.includes(d.id);
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    aria-pressed={active}
-                    className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
-                    onClick={() => toggleDay(d.id)}
-                  >
-                    {d.label}
-                  </button>
-                );
-              })}
+          {startTimeLocal > endTimeLocal && (
+            <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--info)' }}>
+              Overnight schedule detected: window continues past midnight into the next day.
+            </p>
+          )}
+
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="sched-action" className="field-label">
+                Schedule Action
+              </label>
+              <select
+                id="sched-action"
+                className="select"
+                value={scheduleAction}
+                onChange={(e) =>
+                  setScheduleAction(e.target.value as 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY')
+                }
+              >
+                <option value="CHARGE_WINDOW">Charge during window</option>
+                <option value="START_ONLY">Start charging at start time</option>
+                <option value="STOP_ONLY">Hold OFF during window</option>
+              </select>
             </div>
-            {errors.daysOfWeek && <span className="field-error">{errors.daysOfWeek}</span>}
+            <AppInput
+              label="Priority (1-100)"
+              type="number"
+              min={1}
+              max={100}
+              value={priority}
+              onChange={(e) => setPriority(parseInt(e.target.value, 10) || 10)}
+            />
           </div>
 
-          <div style={{ display: 'flex', gap: 16, marginBottom: 16, fontSize: 14 }}>
+          <div className="field">
+            <label htmlFor="sched-timezone" className="field-label">
+              Timezone (IANA)
+            </label>
+            <select
+              id="sched-timezone"
+              className="select"
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+            >
+              {TIMEZONE_OPTIONS.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, fontSize: 13 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input
                 type="checkbox"
-                checked={repeatWeekly}
-                onChange={(e) => setRepeatWeekly(e.target.checked)}
+                checked={isOneTime}
+                onChange={(e) => setIsOneTime(e.target.checked)}
               />
-              Repeat weekly
+              One-time date schedule
             </label>
+            {!isOneTime && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setDaysOfWeek([0, 1, 2, 3, 4, 5, 6])}
+                >
+                  Daily
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setDaysOfWeek([1, 2, 3, 4, 5])}
+                >
+                  Weekdays
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setDaysOfWeek([0, 6])}
+                >
+                  Weekends
+                </button>
+              </>
+            )}
+          </div>
+
+          {isOneTime ? (
+            <AppInput
+              label="Scheduled Date"
+              type="date"
+              value={scheduledDate}
+              onChange={(e) => setScheduledDate(e.target.value)}
+            />
+          ) : (
+            <div className="field">
+              <span className="field-label">Days of Week</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {DAYS.map((d) => {
+                  const active = daysOfWeek.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-pressed={active}
+                      className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
+                      onClick={() => toggleDay(d.id)}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {errors.daysOfWeek && <span className="field-error">{errors.daysOfWeek}</span>}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 16, marginBottom: 16, fontSize: 14 }}>
+            {!isOneTime && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={repeatWeekly}
+                  onChange={(e) => setRepeatWeekly(e.target.checked)}
+                />
+                Repeat weekly
+              </label>
+            )}
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input
                 type="checkbox"
@@ -476,6 +712,20 @@ export const SchedulesPage: React.FC = () => {
         </form>
 
         <div style={{ display: 'grid', gap: 12 }}>
+          {conflictCount > 0 && (
+            <div
+              className="card"
+              style={{
+                borderColor: 'var(--warning)',
+                background: 'var(--warning-soft)',
+                color: 'var(--warning)',
+                fontSize: 13,
+              }}
+            >
+              {conflictCount} schedule window(s) overlap on shared days. Higher priority wins when
+              multiple windows overlap.
+            </div>
+          )}
           {schedules.length === 0 ? (
             <EmptyState
               title="No schedules configured"
@@ -494,7 +744,7 @@ export const SchedulesPage: React.FC = () => {
                     { enabled: !item.enabled }
                   );
                   if (res.ok) {
-                    setSchedules((prev) => prev.map((x) => (x.id === item.id ? res.data : x)));
+                    await refreshSchedules(selectedDevice.id);
                   }
                 }}
                 onDelete={async (item) => {
@@ -504,7 +754,7 @@ export const SchedulesPage: React.FC = () => {
                     item.id
                   );
                   if (res.ok) {
-                    setSchedules((prev) => prev.filter((x) => x.id !== item.id));
+                    await refreshSchedules(selectedDevice.id);
                   }
                 }}
               />

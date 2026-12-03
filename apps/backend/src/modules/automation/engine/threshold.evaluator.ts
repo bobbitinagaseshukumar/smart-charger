@@ -3,6 +3,7 @@ import { TelemetryFreshness } from '../domain/automation.enums.js';
 import type {
   BatteryTelemetryInput,
   DesiredChargingState,
+  StaleTelemetryPolicy,
   TelemetryClassification,
   ThresholdConfig,
 } from '../domain/automation.types.js';
@@ -94,6 +95,7 @@ export function evaluateBatteryThreshold(input: {
   thresholds: ThresholdConfig;
   previousDecision: DesiredChargingState;
   telemetry: BatteryTelemetryInput;
+  staleTelemetryPolicy?: StaleTelemetryPolicy;
   nowMs?: number;
 }): ThresholdEvaluationOutput {
   validateThresholdPair(input.thresholds.startPercentage, input.thresholds.stopPercentage);
@@ -101,11 +103,23 @@ export function evaluateBatteryThreshold(input: {
   const classification = classifyBatteryTelemetry(input.telemetry, nowMs);
 
   if (classification.freshness !== TelemetryFreshness.FRESH || classification.percentage === null) {
+    if (
+      classification.freshness === TelemetryFreshness.STALE &&
+      input.staleTelemetryPolicy === 'KEEP_LAST_SAFE_STATE'
+    ) {
+      return {
+        desiredState: input.previousDecision,
+        canDecide: true,
+        telemetry: classification,
+        reason: `Phone telemetry is stale; preserving last safe state (${input.previousDecision}) per fallback policy.`,
+      };
+    }
+
     return {
       desiredState: 'OFF',
       canDecide: false,
       telemetry: classification,
-      reason: `Threshold automation cannot authorize charging: ${classification.reason}`,
+      reason: `Threshold automation cannot authorize charging (${input.staleTelemetryPolicy ?? 'PAUSE_AUTOMATION'}): ${classification.reason}`,
     };
   }
 

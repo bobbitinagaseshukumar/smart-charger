@@ -13,6 +13,7 @@ export const configurationVersionService = {
       chargingMode: string;
       durationMinutes: number;
       autoRevertToAuto: boolean;
+      staleTelemetryPolicy?: string;
       expectedVersion?: number;
       idempotencyKey?: string;
     }
@@ -56,6 +57,8 @@ export const configurationVersionService = {
         charging_mode: input.chargingMode,
         duration_minutes: input.durationMinutes,
         auto_revert_to_auto: input.autoRevertToAuto,
+        stale_telemetry_policy:
+          input.staleTelemetryPolicy ?? current?.stale_telemetry_policy ?? 'PAUSE_AUTOMATION',
         enabled: true,
         sync_status: 'PENDING_SYNC',
         applied_version: current?.applied_version ?? 0,

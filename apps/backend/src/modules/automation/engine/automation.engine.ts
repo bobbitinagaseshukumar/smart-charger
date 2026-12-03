@@ -23,6 +23,7 @@ export function evaluateDeviceAutomation(
     thresholds: ctx.thresholds,
     previousDecision: ctx.previousDecision,
     telemetry: ctx.telemetry,
+    staleTelemetryPolicy: ctx.staleTelemetryPolicy,
     nowMs,
   });
 

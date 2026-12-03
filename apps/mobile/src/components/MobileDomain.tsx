@@ -214,6 +214,7 @@ export const ChargingModeSelector: React.FC<{
     { id: 'MANUAL_OFF', label: 'Manual OFF' },
     { id: 'SCHEDULE', label: 'Scheduled' },
     { id: 'DURATION', label: 'Duration' },
+    { id: 'PAUSED', label: 'Paused' },
   ];
 
   return (
@@ -249,14 +250,30 @@ export const ScheduleCard: React.FC<{
   onDelete: () => void;
 }> = ({ schedule, onToggle, onDelete }) => {
   const { palette } = useMobileApp();
+  const hasConflict = Boolean(schedule.conflictsWithIds && schedule.conflictsWithIds.length > 0);
   return (
     <AppCard>
-      <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
-        {schedule.label}
-      </Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
+          {schedule.label}
+        </Text>
+        <Text style={{ fontSize: 11, fontWeight: '700', color: schedule.enabled ? palette.success : palette.textMuted }}>
+          {schedule.enabled ? 'ENABLED' : 'PAUSED'}
+        </Text>
+      </View>
       <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
         {schedule.startTimeLocal} — {schedule.endTimeLocal} ({schedule.timezone})
+        {schedule.startTimeLocal > schedule.endTimeLocal ? ' • Overnight' : ''}
       </Text>
+      <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+        Action: {schedule.scheduleAction ?? 'CHARGE_WINDOW'} • Priority: {schedule.priority ?? 10}
+        {schedule.isOneTime && schedule.scheduledDate ? ` • One-time ${schedule.scheduledDate}` : ''}
+      </Text>
+      {hasConflict && (
+        <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4, fontWeight: '600' }}>
+          Warning: Overlaps with another enabled schedule (higher priority wins).
+        </Text>
+      )}
       <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
         <Pressable onPress={onToggle}>
           <Text style={{ color: palette.accent, fontWeight: '600' }}>

@@ -17,7 +17,13 @@ import {
   AccountSecurityPage,
 } from '../pages/dashboard/AccountManagementPages';
 import { AddDevicePage } from '../pages/dashboard/DevicePages';
-import { BatteryPercentageCard, ChargingStatusCard, DeviceCard } from '../components';
+import {
+  BatteryPercentageCard,
+  ChargingModeSelector,
+  ChargingStatusCard,
+  DeviceCard,
+  ScheduleCard,
+} from '../components';
 
 function renderAt(initialPath: string) {
   return render(
@@ -241,5 +247,51 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(screen.getByRole('heading', { name: /Add Device/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Initiate Pairing Intent/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/public ID/i);
+  });
+
+  it('supports PAUSED mode, schedule conflict/hold-off badges, and telemetry fallback provenance honestly', () => {
+    const onModeChange = vi.fn();
+    render(<ChargingModeSelector value="AUTO_SOC" onChange={onModeChange} />);
+    const pausedBtn = screen.getByRole('button', { name: /Automation Paused/i });
+    expect(pausedBtn).toBeInTheDocument();
+    fireEvent.click(pausedBtn);
+    expect(onModeChange).toHaveBeenCalledWith('PAUSED');
+
+    render(
+      <ScheduleCard
+        schedule={{
+          id: 'sched-1',
+          deviceId: 'dev-1',
+          label: 'Peak Block Window',
+          startTimeLocal: '22:00',
+          endTimeLocal: '06:00',
+          daysOfWeek: [1, 2, 3, 4, 5],
+          repeatWeekly: true,
+          enabled: true,
+          timezone: 'Asia/Kolkata',
+          scheduleAction: 'STOP_ONLY',
+          priority: 50,
+          conflictsWithIds: ['sched-2'],
+        }}
+        onToggle={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    expect(screen.getByText('Hold OFF Window')).toBeInTheDocument();
+    expect(screen.getByText('Priority 50')).toBeInTheDocument();
+    expect(screen.getByText(/Overlap Conflict/i)).toBeInTheDocument();
+    expect(screen.getByText(/Overnight/i)).toBeInTheDocument();
+
+    render(
+      <BatteryPercentageCard
+        telemetry={null}
+        hardwareRelayState="OFF"
+        freshness="STALE"
+        stalePolicy="PAUSE_AUTOMATION"
+      />
+    );
+    expect(screen.getByText('Telemetry: STALE')).toBeInTheDocument();
+    expect(screen.getByText('Fallback: PAUSE_AUTOMATION')).toBeInTheDocument();
+    expect(screen.getByText('—')).toBeInTheDocument();
   });
 });

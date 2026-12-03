@@ -7,6 +7,11 @@ const MODES: { value: ChargingMode; label: string; description: string }[] = [
   { value: 'MANUAL_OFF', label: 'Manual OFF', description: 'Keep power OFF until changed' },
   { value: 'SCHEDULE', label: 'Scheduled', description: 'Run during saved hardware time windows' },
   { value: 'DURATION', label: 'Duration Timer', description: 'Charge for a fixed number of minutes' },
+  {
+    value: 'PAUSED',
+    label: 'Automation Paused',
+    description: 'Suspend automatic starts while keeping hardware safety limits active',
+  },
 ];
 
 export const ChargingModeSelector: React.FC<{

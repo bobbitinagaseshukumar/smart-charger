@@ -49,11 +49,48 @@ export const automationController = {
         machineState: bundle.evaluation.machineState,
         winningRule: bundle.evaluation.winningRule,
         reason: bundle.evaluation.reason,
+        mode: bundle.rule.mode,
+        startPercentage: bundle.rule.startPercent,
+        stopPercentage: bundle.rule.stopPercent,
+        activeScheduleId: bundle.evaluation.activeScheduleId,
+        safetyLocked: Boolean(bundle.configuration?.safety_locked),
+        safetyLockReason: bundle.configuration?.safety_lock_reason ?? null,
+        durationExpiresAt: bundle.configuration?.duration_expires_at ?? null,
+        duration: {
+          status: bundle.configuration?.duration_status ?? 'IDLE',
+          expiresAt: bundle.configuration?.duration_expires_at ?? null,
+          remainingSeconds:
+            bundle.configuration?.duration_status === 'ACTIVE' &&
+            bundle.configuration?.duration_expires_at
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (new Date(bundle.configuration.duration_expires_at).getTime() - Date.now()) /
+                      1000
+                  )
+                )
+              : null,
+        },
+        staleTelemetryPolicy: bundle.rule.staleTelemetryPolicy,
         telemetry: bundle.telemetry,
         sync: bundle.sync,
+        rule: bundle.rule,
       },
       'Automation status retrieved.'
     );
+  }),
+
+  history: asyncHandler(async (req: Request, res: Response) => {
+    const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : 50;
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    const outcome = typeof req.query.outcome === 'string' ? req.query.outcome : undefined;
+    const entries = await automationEngineService.getAutomationHistory(
+      req.auth!,
+      req.params.deviceId,
+      Number.isFinite(limit) ? limit : 50,
+      { category, outcome }
+    );
+    sendSuccess(res, entries, 'Automation history retrieved.');
   }),
 
   list: asyncHandler(async (req: Request, res: Response) => {

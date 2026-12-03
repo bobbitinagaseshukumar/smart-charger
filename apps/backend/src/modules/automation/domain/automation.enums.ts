@@ -4,6 +4,7 @@ export enum AutomationMode {
   MANUAL_OFF = 'MANUAL_OFF',
   SCHEDULE = 'SCHEDULE',
   DURATION = 'DURATION',
+  PAUSED = 'PAUSED',
 }
 
 export enum AutomationMachineState {
@@ -13,6 +14,7 @@ export enum AutomationMachineState {
   WAITING_FOR_SCHEDULE = 'WAITING_FOR_SCHEDULE',
   DURATION_ACTIVE = 'DURATION_ACTIVE',
   MANUAL_OVERRIDE = 'MANUAL_OVERRIDE',
+  PAUSED = 'PAUSED',
   SAFETY_LOCKED = 'SAFETY_LOCKED',
   DEVICE_OFFLINE = 'DEVICE_OFFLINE',
   FAULT = 'FAULT',

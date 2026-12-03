@@ -1,6 +1,22 @@
 import { ApiError } from '../utils/ApiError.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
+export function mapAutomationRuleRow(row: Record<string, unknown>) {
+  return {
+    ...row,
+    id: String(row.id),
+    deviceId: String(row.device_id ?? ''),
+    ruleName: String(row.rule_name ?? ''),
+    ruleType: String(row.rule_type ?? 'battery_threshold'),
+    triggerCondition: (row.trigger_condition ?? {}) as Record<string, unknown>,
+    action: (row.action ?? {}) as Record<string, unknown>,
+    priority: typeof row.priority === 'number' ? row.priority : 10,
+    enabled: Boolean(row.enabled),
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
+  };
+}
+
 export const automationService = {
   async listRules(auth: AuthenticatedUserContext, deviceId: string) {
     const { data, error } = await auth.supabase
@@ -13,7 +29,7 @@ export const automationService = {
     if (error) {
       throw new ApiError(500, 'DATABASE_ERROR', 'Unable to fetch automation rules.');
     }
-    return data ?? [];
+    return (data ?? []).map((row) => mapAutomationRuleRow(row as Record<string, unknown>));
   },
 
   async createRule(
@@ -21,7 +37,15 @@ export const automationService = {
     deviceId: string,
     input: {
       rule_name: string;
-      rule_type: 'battery_threshold' | 'time_schedule' | 'charging_duration' | 'manual_override';
+      rule_type:
+        | 'battery_threshold'
+        | 'time_schedule'
+        | 'charging_duration'
+        | 'manual_override'
+        | 'low_battery_auto_start'
+        | 'high_battery_auto_stop'
+        | 'stale_telemetry_pause'
+        | 'device_offline_fallback';
       trigger_condition: Record<string, unknown>;
       action: Record<string, unknown>;
       priority: number;
@@ -41,7 +65,7 @@ export const automationService = {
     if (error || !data) {
       throw new ApiError(400, 'AUTOMATION_CREATE_FAILED', error?.message ?? 'Unable to create automation rule.');
     }
-    return data;
+    return mapAutomationRuleRow(data as Record<string, unknown>);
   },
 
   async updateRule(
@@ -63,7 +87,7 @@ export const automationService = {
     if (!data) {
       throw new ApiError(404, 'RULE_NOT_FOUND', 'Automation rule not found.');
     }
-    return data;
+    return mapAutomationRuleRow(data as Record<string, unknown>);
   },
 
   async deleteRule(auth: AuthenticatedUserContext, ruleId: string) {

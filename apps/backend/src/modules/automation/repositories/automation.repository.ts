@@ -27,6 +27,7 @@ export interface ConfigurationRow {
   duration_expires_at: string | null;
   duration_status: string;
   duration_off_dispatched_at: string | null;
+  stale_telemetry_policy?: string | null;
   safety_locked: boolean;
   safety_lock_reason: string | null;
   desired_charging_state: 'ON' | 'OFF';
@@ -97,6 +98,8 @@ export const automationRepository = {
       repeatWeekly: row.repeat_weekly,
       isOneTime: Boolean(row.is_one_time),
       scheduledDate: row.scheduled_date ?? null,
+      scheduleAction: (row.schedule_action as ScheduleDefinition['scheduleAction']) ?? 'CHARGE_WINDOW',
+      priority: typeof row.priority === 'number' ? row.priority : 10,
       enabled: Boolean(row.enabled),
       lastTriggeredWindowKey: row.last_triggered_window_key ?? null,
     }));
