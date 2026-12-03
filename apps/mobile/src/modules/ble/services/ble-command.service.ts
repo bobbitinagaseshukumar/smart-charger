@@ -131,6 +131,24 @@ export class BleCommandService {
     }
   }
 
+  public async sendFirmwareOtaFrame(input: {
+    deviceIdentifier: string;
+    type: 'OTA_MANIFEST' | 'OTA_CHUNK' | 'OTA_FINALIZE';
+    cmdId: string;
+    payload: Record<string, unknown>;
+    timeoutMs?: number;
+  }): Promise<BleCommandResult> {
+    return this.executeAuthenticatedCommand({
+      deviceIdentifier: input.deviceIdentifier,
+      characteristicUuid: BLE_CHARACTERISTICS.COMMAND_REQUEST,
+      type: input.type,
+      cmdId: input.cmdId,
+      payload: input.payload,
+      expectedResponseTypes: ['OTA_STATUS_RESPONSE', 'ERROR_RESPONSE'],
+      timeoutMs: input.timeoutMs ?? 8000,
+    });
+  }
+
   private async executeAuthenticatedCommand(input: {
     deviceIdentifier: string;
     characteristicUuid: string;

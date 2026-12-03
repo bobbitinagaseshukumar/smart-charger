@@ -17,6 +17,7 @@ import scheduleItemRouter, { deviceScheduleRouter } from './schedule.routes.js';
 import historyRoutes from './history.routes.js';
 import notificationRoutes, { preferencesSchema } from './notification.routes.js';
 import telemetryRoutes from './telemetry.routes.js';
+import { deviceFirmwareRouter, firmwarePublicRouter } from './firmware.routes.js';
 import { analyticsRouter, globalHistoryRouter, reportsRouter } from './analytics.routes.js';
 import webhookRoutes from './webhook.routes.js';
 import adminRoutes from './admin.routes.js';
@@ -80,6 +81,8 @@ router.use('/devices/:deviceId/schedules', deviceScheduleRouter);
 router.use('/schedules', scheduleItemRouter);
 router.use('/devices/:deviceId', historyRoutes);
 router.use('/devices/:deviceId/telemetry', telemetryRoutes);
+router.use('/devices/:deviceId/firmware', deviceFirmwareRouter);
+router.use('/firmware', firmwarePublicRouter);
 router.use('/notifications', notificationRoutes);
 router.get('/notification-preferences', authenticateUser, notificationController.getPreferences);
 router.put(

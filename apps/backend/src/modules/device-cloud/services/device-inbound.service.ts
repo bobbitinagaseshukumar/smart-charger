@@ -13,6 +13,7 @@ import {
 } from '../../monitoring/services/fault-monitor.service.js';
 import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
 import type { NotificationEventType } from '../../notifications/domain/notification.enums.js';
+import { firmwareService } from '../../firmware/services/firmware.service.js';
 
 const DEVICE_EVENT_NOTIFICATION_MAP: Record<string, NotificationEventType> = {
   bluetooth_disconnected: 'bluetooth_disconnected',
@@ -77,6 +78,44 @@ export const deviceInboundService = {
       await automationSyncService.handleControllerSyncAck(
         payload as unknown as ControllerAutomationAckPayload
       );
+      return;
+    }
+
+    if (msgType === 'OTA_PROGRESS' || msgType === 'OTA_ACK' || msgType === 'FIRMWARE_OTA_STATUS') {
+      if (payload.job_id && payload.status) {
+        await firmwareService
+          .recordControllerProgress(device.id, String(payload.job_id), {
+            status: payload.status as
+              | 'downloading'
+              | 'verifying'
+              | 'transferring'
+              | 'installing'
+              | 'rebooting'
+              | 'verifying_installation'
+              | 'completed'
+              | 'failed'
+              | 'recovery_required',
+            progressPercent:
+              typeof payload.progress_percent === 'number' ? payload.progress_percent : undefined,
+            bytesTransferred:
+              typeof payload.bytes_transferred === 'number' ? payload.bytes_transferred : undefined,
+            reportedVersion:
+              typeof payload.reported_version === 'string' ? payload.reported_version : undefined,
+            checksumVerified: Boolean(payload.checksum_verified),
+            signatureVerified: Boolean(payload.signature_verified),
+            activePartition:
+              typeof payload.active_partition === 'string' ? payload.active_partition : undefined,
+            rollbackResult: payload.rollback_result as
+              | 'none'
+              | 'rolled_back'
+              | 'recovery_mode'
+              | 'failed'
+              | undefined,
+            failureReason:
+              typeof payload.failure_reason === 'string' ? payload.failure_reason : undefined,
+          })
+          .catch(() => undefined);
+      }
       return;
     }
 

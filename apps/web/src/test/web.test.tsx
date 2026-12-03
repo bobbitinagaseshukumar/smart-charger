@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   parsePairingQrPayload,
   validateDurationMinutes,
@@ -20,6 +20,7 @@ import {
 import { AddDevicePage } from '../pages/dashboard/DevicePages';
 import { CriticalAlertsPage } from '../pages/dashboard/NotificationCenterPages';
 import { AnalyticsDashboardPage } from '../pages/dashboard/AnalyticsAndReportsPages';
+import { DeviceFirmwarePage } from '../pages/dashboard/FirmwarePages';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -457,5 +458,68 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
     renderAt('/help');
     expect(screen.getByRole('heading', { name: /SMART SWITCH Help Center/i })).toBeInTheDocument();
+  });
+
+  it('protects /admin/firmware & /app/devices/:deviceId/firmware and displays honest bootloader safety blocks', async () => {
+    cleanup();
+    renderAt('/admin/firmware');
+    expect(screen.getByText(/SMART SWITCH Admin Portal/i)).toBeInTheDocument();
+
+    cleanup();
+    renderAt('/app/devices/dev-1/firmware');
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+
+    cleanup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/firmware/check')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                deviceId: 'dev-1',
+                deviceName: 'Bench Switch',
+                hardwareModel: 'SS-ESP32-V1',
+                hardwareRevision: 'rev-a',
+                currentFirmwareVersion: '1.0.0',
+                bootloaderVersion: null,
+                otaSupported: false,
+                otaTransport: 'none',
+                rollbackSupported: false,
+                updateAvailable: false,
+                safetyReady: false,
+                safetyBlockReasons: [
+                  'This controller has not reported a verified dual-partition OTA bootloader (ota_supported=false).',
+                ],
+                compatibleRelease: null,
+                architectureNote: 'No embedded firmware binary source is bundled in this repository.',
+              },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+      })
+    );
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <DashboardProvider>
+            <MemoryRouter initialEntries={['/app/devices/dev-1/firmware']}>
+              <Routes>
+                <Route path="/app/devices/:deviceId/firmware" element={<DeviceFirmwarePage />} />
+              </Routes>
+            </MemoryRouter>
+          </DashboardProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText(/Update Blocked \/ Preconditions Unmet/i)).toBeInTheDocument();
+    expect(screen.getByText(/ota_supported=false/i)).toBeInTheDocument();
   });
 });

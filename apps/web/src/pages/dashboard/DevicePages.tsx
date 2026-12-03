@@ -134,6 +134,9 @@ export const DevicesPage: React.FC = () => {
         subtitle="Manage, monitor, organize by room, and inspect all SMART SWITCH units connected to your account."
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link to="/app/firmware/history" className="btn btn-outline btn-sm">
+              Firmware History
+            </Link>
             <AppButton
               variant="outline"
               size="sm"
@@ -611,6 +614,13 @@ export const DeviceDetailPage: React.FC = () => {
         subtitle={`Public ID: ${device.publicDeviceId} • Model: ${device.model}`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/firmware`)}
+            >
+              Firmware &amp; OTA
+            </AppButton>
             <AppButton
               variant="outline"
               size="sm"

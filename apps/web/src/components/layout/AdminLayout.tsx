@@ -55,6 +55,7 @@ export const AdminLayout: React.FC = () => {
     { to: '/admin/charging', label: 'Charging Activity', icon: Zap, visible: hasPermission('charging:read') },
     { to: '/admin/notifications', label: 'Notifications & Email', icon: Bell, visible: hasPermission('notifications:read') },
     { to: '/admin/support', label: 'Support Requests', icon: LifeBuoy, visible: hasPermission('support:read') },
+    { to: '/admin/firmware', label: 'Firmware & OTA', icon: Cpu, visible: hasPermission('settings:read') },
     { to: '/admin/activity', label: 'Platform Activity', icon: Activity, visible: hasPermission('devices:read') },
     { to: '/admin/system-health', label: 'System Health', icon: HeartPulse, visible: hasPermission('settings:read') },
     { to: '/admin/settings', label: 'Settings & RBAC', icon: Settings, visible: hasPermission('settings:read') },

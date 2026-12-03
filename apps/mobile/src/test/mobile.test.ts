@@ -34,7 +34,14 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: vi.fn(async () => undefined),
 }));
 
-import { createHelpService, createSupportService, resolveAnalyticsDateRange, SmartSwitchHttpClient } from '@smart-switch/shared-types';
+import {
+  createFirmwareService,
+  createHelpService,
+  createSupportService,
+  resolveAnalyticsDateRange,
+  SmartSwitchHttpClient,
+} from '@smart-switch/shared-types';
+import { BleFirmwareTransferService } from '../modules/ble/services/ble-firmware.service';
 import { batteryService } from '../services/batteryService';
 import { bluetoothService } from '../services/bluetoothService';
 import { pushRegistrationService } from '../services/pushRegistrationService';
@@ -113,5 +120,71 @@ describe('SMART SWITCH Mobile Services', () => {
     const helpRes = await help.search({ q: 'bluetooth' });
     expect(diagRes.ok).toBe(false);
     expect(helpRes.ok).toBe(false);
+  });
+
+  it('streams sequence-numbered BLE OTA frames (manifest -> chunks -> finalize) and rejects unconfigured API URLs', async () => {
+    const sentFrames: string[] = [];
+    const progressPct: number[] = [];
+    const mockCmdService = {
+      sendFirmwareOtaFrame: vi.fn(async (req: { type: string }) => {
+        sentFrames.push(req.type);
+        return { ok: true, step: 'CONTROLLER_ACKNOWLEDGEMENT', commandId: 'c1', message: 'ACK' };
+      }),
+    };
+
+    const transferSvc = new BleFirmwareTransferService(mockCmdService as never);
+    const binB64 = Buffer.from('SMARTSWITCH_BLE_DFU_TEST_IMAGE_PAYLOAD_1234567890').toString('base64');
+    const result = await transferSvc.transferFirmwareOverBle({
+      deviceIdentifier: 'SS-BLE-01',
+      jobId: 'job-1',
+      releaseId: 'rel-1',
+      version: '1.2.0',
+      checksumSha256: 'a'.repeat(64),
+      signatureEd25519: 'sigB64',
+      signingKeyId: 'key-1',
+      securityEpoch: 1,
+      binaryBase64: binB64,
+      chunkRawSize: 64,
+      onProgress: (p) => {
+        progressPct.push(p.progressPercent);
+      },
+    });
+
+    expect(result.completedTransfer).toBe(true);
+    expect(result.controllerVerified).toBe(true);
+    expect(sentFrames[0]).toBe('OTA_MANIFEST');
+    expect(sentFrames[sentFrames.length - 1]).toBe('OTA_FINALIZE');
+    expect(sentFrames.filter((t) => t === 'OTA_CHUNK').length).toBeGreaterThanOrEqual(1);
+    expect(Math.max(...progressPct)).toBeLessThanOrEqual(90);
+
+    // Chunk failure aborts cleanly without claiming completion
+    const failingCmdService = {
+      sendFirmwareOtaFrame: vi.fn(async (req: { type: string }) => {
+        if (req.type === 'OTA_CHUNK') {
+          return { ok: false, step: 'FAILED', commandId: 'c2', message: 'CRC_MISMATCH' };
+        }
+        return { ok: true, step: 'CONTROLLER_ACKNOWLEDGEMENT', commandId: 'c1', message: 'ACK' };
+      }),
+    };
+    const failSvc = new BleFirmwareTransferService(failingCmdService as never);
+    const failRes = await failSvc.transferFirmwareOverBle({
+      deviceIdentifier: 'SS-BLE-01',
+      jobId: 'job-2',
+      releaseId: 'rel-1',
+      version: '1.2.0',
+      checksumSha256: 'a'.repeat(64),
+      signatureEd25519: 'sigB64',
+      signingKeyId: 'key-1',
+      securityEpoch: 1,
+      binaryBase64: binB64,
+    });
+    expect(failRes.completedTransfer).toBe(false);
+    expect(failRes.controllerVerified).toBe(false);
+    expect(failRes.error).toContain('CRC_MISMATCH');
+
+    const client = new SmartSwitchHttpClient({ baseUrl: '', getAccessToken: () => null });
+    const fwSvc = createFirmwareService(client);
+    const checkRes = await fwSvc.checkDeviceUpdate('dev-1');
+    expect(checkRes.ok).toBe(false);
   });
 });

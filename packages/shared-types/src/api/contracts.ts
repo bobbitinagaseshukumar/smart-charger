@@ -1370,3 +1370,125 @@ export interface HelpSearchResponseDto {
   articles: HelpArticleDto[];
   faqs: HelpFaqDto[];
 }
+
+export type FirmwareReleaseChannel = 'development' | 'beta' | 'stable' | 'emergency';
+export type FirmwareReleaseStatus = 'draft' | 'published' | 'paused' | 'stopped' | 'withdrawn';
+export type FirmwareJobStatus =
+  | 'pending'
+  | 'downloading'
+  | 'verifying'
+  | 'transferring'
+  | 'installing'
+  | 'rebooting'
+  | 'verifying_installation'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'recovery_required';
+
+export interface FirmwareRolloutPolicyDto {
+  stage: 'internal' | 'beta' | 'percentage' | 'full';
+  percentage: number;
+  betaDeviceIds?: string[];
+  requireOutputOff?: boolean;
+}
+
+export interface FirmwareReleaseDto {
+  id: string;
+  version: string;
+  buildIdentifier: string;
+  hardwareModel: string;
+  compatibleRevisions: string[];
+  minBootloaderVersion: string | null;
+  releaseChannel: FirmwareReleaseChannel;
+  releaseStatus: FirmwareReleaseStatus;
+  releaseNotes: string;
+  fileSizeBytes: number;
+  checksumSha256: string;
+  signatureEd25519: string;
+  signingKeyId: string;
+  securityEpoch: number;
+  allowDowngrade: boolean;
+  supportsWifiOta: boolean;
+  supportsBleOta: boolean;
+  rolloutPolicy: FirmwareRolloutPolicyDto;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FirmwareUpdateCheckDto {
+  deviceId: string;
+  deviceName: string;
+  hardwareModel: string;
+  hardwareRevision: string | null;
+  currentFirmwareVersion: string | null;
+  bootloaderVersion: string | null;
+  otaSupported: boolean;
+  otaTransport: 'none' | 'wifi' | 'ble' | 'both';
+  rollbackSupported: boolean;
+  safetyReady: boolean;
+  safetyBlockReasons: string[];
+  updateAvailable: boolean;
+  compatibleRelease: FirmwareReleaseDto | null;
+  eligibilityReason: string;
+  architectureNote: string;
+}
+
+export interface FirmwareUpdateJobDto {
+  id: string;
+  deviceId: string;
+  deviceName?: string;
+  publicDeviceId?: string;
+  releaseId: string;
+  previousVersion: string | null;
+  targetVersion: string;
+  updateMethod: 'wifi' | 'ble';
+  status: FirmwareJobStatus;
+  progressPercent: number;
+  bytesTransferred: number;
+  retryCount: number;
+  failureReason: string | null;
+  controllerAcknowledged: boolean;
+  rollbackResult: 'none' | 'rolled_back' | 'recovery_mode' | 'failed' | null;
+  startedAt: string;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+export interface FirmwareUpdateEventDto {
+  id: string;
+  jobId: string;
+  stage: string;
+  source: 'backend' | 'controller' | 'ble_client' | 'admin';
+  message: string;
+  createdAt: string;
+}
+
+export interface FirmwareJobStartResponseDto {
+  job: FirmwareUpdateJobDto;
+  signedManifest: {
+    releaseId: string;
+    version: string;
+    hardwareModel: string;
+    checksumSha256: string;
+    signatureEd25519: string;
+    signingKeyId: string;
+    fileSizeBytes: number;
+    securityEpoch: number;
+  };
+  controllerCommandDispatched: boolean;
+  blePackageSignedUrl: string | null;
+  note: string;
+}
+
+export interface AdminFirmwareHistoryResponseDto {
+  items: FirmwareUpdateJobDto[];
+  metrics: {
+    totalJobs: number;
+    completedCount: number;
+    failedCount: number;
+    inProgressCount: number;
+    recoveryRequiredCount: number;
+  };
+}

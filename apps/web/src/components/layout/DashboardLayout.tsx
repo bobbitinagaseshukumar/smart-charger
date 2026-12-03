@@ -56,6 +56,7 @@ export const DashboardLayout: React.FC = () => {
     { to: '/app/history', label: 'Charging History', icon: Activity },
     { to: '/app/analytics', label: 'Charging Analytics', icon: BarChart3 },
     { to: '/app/reports', label: 'Reports & Cost', icon: FileText },
+    { to: '/app/firmware/history', label: 'Firmware Updates', icon: Cpu },
     { to: '/app/notifications', label: 'Notification Center', icon: Bell, badge: unreadCount },
     {
       to: '/app/alerts',

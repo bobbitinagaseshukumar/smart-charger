@@ -44,6 +44,10 @@ import {
   SessionDetailPage,
 } from './pages/dashboard/AnalyticsAndReportsPages';
 import {
+  DeviceFirmwarePage,
+  FirmwareHistoryPage,
+} from './pages/dashboard/FirmwarePages';
+import {
   AdminActivityPage,
   AdminDashboardPage,
   AdminLoginPage,
@@ -60,6 +64,7 @@ import {
   AdminSettingsPage,
   AdminSupportPage,
 } from './pages/admin/AdminCommsSupportAuditPages';
+import { AdminFirmwarePage } from './pages/admin/AdminFirmwarePage';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -137,6 +142,8 @@ export const AppRoutes: React.FC = () => (
       <Route path="devices" element={<DevicesPage />} />
       <Route path="devices/add" element={<AddDevicePage />} />
       <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
+      <Route path="devices/:deviceId/firmware" element={<DeviceFirmwarePage />} />
+      <Route path="firmware/history" element={<FirmwareHistoryPage />} />
       <Route path="control" element={<ChargingControlPage />} />
       <Route path="automation" element={<AutomationPage />} />
       <Route path="schedules" element={<SchedulesPage />} />
@@ -171,6 +178,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="charging" element={<AdminChargingPage />} />
       <Route path="notifications" element={<AdminNotificationsPage />} />
       <Route path="support" element={<AdminSupportPage />} />
+      <Route path="firmware" element={<AdminFirmwarePage />} />
       <Route path="activity" element={<AdminActivityPage />} />
       <Route path="system-health" element={<AdminSystemHealthPage />} />
       <Route path="settings" element={<AdminSettingsPage />} />

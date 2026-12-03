@@ -58,6 +58,10 @@ import {
   TroubleshootingScreen,
 } from './src/screens/HelpAndSupportScreens';
 import {
+  DeviceFirmwareScreen,
+  FirmwareHistoryScreen,
+} from './src/screens/FirmwareScreens';
+import {
   CriticalAlertsScreen,
   NotificationDetailScreen,
   NotificationHistoryScreen,
@@ -158,6 +162,8 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="DevicePairing" component={DevicePairingScreen} options={{ title: 'Verify Pairing' }} />
             <AppStack.Screen name="WifiProvisioning" component={WifiProvisioningScreen} options={{ title: 'Wi-Fi Setup' }} />
             <AppStack.Screen name="DeviceDetails" component={OwnershipDeviceDetailsScreen} options={{ title: 'Device Details' }} />
+            <AppStack.Screen name="DeviceFirmware" component={DeviceFirmwareScreen} options={{ title: 'Firmware & OTA' }} />
+            <AppStack.Screen name="FirmwareHistory" component={FirmwareHistoryScreen} options={{ title: 'Firmware History' }} />
             <AppStack.Screen name="DeviceRooms" component={DeviceRoomsScreen} options={{ title: 'Rooms & Groups' }} />
             <AppStack.Screen name="ChargingControl" component={ChargingControlScreen} options={{ title: 'Charging Control' }} />
             <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />

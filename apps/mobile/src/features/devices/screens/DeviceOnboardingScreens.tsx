@@ -349,6 +349,12 @@ export const OwnershipDeviceDetailsScreen: React.FC<
               void load();
             }}
           />
+          <AppButton
+            title="Firmware & OTA"
+            size="sm"
+            variant="outline"
+            onPress={() => navigation.navigate('DeviceFirmware', { deviceId: device.id })}
+          />
         </View>
       </AppCard>
 

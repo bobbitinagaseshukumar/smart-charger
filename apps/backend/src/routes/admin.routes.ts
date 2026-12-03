@@ -14,6 +14,7 @@ import { adminPortalService } from '../modules/admin/services/admin-portal.servi
 import { adminOperationsService } from '../modules/admin/services/admin-operations.service.js';
 import { recordAdminAudit } from '../modules/admin/services/admin-auth.service.js';
 import { supportService } from '../modules/support/services/support.service.js';
+import { firmwareService } from '../modules/firmware/services/firmware.service.js';
 
 const adminLoginSchema = z.object({
   email: z.string().trim().email().max(180),
@@ -85,6 +86,45 @@ const settingUpdateSchema = z.object({
   value: z.unknown(),
   reason: z.string().trim().min(3).max(400),
 });
+
+const firmwareReleaseCreateSchema = z.object({
+  version: z.string().trim().min(5).max(40),
+  buildIdentifier: z.string().trim().min(1).max(80),
+  hardwareModel: z.string().trim().min(2).max(80),
+  compatibleRevisions: z.array(z.string().trim().min(1).max(40)).default(['*']),
+  minBootloaderVersion: z.string().trim().max(40).nullable().optional(),
+  releaseChannel: z.enum(['development', 'beta', 'stable', 'emergency']),
+  releaseNotes: z.string().trim().min(3).max(4000),
+  binaryBase64: z.string().min(4).max(23_000_000),
+  allowDowngrade: z.boolean().optional(),
+  supportsWifiOta: z.boolean().optional(),
+  supportsBleOta: z.boolean().optional(),
+  securityEpoch: z.coerce.number().int().min(1).optional(),
+  rolloutPolicy: z
+    .object({
+      stage: z.enum(['internal', 'beta', 'percentage', 'full']),
+      percentage: z.coerce.number().int().min(0).max(100),
+      betaDeviceIds: z.array(z.string().uuid()).optional(),
+      requireOutputOff: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+const firmwareReleasePatchSchema = z.object({
+  releaseNotes: z.string().trim().min(3).max(4000).optional(),
+  releaseStatus: z.enum(['draft', 'published', 'paused', 'stopped', 'withdrawn']).optional(),
+  rolloutPolicy: z
+    .object({
+      stage: z.enum(['internal', 'beta', 'percentage', 'full']),
+      percentage: z.coerce.number().int().min(0).max(100),
+      betaDeviceIds: z.array(z.string().uuid()).optional(),
+      requireOutputOff: z.boolean().optional(),
+    })
+    .optional(),
+  reason: z.string().trim().min(3).max(400),
+});
+
+const releaseIdParamSchema = z.object({ releaseId: z.string().uuid() });
 
 const router = Router();
 router.use(adminRateLimiter);
@@ -405,6 +445,45 @@ router.put(
   asyncHandler(async (req, res) => {
     const data = await adminOperationsService.updateSystemSetting(req.adminAuth!, req.params.key, req.body);
     sendSuccess(res, data, 'Platform setting updated.');
+  })
+);
+
+router.get(
+  '/firmware/releases',
+  requireAdminPermission('settings:read'),
+  asyncHandler(async (req, res) => {
+    const data = await firmwareService.adminListReleases(req.query);
+    sendSuccess(res, data, 'Firmware releases retrieved.');
+  })
+);
+
+router.post(
+  '/firmware/releases',
+  requireAdminPermission('firmware:manage'),
+  validateBody(firmwareReleaseCreateSchema),
+  asyncHandler(async (req, res) => {
+    const data = await firmwareService.adminCreateRelease(req.adminAuth!, req.body);
+    sendSuccess(res, data, `Signed firmware release ${data.version} created.`, 201);
+  })
+);
+
+router.patch(
+  '/firmware/releases/:releaseId',
+  requireAdminPermission('firmware:manage'),
+  validateParams(releaseIdParamSchema),
+  validateBody(firmwareReleasePatchSchema),
+  asyncHandler(async (req, res) => {
+    const data = await firmwareService.adminUpdateRelease(req.adminAuth!, req.params.releaseId, req.body);
+    sendSuccess(res, data, `Firmware release updated (${data.releaseStatus}).`);
+  })
+);
+
+router.get(
+  '/firmware/history',
+  requireAdminPermission('audit:read'),
+  asyncHandler(async (req, res) => {
+    const data = await firmwareService.adminListHistory(req.query);
+    sendSuccess(res, data, 'Platform-wide firmware update history retrieved.');
   })
 );
 

@@ -36,6 +36,9 @@ const envSchema = z.object({
   EMAIL_MAX_RETRIES: z.coerce.number().int().min(1).max(10).default(3),
   EMAIL_ALERT_WEBHOOK_URL: z.string().default(''),
   TELEMETRY_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(90),
+  FIRMWARE_SIGNING_PRIVATE_KEY_PEM: z.string().default(''),
+  FIRMWARE_SIGNING_PUBLIC_KEY_PEM: z.string().default(''),
+  FIRMWARE_SIGNING_KEY_ID: z.string().default('smartswitch-ed25519-v1'),
 });
 
 export type BackendEnv = z.infer<typeof envSchema>;

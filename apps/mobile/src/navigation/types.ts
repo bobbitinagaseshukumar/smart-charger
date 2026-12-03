@@ -23,6 +23,8 @@ export type AppStackParamList = {
   DevicePairing: { publicDeviceId: string; sessionId: string; bleChallengeToken: string };
   WifiProvisioning: { deviceName?: string; sessionId?: string } | undefined;
   DeviceDetails: { deviceId: string };
+  DeviceFirmware: { deviceId: string };
+  FirmwareHistory: { deviceId?: string } | undefined;
   DeviceRooms: undefined;
   ChargingControl: { deviceId?: string } | undefined;
   Schedules: { deviceId?: string } | undefined;

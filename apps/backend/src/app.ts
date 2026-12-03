@@ -17,6 +17,7 @@ export function createApp() {
   app.use(cors(buildCorsOptions()));
   app.use('/api/me/avatar', express.json({ limit: '4mb' }));
   app.use('/api/support', express.json({ limit: '8mb' }));
+  app.use('/api/admin/firmware', express.json({ limit: '24mb' }));
   app.use(express.json({ limit: '64kb' }));
   app.use(requestLogger);
   app.use('/api', globalRateLimiter);

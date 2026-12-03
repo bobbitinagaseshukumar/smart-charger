@@ -6,6 +6,7 @@ import type {
   AdminDeviceDetailDto,
   AdminDeviceSummaryDto,
   AdminEmailMonitoringResponse,
+  AdminFirmwareHistoryResponseDto,
   AdminRoleAssignmentDto,
   AdminSessionContextDto,
   AdminSystemHealthDto,
@@ -47,6 +48,13 @@ import type {
   DeviceListFilters,
   DeviceRoom,
   EmailDeliveryListResponse,
+  FirmwareJobStartResponseDto,
+  FirmwareReleaseChannel,
+  FirmwareReleaseDto,
+  FirmwareReleaseStatus,
+  FirmwareRolloutPolicyDto,
+  FirmwareUpdateCheckDto,
+  FirmwareUpdateJobDto,
   ForgotPasswordRequest,
   HelpArticleDto,
   HelpSearchResponseDto,
@@ -111,6 +119,7 @@ export interface SmartSwitchApiServices {
   monitoring: ReturnType<typeof createMonitoringService>;
   help: ReturnType<typeof createHelpService>;
   support: ReturnType<typeof createSupportService>;
+  firmware: ReturnType<typeof createFirmwareService>;
   admin: ReturnType<typeof createAdminService>;
   websocket: SmartSwitchWebSocketService;
 }
@@ -1550,6 +1559,145 @@ export function createAdminService(http: SmartSwitchHttpClient) {
         body: payload,
         signal,
       }),
+
+    listFirmwareReleases: (
+      params?: { hardwareModel?: string; channel?: string; status?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareReleaseDto[]>> => {
+      const qs = new URLSearchParams();
+      if (params?.hardwareModel) qs.set('hardwareModel', params.hardwareModel);
+      if (params?.channel) qs.set('channel', params.channel);
+      if (params?.status) qs.set('status', params.status);
+      const q = qs.toString();
+      return http.request<FirmwareReleaseDto[]>(`/api/admin/firmware/releases${q ? `?${q}` : ''}`, { signal });
+    },
+
+    createFirmwareRelease: (
+      payload: {
+        version: string;
+        buildIdentifier: string;
+        hardwareModel: string;
+        compatibleRevisions: string[];
+        minBootloaderVersion?: string | null;
+        releaseChannel: FirmwareReleaseChannel;
+        releaseNotes: string;
+        binaryBase64: string;
+        allowDowngrade?: boolean;
+        supportsWifiOta?: boolean;
+        supportsBleOta?: boolean;
+        securityEpoch?: number;
+        rolloutPolicy?: FirmwareRolloutPolicyDto;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareReleaseDto>> =>
+      http.request<FirmwareReleaseDto>('/api/admin/firmware/releases', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateFirmwareRelease: (
+      releaseId: string,
+      payload: {
+        releaseNotes?: string;
+        releaseStatus?: FirmwareReleaseStatus;
+        rolloutPolicy?: FirmwareRolloutPolicyDto;
+        reason: string;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareReleaseDto>> =>
+      http.request<FirmwareReleaseDto>(`/api/admin/firmware/releases/${encodeURIComponent(releaseId)}`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    listAdminFirmwareHistory: (
+      params?: { deviceId?: string; status?: string; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AdminFirmwareHistoryResponseDto>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request<AdminFirmwareHistoryResponseDto>(`/api/admin/firmware/history${q ? `?${q}` : ''}`, { signal });
+    },
+  };
+}
+
+export function createFirmwareService(http: SmartSwitchHttpClient) {
+  return {
+    getSigningPublicKey: (signal?: AbortSignal): Promise<ApiResult<{ keyId: string; publicKeyPem: string }>> =>
+      http.request('/api/firmware/public-key', { signal, skipAuth: true }),
+
+    checkDeviceUpdate: (
+      deviceId: string,
+      params?: { channel?: FirmwareReleaseChannel },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareUpdateCheckDto>> => {
+      const q = params?.channel ? `?channel=${encodeURIComponent(params.channel)}` : '';
+      return http.request<FirmwareUpdateCheckDto>(`/api/devices/${encodeURIComponent(deviceId)}/firmware/check${q}`, {
+        signal,
+      });
+    },
+
+    startDeviceUpdate: (
+      deviceId: string,
+      payload: { releaseId: string; method: 'wifi' | 'ble' },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareJobStartResponseDto>> =>
+      http.request<FirmwareJobStartResponseDto>(`/api/devices/${encodeURIComponent(deviceId)}/firmware/update`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    cancelUpdateJob: (
+      deviceId: string,
+      jobId: string,
+      reason?: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareUpdateJobDto>> =>
+      http.request<FirmwareUpdateJobDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/firmware/jobs/${encodeURIComponent(jobId)}/cancel`,
+        {
+          method: 'POST',
+          body: { reason: reason || 'Cancelled by device owner' },
+          signal,
+        }
+      ),
+
+    reportBleTransferProgress: (
+      deviceId: string,
+      jobId: string,
+      payload: {
+        stage: 'downloading' | 'transferring' | 'verifying' | 'installing' | 'failed';
+        progressPercent: number;
+        bytesTransferred: number;
+        failureReason?: string;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareUpdateJobDto>> =>
+      http.request<FirmwareUpdateJobDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/firmware/jobs/${encodeURIComponent(jobId)}/ble-progress`,
+        {
+          method: 'POST',
+          body: payload,
+          signal,
+        }
+      ),
+
+    getDeviceFirmwareHistory: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareUpdateJobDto[]>> =>
+      http.request<FirmwareUpdateJobDto[]>(`/api/devices/${encodeURIComponent(deviceId)}/firmware/history`, {
+        signal,
+      }),
+
+    listAllFirmwareHistory: (signal?: AbortSignal): Promise<ApiResult<FirmwareUpdateJobDto[]>> =>
+      http.request<FirmwareUpdateJobDto[]>('/api/firmware/history', { signal }),
   };
 }
 
@@ -1587,6 +1735,7 @@ export function createSmartSwitchServices(options: {
     monitoring: createMonitoringService(http),
     help: createHelpService(http),
     support: createSupportService(http),
+    firmware: createFirmwareService(http),
     admin: createAdminService(http),
     websocket: new SmartSwitchWebSocketService(options.wsUrl, options.getAccessToken),
   };

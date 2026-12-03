@@ -141,5 +141,9 @@ export type NotificationEventType =
   | 'support_ticket_escalated'
   | 'support_ticket_resolved'
   | 'support_ticket_closed'
+  // Firmware OTA Lifecycle
+  | 'firmware_update_started'
+  | 'firmware_recovery_required'
+  | 'firmware_security_advisory'
   // Diagnostic
   | 'test_email';
