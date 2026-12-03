@@ -12,12 +12,13 @@ export function getWebAccessToken(): string | null {
 
 const isHostedVercel =
   typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+const isVitest = import.meta.env.MODE === 'test' || Boolean(import.meta.env.VITEST);
 const apiBaseUrl =
   import.meta.env.VITE_API_BASE_URL ||
-  (isHostedVercel ? 'https://smart-charger.onrender.com' : '');
+  (isHostedVercel ? 'https://smart-charger.onrender.com' : isVitest ? 'http://localhost:4000' : '');
 const wsUrl =
   import.meta.env.VITE_WS_URL ||
-  (isHostedVercel ? 'wss://smart-charger.onrender.com' : '');
+  (isHostedVercel ? 'wss://smart-charger.onrender.com' : isVitest ? 'ws://localhost:4000' : '');
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? '';
 

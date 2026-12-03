@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
@@ -25,6 +25,7 @@ import { AdminSimulatorPage } from '../pages/admin/AdminSimulatorPage';
 import { AdminLoginPage } from '../pages/admin/AdminAuthAndOverviewPages';
 import { AdminChargingPage, AdminUsersPage } from '../pages/admin/AdminUsersAndDevicesPages';
 import { AdminSettingsPage } from '../pages/admin/AdminCommsSupportAuditPages';
+import { webEnvConfig } from '../services/webServices';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -91,6 +92,15 @@ describe('Shared domain validation', () => {
 });
 
 describe('SMART SWITCH Web Application Routes & Components', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it('configures an API base URL in test mode without requiring a local .env file', () => {
+    expect(webEnvConfig.hasApiBaseUrl).toBe(true);
+  });
+
   it('renders public landing page with navigation and conceptual walkthrough', () => {
     renderAt('/');
     expect(screen.getByText(/Automated power switching built around battery longevity/i)).toBeInTheDocument();
