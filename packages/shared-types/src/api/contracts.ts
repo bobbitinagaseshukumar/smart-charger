@@ -1,0 +1,341 @@
+import type {
+  AppNotification,
+  ChargingHistoryEntry,
+  ChargingMode,
+  ChargingRuleConfig,
+  ChargingSchedule,
+  CommandLifecycleStatus,
+  NotificationCategory,
+  RelayState,
+  SmartSwitchDevice,
+} from '../domain/charging';
+
+export interface ApiError {
+  code:
+    | 'NETWORK_UNAVAILABLE'
+    | 'BACKEND_NOT_CONFIGURED'
+    | 'UNAUTHORIZED'
+    | 'FORBIDDEN'
+    | 'NOT_FOUND'
+    | 'VALIDATION_ERROR'
+    | 'CONFLICT'
+    | 'DEVICE_OFFLINE'
+    | 'COMMAND_TIMEOUT'
+    | 'ALREADY_REGISTERED'
+    | 'SERVER_ERROR'
+    | 'ABORTED';
+  message: string;
+  status?: number;
+  details?: Record<string, string>;
+}
+
+export type ApiResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: ApiError };
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  timezone: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  user: AuthUser;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface RegisterRequest {
+  fullName: string;
+  email: string;
+  password: string;
+  timezone?: string;
+}
+
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  newPassword: string;
+}
+
+export interface UpdateProfileRequest {
+  fullName: string;
+  timezone: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface DashboardOverviewResponse {
+  totalDevices: number;
+  connectedDevices: number;
+  disconnectedDevices: number;
+  activeChargingDevices: number;
+  devices: SmartSwitchDevice[];
+  recentActivity: ChargingHistoryEntry[];
+  unreadNotifications: number;
+}
+
+export interface PairingClaimIntentRequest {
+  publicDeviceId: string;
+  claimCode: string;
+}
+
+export interface PairingClaimIntentResponse {
+  pairingSessionId: string;
+  publicDeviceId: string;
+  bleChallengeToken: string;
+  expiresAt: string;
+}
+
+export interface PairingConfirmRequest {
+  pairingSessionId: string;
+  publicDeviceId: string;
+  deviceProof: string;
+  friendlyName: string;
+}
+
+export interface IssueCommandRequest {
+  deviceId: string;
+  commandType: 'POWER_ON' | 'POWER_OFF' | 'SET_MODE';
+  mode?: ChargingMode;
+  durationMinutes?: number;
+  temporaryOverride?: boolean;
+  transportPreference?: 'AUTO' | 'CLOUD' | 'BLE';
+}
+
+export interface CommandExecutionResponse {
+  commandId: string;
+  deviceId: string;
+  status: CommandLifecycleStatus;
+  confirmedRelayState: RelayState | null;
+  stateSeq: number | null;
+  acknowledgedAt: string | null;
+  message: string;
+}
+
+export interface UpdateRuleRequest {
+  mode: ChargingMode;
+  startPercent: number;
+  stopPercent: number;
+  durationMinutes: number;
+  autoRevertToAuto: boolean;
+}
+
+export interface CreateScheduleRequest {
+  label: string;
+  startTimeLocal: string;
+  endTimeLocal: string;
+  daysOfWeek: number[];
+  repeatWeekly: boolean;
+  enabled: boolean;
+  timezone: string;
+}
+
+export interface HistoryFilterParams {
+  deviceId?: string;
+  range: 'TODAY' | '7D' | '30D' | 'CUSTOM';
+  fromIso?: string;
+  toIso?: string;
+}
+
+export interface NotificationPreferences {
+  categories: Record<NotificationCategory, boolean>;
+  pushEnabled: boolean;
+  emailAlertsEnabled: boolean;
+}
+
+export interface SecuritySessionInfo {
+  id: string;
+  deviceLabel: string;
+  platform: string;
+  lastActiveAt: string;
+  current: boolean;
+}
+
+export interface RealtimeDeviceEvent {
+  type:
+    | 'device.status_changed'
+    | 'device.connectivity'
+    | 'device.status.updated'
+    | 'device.connected'
+    | 'device.disconnected'
+    | 'telemetry.received'
+    | 'command.ack'
+    | 'command.acknowledged'
+    | 'command.executed'
+    | 'command.failed'
+    | 'charging.configuration.updated'
+    | 'notification.created'
+    | 'session.updated';
+  deviceId?: string;
+  payload: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface NotificationsListResponse {
+  items: AppNotification[];
+  unreadCount: number;
+}
+
+export interface DeviceDetailBundle {
+  device: SmartSwitchDevice;
+  rule: ChargingRuleConfig | null;
+  schedules: ChargingSchedule[];
+}
+
+export type AutomationSyncStatus = 'PENDING_SYNC' | 'SYNCHRONIZED' | 'CONFLICT' | 'FAILED';
+
+export type TelemetryFreshnessState =
+  | 'FRESH'
+  | 'STALE'
+  | 'UNAVAILABLE'
+  | 'INVALID'
+  | 'OUT_OF_ORDER';
+
+export type ManualOverridePolicy =
+  | 'UNTIL_CANCELLED'
+  | 'DURATION'
+  | 'NEXT_SCHEDULE_TRANSITION';
+
+export interface AutomationStatusSummary {
+  desiredState: 'ON' | 'OFF';
+  actualRelayState: RelayState;
+  machineState: string;
+  winningRule: string;
+  reason: string;
+  telemetry: {
+    freshness: TelemetryFreshnessState;
+    percentage: number | null;
+    reportedAt: string | null;
+    reason: string;
+  };
+  sync: {
+    configurationVersion: number;
+    appliedVersion: number;
+    syncStatus: AutomationSyncStatus;
+    lastSyncedAt: string | null;
+  };
+}
+
+export interface ManualOverrideRequest {
+  state: 'ON' | 'OFF';
+  policy: ManualOverridePolicy;
+  duration_minutes?: number;
+  next_transition_at?: string;
+  reason?: string;
+}
+
+export interface AnalyticsOverviewSummary {
+  dateRange: { from: string | null; to: string | null };
+  overview: {
+    totalChargingSessions: number;
+    activeChargingSessions: number;
+    totalDurationSeconds: number;
+    averageDurationSeconds: number;
+    mostRecentDevice: { id: string; name: string } | null;
+    onlineDevices: number;
+    offlineDevices: number;
+  };
+}
+
+export interface ChargingTrendBucket {
+  bucket: string;
+  sessions: number;
+  totalDurationSeconds: number;
+  estimatedEnergyWh: number | null;
+}
+
+export interface ChargingTrendsResponse {
+  dateRange: { from: string | null; to: string | null };
+  granularity: 'daily' | 'weekly' | 'monthly';
+  units: { duration: string; energy: string };
+  series: ChargingTrendBucket[];
+  deviceComparison: Array<{
+    deviceId: string;
+    deviceName: string;
+    sessions: number;
+    totalDurationSeconds: number;
+  }>;
+}
+
+export interface AutomationAnalyticsResponse {
+  dateRange: { from: string | null; to: string | null };
+  configuredModeCounts: Record<string, number>;
+  sessionTriggerCounts: Record<string, number>;
+  activeOverridesCount: number;
+  synchronizedConfigurations: number;
+}
+
+export interface DeviceFaultDto {
+  id: string;
+  device_id: string;
+  fault_code: string;
+  category: string;
+  severity: 'info' | 'warning' | 'critical';
+  source: string;
+  description: string;
+  charging_disabled: boolean;
+  safety_lock_activated: boolean;
+  status: 'ACTIVE' | 'RECOVERED';
+  detected_at: string;
+  recovered_at: string | null;
+}
+
+export interface DeviceHealthSnapshotDto {
+  deviceId: string;
+  deviceIdentifier: string;
+  deviceName: string;
+  relayState: string;
+  firmwareVersion: string | null;
+  lastHeartbeatAt: string | null;
+  lastSynchronizedAt: string | null;
+  connectivity: {
+    status: 'online' | 'offline' | 'reconnecting';
+    wifiConnected: boolean;
+    cloudConnected: boolean;
+    isStale: boolean;
+  };
+  safetyLocked: boolean;
+  safetyLockReason: string | null;
+  activeFaultCount: number;
+  metrics: {
+    outputVoltage: { value: number | null; unit: string; available: boolean; isStale: boolean };
+    outputCurrent: { value: number | null; unit: string; available: boolean; isStale: boolean };
+    computedOutputPower: { value: number | null; unit: string; available: boolean; isStale: boolean };
+    controllerTemperature: { value: number | null; unit: string; available: boolean; isStale: boolean };
+  };
+}
+
+export interface DeviceAnalyticsResponse {
+  dateRange: { from: string | null; to: string | null };
+  devices: Array<{ id: string; device_name: string; connection_status: string; last_seen_at: string | null }>;
+  faultSummary: {
+    total: number;
+    active: number;
+    recentFaults: DeviceFaultDto[];
+  };
+  energyEstimate: {
+    available: boolean;
+    isEstimated: true;
+    estimatedEnergyWh: number | null;
+    averagePowerW: number | null;
+    measuredSamplesCount: number;
+    skippedGapCount: number;
+    methodologyNote: string;
+  };
+}

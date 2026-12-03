@@ -1,0 +1,31 @@
+node_modules/
+dist/
+build/
+.expo/
+.vercel/
+coverage/
+*.tsbuildinfo
+.DS_Store
+
+# Environment files — NEVER commit real .env files or local secrets
+.env
+.env.*
+*.env
+!.env.example
+!apps/*/.env.example
+
+# Private keys, certificates & cloud service accounts
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*service-account*.json
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+*credentials*.json
+*secret*.json
+.secrets/

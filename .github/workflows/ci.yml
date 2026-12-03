@@ -1,0 +1,44 @@
+name: SMART SWITCH CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    name: Typecheck, Unit & Simulated E2E Tests, Production Builds
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify zero leaked secrets or API keys
+        run: node scripts/check-secrets.mjs
+
+      - name: Install dependencies (resolve Linux optional binaries cleanly)
+        run: rm -f package-lock.json && npm install --no-audit --no-fund
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run automated unit & simulated integration tests
+        run: npm run test
+        env:
+          NODE_ENV: test
+
+      - name: Build backend TypeScript bundle
+        run: npm run build --workspace=apps/backend
+
+      - name: Build web production bundle
+        run: npm run build:web
+
+      - name: Security audit summary (production dependencies)
+        run: npm audit --omit=dev --audit-level=critical || true

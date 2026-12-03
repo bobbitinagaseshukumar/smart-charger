@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-native', () => ({
+  Platform: { OS: 'android', Version: 34 },
+  PermissionsAndroid: {
+    PERMISSIONS: {
+      BLUETOOTH_SCAN: 'android.permission.BLUETOOTH_SCAN',
+      BLUETOOTH_CONNECT: 'android.permission.BLUETOOTH_CONNECT',
+      ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION',
+    },
+    RESULTS: { GRANTED: 'granted' },
+    requestMultiple: vi.fn(async () => ({})),
+    request: vi.fn(async () => 'granted'),
+  },
+}));
+
+vi.mock('react-native-ble-plx', () => ({
+  BleManager: class {
+    constructor() {
+      throw new Error('Native BLE module unavailable in test runtime');
+    }
+  },
+  State: { PoweredOn: 'PoweredOn' },
+}));
+
+vi.mock('expo-battery', () => ({
+  getBatteryLevelAsync: vi.fn(async () => -1),
+  addBatteryLevelListener: vi.fn(() => ({ remove: () => {} })),
+}));
+
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => undefined),
+  deleteItemAsync: vi.fn(async () => undefined),
+}));
+
+import { SmartSwitchHttpClient } from '@smart-switch/shared-types';
+import { batteryService } from '../services/batteryService';
+import { bluetoothService } from '../services/bluetoothService';
+import { wifiProvisioningService } from '../services/wifiProvisioningService';
+
+describe('SMART SWITCH Mobile Services', () => {
+  it('refuses to simulate a fake BLE connection when native BLE is unavailable', async () => {
+    const avail = await bluetoothService.checkBluetoothAvailability();
+    expect(avail.ok).toBe(false);
+    expect(avail.error).toMatch(/Expo Development Build/i);
+  });
+
+  it('requires active BLE connection before Wi-Fi provisioning and validates SSID', async () => {
+    const empty = await wifiProvisioningService.provisionWifi({ ssid: '  ', password: 'secret' });
+    expect(empty.ok).toBe(false);
+
+    const noBle = await wifiProvisioningService.provisionWifi({ ssid: 'HomeNet', password: 'secret' });
+    expect(noBle.ok).toBe(false);
+    expect(noBle.message).toMatch(/Bluetooth/i);
+  });
+
+  it('reports battery as UNAVAILABLE instead of fabricating percentages when OS returns -1', async () => {
+    const snap = await batteryService.readCurrentBattery();
+    expect(snap.percentage).toBeNull();
+    expect(snap.source).toBe('UNAVAILABLE');
+  });
+
+  it('returns BACKEND_NOT_CONFIGURED when API URL is empty rather than mocking responses', async () => {
+    const client = new SmartSwitchHttpClient({
+      baseUrl: '',
+      getAccessToken: () => null,
+    });
+    const res = await client.request('/api/devices');
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe('BACKEND_NOT_CONFIGURED');
+    }
+  });
+});

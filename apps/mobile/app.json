@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "SMART SWITCH",
+    "slug": "smart-switch",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "smartswitch",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.smartswitch.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "SMART SWITCH uses the camera to scan your charger controller's QR pairing code.",
+        "NSBluetoothAlwaysUsageDescription": "SMART SWITCH uses Bluetooth Low Energy to pair, configure Wi-Fi, and control your charger locally without internet.",
+        "UIBackgroundModes": ["bluetooth-central"]
+      }
+    },
+    "android": {
+      "package": "com.smartswitch.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"
+      ]
+    },
+    "plugins": [
+      "expo-dev-client",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow SMART SWITCH to access your camera to scan device QR codes."
+        }
+      ]
+    ]
+  }
+}

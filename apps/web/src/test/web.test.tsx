@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import {
+  parsePairingQrPayload,
+  validateDurationMinutes,
+  validateScheduleInput,
+  validateThresholdRule,
+} from '@smart-switch/shared-types';
+import { ThemeProvider } from '../context/ThemeContext';
+import { AuthProvider } from '../context/AuthContext';
+import { DashboardProvider } from '../context/DashboardContext';
+import { AppRoutes } from '../App';
+import { BatteryPercentageCard, ChargingStatusCard } from '../components';
+
+function renderAt(initialPath: string) {
+  return render(
+    <ThemeProvider>
+      <AuthProvider>
+        <DashboardProvider>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </DashboardProvider>
+      </AuthProvider>
+    </ThemeProvider>
+  );
+}
+
+describe('Shared domain validation', () => {
+  it('validates threshold percentages and hysteresis gap', () => {
+    expect(validateThresholdRule(20, 85).valid).toBe(true);
+    expect(validateThresholdRule(85, 85).valid).toBe(false);
+    expect(validateThresholdRule(90, 85).valid).toBe(false);
+    expect(validateThresholdRule(-1, 85).valid).toBe(false);
+    expect(validateThresholdRule(20, 105).valid).toBe(false);
+    expect(validateThresholdRule(83, 85).valid).toBe(false);
+  });
+
+  it('validates schedules and durations', () => {
+    expect(
+      validateScheduleInput({
+        startTimeLocal: '22:00',
+        endTimeLocal: '06:00',
+        daysOfWeek: [1, 2, 3],
+      }).valid
+    ).toBe(true);
+    expect(
+      validateScheduleInput({
+        startTimeLocal: '22:00',
+        endTimeLocal: '22:00',
+        daysOfWeek: [1],
+      }).valid
+    ).toBe(false);
+    expect(validateDurationMinutes(45).valid).toBe(true);
+    expect(validateDurationMinutes(0).valid).toBe(false);
+  });
+
+  it('parses valid QR payloads and rejects insecure Wi-Fi secrets in QR codes', () => {
+    const valid = parsePairingQrPayload('smartswitch://pair?v=1&pid=sw_unit_01&claim=secretclaim123');
+    expect(valid.ok).toBe(true);
+
+    const insecure = parsePairingQrPayload(
+      JSON.stringify({ v: 1, pid: 'sw_unit_01', claim_code: 'secretclaim123', wifi_password: 'mypassword' })
+    );
+    expect(insecure.ok).toBe(false);
+  });
+});
+
+describe('SMART SWITCH Web Application Routes & Components', () => {
+  it('renders public landing page with navigation and conceptual walkthrough', () => {
+    renderAt('/');
+    expect(screen.getByText(/Automated power switching built around battery longevity/i)).toBeInTheDocument();
+    expect(screen.getByText('Conceptual')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /How It Works/i }).length).toBeGreaterThan(0);
+  });
+
+  it('redirects unauthenticated dashboard route to login', () => {
+    renderAt('/app');
+    expect(screen.getByText(/Sign in to SMART SWITCH/i)).toBeInTheDocument();
+  });
+
+  it('validates login form before calling backend', () => {
+    renderAt('/login');
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid email address/i);
+  });
+
+  it('displays explicit battery telemetry provenance without fabricating numbers', () => {
+    render(
+      <BatteryPercentageCard telemetry={null} hardwareRelayState="OFF" />
+    );
+    expect(screen.getByText(/Phone battery reading unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hardware Switch State: OFF/i)).toBeInTheDocument();
+  });
+
+  it('disables control buttons when hardware is offline', () => {
+    render(
+      <ChargingStatusCard
+        device={{
+          id: '1',
+          publicDeviceId: 'sw_demo_01',
+          name: 'Desk Unit',
+          model: 'SS-1',
+          firmwareVersion: null,
+          relayState: 'OFF',
+          activeMode: 'AUTO_SOC',
+          isOnline: false,
+          transport: 'DISCONNECTED',
+          lastSeenAt: null,
+          lastSynchronizedAt: null,
+          lastStateSeq: 0,
+          pairedAt: '2026-12-03T00:00:00Z',
+          remainingDurationSec: null,
+        }}
+        commandStatus="IDLE"
+        onPowerOn={() => {}}
+        onPowerOff={() => {}}
+        onSetAuto={() => {}}
+      />
+    );
+    expect(screen.getByRole('button', { name: /Turn Power ON/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Turn Power OFF/i })).toBeDisabled();
+  });
+});

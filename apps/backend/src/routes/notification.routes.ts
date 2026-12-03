@@ -1,0 +1,56 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { notificationController } from '../controllers/notification.controller.js';
+import { authenticateUser } from '../middleware/authenticate.js';
+import { validateBody, validateParams } from '../middleware/validate.js';
+
+const notificationIdParam = z.object({
+  notificationId: z.string().uuid('Invalid notification UUID.'),
+});
+
+const preferencesSchema = z.object({
+  charging_events: z.boolean().optional(),
+  automation_events: z.boolean().optional(),
+  device_connectivity: z.boolean().optional(),
+  safety_warnings: z.boolean().optional(),
+  fault_notifications: z.boolean().optional(),
+  push_enabled: z.boolean().optional(),
+  email_alerts_enabled: z.boolean().optional(),
+  in_app_enabled: z.boolean().optional(),
+  channel_matrix: z
+    .record(
+      z.object({
+        in_app: z.boolean().optional(),
+        push: z.boolean().optional(),
+        email: z.boolean().optional(),
+      })
+    )
+    .optional(),
+});
+
+const pushTokenSchema = z.object({
+  token: z.string().trim().min(16).max(512),
+  platform: z.enum(['android', 'ios', 'web']),
+  provider: z.enum(['expo', 'fcm', 'apns']).optional(),
+  deviceLabel: z.string().trim().max(120).optional(),
+});
+
+const router = Router();
+router.use(authenticateUser);
+
+router.get('/', notificationController.list);
+router.delete('/', notificationController.clearAll);
+router.get('/unread-count', notificationController.unreadCount);
+router.patch('/read-all', notificationController.markAllRead);
+router.post('/read-all', notificationController.markAllRead);
+router.get('/preferences', notificationController.getPreferences);
+router.put('/preferences', validateBody(preferencesSchema), notificationController.updatePreferences);
+router.post('/push-tokens', validateBody(pushTokenSchema), notificationController.registerPushToken);
+router.delete('/push-tokens', notificationController.revokePushToken);
+
+router.get('/:notificationId', validateParams(notificationIdParam), notificationController.getOne);
+router.patch('/:notificationId/read', validateParams(notificationIdParam), notificationController.markRead);
+router.post('/:notificationId/read', validateParams(notificationIdParam), notificationController.markRead);
+router.delete('/:notificationId', validateParams(notificationIdParam), notificationController.remove);
+
+export default router;

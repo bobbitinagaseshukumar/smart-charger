@@ -1,0 +1,175 @@
+import React from 'react';
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { Activity, Cpu, Home, Sliders, User } from 'lucide-react-native';
+import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext';
+import type {
+  AppStackParamList,
+  AuthStackParamList,
+  MainTabParamList,
+} from './src/navigation/types';
+import {
+  EmailVerificationScreen,
+  ForgotPasswordScreen,
+  LoginScreen,
+  RegisterScreen,
+  ResetPasswordScreen,
+  SplashScreen,
+  WelcomeScreen,
+} from './src/screens/AuthScreens';
+import {
+  AutomationScreen,
+  HistoryScreen,
+  HomeScreen,
+  ProfileScreen,
+} from './src/screens/MainTabScreens';
+import {
+  AddDeviceScreen,
+  BluetoothPairingScreen,
+  ChargingControlScreen,
+  QRScannerScreen,
+  SchedulesScreen,
+  WifiProvisioningScreen,
+} from './src/screens/DeviceAndPairingScreens';
+import {
+  DeviceListScreen,
+  DevicePairingScreen,
+  OwnershipDeviceDetailsScreen,
+} from './src/features/devices/screens/DeviceOnboardingScreens';
+import {
+  AboutScreen,
+  AccountSecurityScreen,
+  ChangePasswordScreen,
+  EditProfileScreen,
+  HelpCentreScreen,
+  LanguageSettingsScreen,
+  LogoutConfirmScreen,
+  NotificationsScreen,
+  NotificationSettingsScreen,
+  ThemeSettingsScreen,
+} from './src/screens/SettingsAndAlertScreens';
+
+const AuthStack = createNativeStackNavigator<AuthStackParamList>();
+const AppStack = createNativeStackNavigator<AppStackParamList>();
+const Tab = createBottomTabNavigator<MainTabParamList>();
+
+const MainTabs: React.FC = () => {
+  const { palette } = useMobileApp();
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerStyle: { backgroundColor: palette.surface },
+        headerTintColor: palette.textPrimary,
+        tabBarStyle: {
+          backgroundColor: palette.surface,
+          borderTopColor: palette.border,
+        },
+        tabBarActiveTintColor: palette.accent,
+        tabBarInactiveTintColor: palette.textMuted,
+      }}
+    >
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Home color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="Devices"
+        component={DeviceListScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Cpu color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="Automation"
+        component={AutomationScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Sliders color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="History"
+        component={HistoryScreen}
+        options={{ tabBarIcon: ({ color, size }) => <Activity color={color} size={size} /> }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{ tabBarIcon: ({ color, size }) => <User color={color} size={size} /> }}
+      />
+    </Tab.Navigator>
+  );
+};
+
+const RootNavigator: React.FC = () => {
+  const { palette, theme, bootstrapping, isAuthenticated } = useMobileApp();
+
+  if (bootstrapping) {
+    return <SplashScreen />;
+  }
+
+  return (
+    <>
+      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      <NavigationContainer>
+        {isAuthenticated ? (
+          <AppStack.Navigator
+            screenOptions={{
+              headerStyle: { backgroundColor: palette.surface },
+              headerTintColor: palette.textPrimary,
+              contentStyle: { backgroundColor: palette.background },
+            }}
+          >
+            <AppStack.Screen
+              name="MainTabs"
+              component={MainTabs}
+              options={{ headerShown: false }}
+            />
+            <AppStack.Screen name="AddDevice" component={AddDeviceScreen} options={{ title: 'Add Device' }} />
+            <AppStack.Screen name="QRScanner" component={QRScannerScreen} options={{ title: 'Scan QR Code' }} />
+            <AppStack.Screen name="BluetoothPairing" component={BluetoothPairingScreen} options={{ title: 'Bluetooth Pairing' }} />
+            <AppStack.Screen name="DevicePairing" component={DevicePairingScreen} options={{ title: 'Verify Pairing' }} />
+            <AppStack.Screen name="WifiProvisioning" component={WifiProvisioningScreen} options={{ title: 'Wi-Fi Setup' }} />
+            <AppStack.Screen name="DeviceDetails" component={OwnershipDeviceDetailsScreen} options={{ title: 'Device Details' }} />
+            <AppStack.Screen name="ChargingControl" component={ChargingControlScreen} options={{ title: 'Charging Control' }} />
+            <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />
+            <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
+            <AppStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notification Preferences' }} />
+            <AppStack.Screen name="EditProfile" component={EditProfileScreen} options={{ title: 'Edit Profile' }} />
+            <AppStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
+            <AppStack.Screen name="AccountSecurity" component={AccountSecurityScreen} options={{ title: 'Account Security' }} />
+            <AppStack.Screen name="ThemeSettings" component={ThemeSettingsScreen} options={{ title: 'Theme Settings' }} />
+            <AppStack.Screen name="LanguageSettings" component={LanguageSettingsScreen} options={{ title: 'Language Preferences' }} />
+            <AppStack.Screen name="HelpCentre" component={HelpCentreScreen} options={{ title: 'Help Centre' }} />
+            <AppStack.Screen name="About" component={AboutScreen} options={{ title: 'About SMART SWITCH' }} />
+            <AppStack.Screen name="LogoutConfirm" component={LogoutConfirmScreen} options={{ title: 'Log Out' }} />
+          </AppStack.Navigator>
+        ) : (
+          <AuthStack.Navigator
+            screenOptions={{
+              headerStyle: { backgroundColor: palette.surface },
+              headerTintColor: palette.textPrimary,
+              contentStyle: { backgroundColor: palette.background },
+            }}
+          >
+            <AuthStack.Screen name="Welcome" component={WelcomeScreen} options={{ headerShown: false }} />
+            <AuthStack.Screen name="Login" component={LoginScreen} options={{ title: 'Sign In' }} />
+            <AuthStack.Screen name="Register" component={RegisterScreen} options={{ title: 'Create Account' }} />
+            <AuthStack.Screen name="EmailVerification" component={EmailVerificationScreen} options={{ title: 'Verify Email' }} />
+            <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} options={{ title: 'Forgot Password' }} />
+            <AuthStack.Screen name="ResetPassword" component={ResetPasswordScreen} options={{ title: 'Reset Password' }} />
+          </AuthStack.Navigator>
+        )}
+      </NavigationContainer>
+    </>
+  );
+};
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <MobileAppProvider>
+        <RootNavigator />
+      </MobileAppProvider>
+    </SafeAreaProvider>
+  );
+}

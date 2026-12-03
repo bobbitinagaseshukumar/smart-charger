@@ -1,0 +1,426 @@
+import { createSupabaseAdminClient } from '../../../config/supabase.js';
+import { ApiError } from '../../../utils/ApiError.js';
+import type { AuthenticatedUserContext } from '../../../types/express.js';
+import { chargingService } from '../../../services/charging.service.js';
+import {
+  AutomationMode,
+  DurationStatus,
+  OverridePolicy,
+  SyncStatus,
+} from '../domain/automation.enums.js';
+import type { DeviceAutomationContext } from '../domain/automation.types.js';
+import { validateIanaTimezone, validateModeTransition } from '../domain/automation.validation.js';
+import { evaluateDeviceAutomation } from '../engine/automation.engine.js';
+import { createDurationDeadline } from '../engine/duration.evaluator.js';
+import { buildManualOverride } from '../engine/manual-override.manager.js';
+import { automationRepository, type ConfigurationRow } from '../repositories/automation.repository.js';
+import { configurationVersionService } from './configuration-version.service.js';
+import { automationSyncService } from './automation-sync.service.js';
+import { SupabaseBatteryTelemetryService } from './battery-telemetry.service.js';
+
+export const automationEngineService = {
+  async getAutomationBundle(auth: AuthenticatedUserContext, deviceId: string) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    const schedules = await automationRepository.listSchedules(auth.supabase, deviceId);
+    const telemetrySvc = new SupabaseBatteryTelemetryService(auth.supabase);
+    const latestTelemetry = await telemetrySvc.getLatestReading(deviceId);
+
+    const ctx = this.buildContext(device, config, schedules, latestTelemetry);
+    const evaluation = evaluateDeviceAutomation(ctx);
+
+    return {
+      device,
+      configuration: config,
+      schedules,
+      telemetry: telemetrySvc.classifyReading(latestTelemetry),
+      evaluation,
+      sync: {
+        configurationVersion: config?.configuration_version ?? 0,
+        appliedVersion: config?.applied_version ?? 0,
+        syncStatus: config?.sync_status ?? SyncStatus.PENDING_SYNC,
+        lastSyncedAt: config?.last_synced_at ?? null,
+      },
+    };
+  },
+
+  async updateConfiguration(
+    auth: AuthenticatedUserContext,
+    deviceId: string,
+    input: {
+      charging_mode: AutomationMode;
+      start_percentage: number;
+      stop_percentage: number;
+      duration_minutes: number;
+      auto_revert_to_auto: boolean;
+      expected_version?: number;
+      idempotency_key?: string;
+    }
+  ) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const current = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    if (current) {
+      validateModeTransition(current.charging_mode as AutomationMode, input.charging_mode);
+    }
+
+    const { configuration, deduplicated } = await configurationVersionService.saveVersionedConfiguration(
+      auth.supabase,
+      {
+        deviceId,
+        ownerId: auth.userId,
+        startPercentage: input.start_percentage,
+        stopPercentage: input.stop_percentage,
+        chargingMode: input.charging_mode,
+        durationMinutes: input.duration_minutes,
+        autoRevertToAuto: input.auto_revert_to_auto,
+        expectedVersion: input.expected_version,
+        idempotencyKey: input.idempotency_key,
+      }
+    );
+
+    const schedules = await automationRepository.listSchedules(auth.supabase, deviceId);
+    const syncRes = await automationSyncService.pushConfigurationToController({
+      deviceId,
+      deviceIdentifier: device.device_identifier,
+      config: configuration,
+      schedules,
+    });
+
+    return {
+      configuration,
+      deduplicated,
+      sync: syncRes,
+    };
+  },
+
+  async evaluateAndDispatch(auth: AuthenticatedUserContext, deviceId: string) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    const schedules = await automationRepository.listSchedules(auth.supabase, deviceId);
+    const telemetrySvc = new SupabaseBatteryTelemetryService(auth.supabase);
+    const latestTelemetry = await telemetrySvc.getLatestReading(deviceId);
+
+    const ctx = this.buildContext(device, config, schedules, latestTelemetry);
+    const evaluation = evaluateDeviceAutomation(ctx);
+
+    const admin = createSupabaseAdminClient();
+    if (config) {
+      await admin
+        .from('charging_configurations')
+        .update({
+          desired_charging_state: evaluation.desiredState,
+          automation_state: evaluation.machineState,
+          last_winning_rule: evaluation.winningRule,
+          last_decision_reason: evaluation.reason,
+          ...(evaluation.overrideExpired
+            ? {
+                override_state: null,
+                override_policy: null,
+                override_started_at: null,
+                override_expires_at: null,
+                override_reason: null,
+              }
+            : {}),
+        })
+        .eq('id', config.id);
+    }
+
+    let dispatchedCommand = null;
+    if (
+      device.relay_state !== evaluation.desiredState &&
+      device.relay_state !== 'FAULT'
+    ) {
+      dispatchedCommand = await chargingService.dispatchCommand(auth, deviceId, {
+        commandType: evaluation.desiredState === 'ON' ? 'POWER_ON' : 'POWER_OFF',
+        commandPayload: {
+          winning_rule: evaluation.winningRule,
+          reason: evaluation.reason,
+        },
+      });
+    }
+
+    return {
+      evaluation,
+      dispatchedCommand,
+    };
+  },
+
+  async setManualOverride(
+    auth: AuthenticatedUserContext,
+    deviceId: string,
+    input: {
+      state: 'ON' | 'OFF';
+      policy: OverridePolicy;
+      duration_minutes?: number;
+      next_transition_at?: string;
+      reason?: string;
+    }
+  ) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    if (!config) {
+      throw new ApiError(404, 'CONFIGURATION_NOT_FOUND', 'Configure automation settings for this device first.');
+    }
+
+    if (config.safety_locked && input.state === 'ON') {
+      throw new ApiError(423, 'SAFETY_LOCKED', 'Hardware safety lock is active; manual ON cannot override safety protections.');
+    }
+
+    const override = buildManualOverride({
+      state: input.state,
+      policy: input.policy,
+      originatingUserId: auth.userId,
+      durationMinutes: input.duration_minutes,
+      nextTransitionAtIso: input.next_transition_at,
+      reason: input.reason,
+    });
+
+    const { data: updated, error } = await auth.supabase
+      .from('charging_configurations')
+      .update({
+        override_state: override.state,
+        override_policy: override.policy,
+        override_started_at: override.startedAt,
+        override_expires_at: override.expiresAt,
+        override_reason: override.reason,
+        sync_status: SyncStatus.PENDING_SYNC,
+      })
+      .eq('id', config.id)
+      .eq('owner_id', auth.userId)
+      .select('*')
+      .single();
+
+    if (error || !updated) {
+      throw new ApiError(500, 'OVERRIDE_FAILED', 'Unable to save manual override.');
+    }
+
+    const command = await chargingService.dispatchCommand(auth, device.id, {
+      commandType: override.state === 'ON' ? 'POWER_ON' : 'POWER_OFF',
+      commandPayload: {
+        override_policy: override.policy,
+        override_expires_at: override.expiresAt,
+        reason: override.reason,
+      },
+    });
+
+    return {
+      override,
+      configuration: updated,
+      command,
+    };
+  },
+
+  async clearManualOverride(auth: AuthenticatedUserContext, deviceId: string) {
+    await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    if (!config) {
+      throw new ApiError(404, 'CONFIGURATION_NOT_FOUND', 'No active configuration found.');
+    }
+
+    const { data, error } = await auth.supabase
+      .from('charging_configurations')
+      .update({
+        override_state: null,
+        override_policy: null,
+        override_started_at: null,
+        override_expires_at: null,
+        override_reason: null,
+        sync_status: SyncStatus.PENDING_SYNC,
+      })
+      .eq('id', config.id)
+      .eq('owner_id', auth.userId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new ApiError(500, 'OVERRIDE_CLEAR_FAILED', 'Unable to cancel manual override.');
+    }
+
+    return { cleared: true, configuration: data };
+  },
+
+  async startDurationCharging(
+    auth: AuthenticatedUserContext,
+    deviceId: string,
+    input: { duration_minutes: number; command_identifier?: string }
+  ) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    if (!config) {
+      throw new ApiError(404, 'CONFIGURATION_NOT_FOUND', 'No active configuration found for device.');
+    }
+    if (config.safety_locked) {
+      throw new ApiError(423, 'SAFETY_LOCKED', 'Hardware safety lock is active; duration charging blocked.');
+    }
+
+    const deadline = createDurationDeadline(input.duration_minutes);
+    const { data: updated, error } = await auth.supabase
+      .from('charging_configurations')
+      .update({
+        charging_mode: AutomationMode.DURATION,
+        duration_minutes: deadline.durationMinutes,
+        duration_started_at: deadline.startedAt,
+        duration_expires_at: deadline.expiresAt,
+        duration_status: DurationStatus.ACTIVE,
+        duration_off_dispatched_at: null,
+        sync_status: SyncStatus.PENDING_SYNC,
+      })
+      .eq('id', config.id)
+      .eq('owner_id', auth.userId)
+      .select('*')
+      .single();
+
+    if (error || !updated) {
+      throw new ApiError(500, 'DURATION_START_FAILED', 'Unable to persist duration session.');
+    }
+
+    const command = await chargingService.dispatchCommand(auth, device.id, {
+      commandType: 'POWER_ON',
+      commandIdentifier: input.command_identifier,
+      commandPayload: {
+        mode: AutomationMode.DURATION,
+        duration_minutes: deadline.durationMinutes,
+        duration_expires_at: deadline.expiresAt,
+      },
+    });
+
+    return {
+      duration: deadline,
+      configuration: updated,
+      command,
+    };
+  },
+
+  async cancelDurationCharging(auth: AuthenticatedUserContext, deviceId: string) {
+    const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
+    const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
+    if (!config) {
+      throw new ApiError(404, 'CONFIGURATION_NOT_FOUND', 'No active configuration found.');
+    }
+
+    const { data: updated, error } = await auth.supabase
+      .from('charging_configurations')
+      .update({
+        duration_status: DurationStatus.CANCELLED,
+        duration_expires_at: null,
+        sync_status: SyncStatus.PENDING_SYNC,
+      })
+      .eq('id', config.id)
+      .eq('owner_id', auth.userId)
+      .select('*')
+      .single();
+
+    if (error || !updated) {
+      throw new ApiError(500, 'DURATION_CANCEL_FAILED', 'Unable to cancel duration charging.');
+    }
+
+    const command = await chargingService.dispatchCommand(auth, device.id, {
+      commandType: 'POWER_OFF',
+      commandPayload: { reason: 'duration_cancelled' },
+    });
+
+    return {
+      cancelled: true,
+      configuration: updated,
+      command,
+    };
+  },
+
+  async upsertSchedule(
+    auth: AuthenticatedUserContext,
+    deviceId: string,
+    scheduleId: string | null,
+    input: {
+      schedule_name: string;
+      start_time: string;
+      end_time: string;
+      timezone: string;
+      repeat_days: number[];
+      repeat_weekly: boolean;
+      is_one_time: boolean;
+      scheduled_date?: string | null;
+      enabled: boolean;
+    }
+  ) {
+    validateIanaTimezone(input.timezone);
+    if (scheduleId) {
+      const { data, error } = await auth.supabase
+        .from('charging_schedules')
+        .update(input)
+        .eq('id', scheduleId)
+        .eq('device_id', deviceId)
+        .eq('owner_id', auth.userId)
+        .select('*')
+        .maybeSingle();
+      if (error || !data) {
+        throw new ApiError(404, 'SCHEDULE_NOT_FOUND', 'Schedule not found.');
+      }
+      return data;
+    }
+
+    const { data, error } = await auth.supabase
+      .from('charging_schedules')
+      .insert({ device_id: deviceId, owner_id: auth.userId, ...input })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new ApiError(400, 'SCHEDULE_CREATE_FAILED', error?.message ?? 'Unable to create schedule.');
+    }
+    return data;
+  },
+
+  buildContext(
+    device: {
+      id: string;
+      device_identifier: string;
+      connection_status: string;
+      relay_state: string;
+    },
+    config: ConfigurationRow | null,
+    schedules: ReturnType<typeof automationRepository.listSchedules> extends Promise<infer T> ? T : never,
+    telemetry: { percentage: number | null; reportedAt: string | null; source: string | null }
+  ): DeviceAutomationContext {
+    return {
+      deviceId: device.id,
+      deviceIdentifier: device.device_identifier,
+      isOnline: device.connection_status === 'online',
+      confirmedRelayState: device.relay_state as DeviceAutomationContext['confirmedRelayState'],
+      lastConfirmedCommandId: null,
+      mode: (config?.charging_mode as AutomationMode) ?? AutomationMode.AUTO_SOC,
+      thresholds: {
+        startPercentage: config?.start_percentage ?? 20,
+        stopPercentage: config?.stop_percentage ?? 85,
+      },
+      previousDecision: config?.desired_charging_state ?? 'OFF',
+      telemetry,
+      schedules,
+      manualOverride: config?.override_state
+        ? {
+            state: config.override_state,
+            policy: (config.override_policy as OverridePolicy) ?? OverridePolicy.UNTIL_CANCELLED,
+            startedAt: config.override_started_at ?? new Date().toISOString(),
+            expiresAt: config.override_expires_at,
+            originatingUserId: config.owner_id,
+            reason: config.override_reason,
+          }
+        : null,
+      duration: {
+        status: (config?.duration_status as DurationStatus) ?? DurationStatus.IDLE,
+        durationMinutes: config?.duration_minutes ?? 60,
+        startedAt: config?.duration_started_at ?? null,
+        expiresAt: config?.duration_expires_at ?? null,
+        offDispatchedAt: config?.duration_off_dispatched_at ?? null,
+      },
+      safety: {
+        hardwareFault: device.relay_state === 'FAULT',
+        safetyLocked: Boolean(config?.safety_locked),
+        safetyLockReason: config?.safety_lock_reason ?? null,
+        explicitSafetyShutdown: false,
+      },
+      configurationVersion: config?.configuration_version ?? 0,
+      appliedVersion: config?.applied_version ?? 0,
+      syncStatus: (config?.sync_status as SyncStatus) ?? SyncStatus.PENDING_SYNC,
+    };
+  },
+};

@@ -1,0 +1,56 @@
+import rateLimit from 'express-rate-limit';
+import { getEnv } from '../config/env.js';
+
+const env = getEnv();
+
+export const globalRateLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.RATE_LIMIT_MAX_REQUESTS,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many requests. Please wait before retrying.',
+    code: 'RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});
+
+export const authRateLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.AUTH_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many authentication attempts. Please try again later.',
+    code: 'AUTH_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});
+
+export const commandRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many device commands issued in a short interval.',
+    code: 'COMMAND_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});
+
+export const pairingRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many device pairing attempts. Please wait before retrying.',
+    code: 'PAIRING_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});

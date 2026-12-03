@@ -1,0 +1,275 @@
+export type ChargingMode =
+  | 'MANUAL_ON'
+  | 'MANUAL_OFF'
+  | 'AUTO_SOC'
+  | 'SCHEDULE'
+  | 'DURATION';
+
+export type RelayState = 'ON' | 'OFF' | 'FAULT' | 'UNKNOWN';
+
+export type ConnectionTransport = 'WIFI_CLOUD' | 'BLE' | 'BOTH' | 'DISCONNECTED';
+
+export type BatteryReadingSource =
+  | 'LIVE_OS'
+  | 'LAST_REPORTED'
+  | 'UNAVAILABLE';
+
+export type CommandLifecycleStatus =
+  | 'IDLE'
+  | 'SENDING'
+  | 'AWAITING_ACK'
+  | 'CONFIRMED'
+  | 'EXPIRED'
+  | 'REJECTED'
+  | 'FAILED';
+
+export interface BatteryTelemetrySnapshot {
+  percentage: number | null;
+  source: BatteryReadingSource;
+  platform: 'ANDROID' | 'IOS' | 'WEB' | 'UNKNOWN';
+  recordedAt: string | null;
+  isStale: boolean;
+}
+
+export interface SmartSwitchDevice {
+  id: string;
+  publicDeviceId: string;
+  name: string;
+  model: string;
+  firmwareVersion: string | null;
+  relayState: RelayState;
+  activeMode: ChargingMode;
+  isOnline: boolean;
+  transport: ConnectionTransport;
+  lastSeenAt: string | null;
+  lastSynchronizedAt: string | null;
+  lastStateSeq: number;
+  pairedAt: string;
+  remainingDurationSec: number | null;
+}
+
+export interface ChargingRuleConfig {
+  deviceId: string;
+  mode: ChargingMode;
+  startPercent: number;
+  stopPercent: number;
+  durationMinutes: number;
+  autoRevertToAuto: boolean;
+  maxContinuousOnSec: number;
+  staleTelemetryTimeoutSec: number;
+  ruleVersion: number;
+  updatedAt: string;
+}
+
+export interface ChargingSchedule {
+  id: string;
+  deviceId: string;
+  label: string;
+  startTimeLocal: string; // HH:mm
+  endTimeLocal: string;   // HH:mm
+  daysOfWeek: number[];   // 0 (Sun) - 6 (Sat)
+  repeatWeekly: boolean;
+  enabled: boolean;
+  timezone: string;
+}
+
+export interface ChargingHistoryEntry {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  eventType:
+    | 'CHARGING_STARTED'
+    | 'CHARGING_STOPPED'
+    | 'AUTOMATION_TRIGGER'
+    | 'MANUAL_OPERATION'
+    | 'DEVICE_CONNECTED'
+    | 'DEVICE_DISCONNECTED'
+    | 'SAFETY_CUTOFF';
+  triggerSource:
+    | 'AUTO_THRESHOLD'
+    | 'MANUAL_APP'
+    | 'MANUAL_WEB'
+    | 'MANUAL_BUTTON'
+    | 'SCHEDULE'
+    | 'DURATION_TIMER'
+    | 'SAFETY_WATCHDOG'
+    | 'CONNECTIVITY';
+  startedAt: string;
+  stoppedAt: string | null;
+  durationSeconds: number | null;
+  startPercent: number | null;
+  stopPercent: number | null;
+  notes: string | null;
+}
+
+export type NotificationCategory =
+  | 'CHARGING_STARTED'
+  | 'CHARGING_STOPPED'
+  | 'TARGET_REACHED'
+  | 'SCHEDULE_STARTED'
+  | 'SCHEDULE_COMPLETED'
+  | 'DEVICE_DISCONNECTED'
+  | 'DEVICE_RECONNECTED'
+  | 'PAIRING_COMPLETED'
+  | 'DEVICE_ERROR'
+  | 'SECURITY_ALERT';
+
+export interface AppNotification {
+  id: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface ParsedQrPayload {
+  version: number;
+  publicDeviceId: string;
+  claimCode: string;
+  bleNamePrefix?: string;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  errors: Record<string, string>;
+}
+
+export function validateThresholdRule(
+  startPercent: number,
+  stopPercent: number,
+  minGap = 5
+): ValidationResult {
+  const errors: Record<string, string> = {};
+
+  if (!Number.isInteger(startPercent) || startPercent < 0 || startPercent > 100) {
+    errors.startPercent = 'Start percentage must be a whole number between 0 and 100.';
+  }
+
+  if (!Number.isInteger(stopPercent) || stopPercent < 0 || stopPercent > 100) {
+    errors.stopPercent = 'Stop percentage must be a whole number between 0 and 100.';
+  }
+
+  if (!errors.startPercent && !errors.stopPercent) {
+    if (startPercent === stopPercent) {
+      errors.stopPercent = 'Stop percentage cannot equal start percentage.';
+    } else if (startPercent > stopPercent) {
+      errors.startPercent = 'Start percentage must be lower than stop percentage.';
+    } else if (stopPercent - startPercent < minGap) {
+      errors.stopPercent = `Maintain at least a ${minGap}% hysteresis gap between start and stop.`;
+    }
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateScheduleInput(schedule: {
+  startTimeLocal: string;
+  endTimeLocal: string;
+  daysOfWeek: number[];
+}): ValidationResult {
+  const errors: Record<string, string> = {};
+  const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+  if (!timeRegex.test(schedule.startTimeLocal)) {
+    errors.startTimeLocal = 'Enter a valid 24-hour start time (HH:MM).';
+  }
+  if (!timeRegex.test(schedule.endTimeLocal)) {
+    errors.endTimeLocal = 'Enter a valid 24-hour end time (HH:MM).';
+  }
+  if (
+    !errors.startTimeLocal &&
+    !errors.endTimeLocal &&
+    schedule.startTimeLocal === schedule.endTimeLocal
+  ) {
+    errors.endTimeLocal = 'End time cannot be identical to start time.';
+  }
+  if (!schedule.daysOfWeek || schedule.daysOfWeek.length === 0) {
+    errors.daysOfWeek = 'Select at least one day of the week.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateDurationMinutes(minutes: number): ValidationResult {
+  const errors: Record<string, string> = {};
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) {
+    errors.durationMinutes = 'Duration must be between 1 and 720 minutes (12 hours).';
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Parses QR onboarding payloads (JSON or smartswitch:// URI).
+ * Rejects QR payloads containing forbidden fields like wifi_password or permanent secrets.
+ */
+export function parsePairingQrPayload(raw: string): {
+  ok: true;
+  payload: ParsedQrPayload;
+} | {
+  ok: false;
+  error: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'QR code is empty.' };
+  }
+
+  try {
+    let record: Record<string, unknown>;
+    if (trimmed.startsWith('smartswitch://')) {
+      const url = new URL(trimmed);
+      record = {
+        v: Number(url.searchParams.get('v') ?? '1'),
+        pid: url.searchParams.get('pid'),
+        claim_code: url.searchParams.get('claim'),
+        ble_name: url.searchParams.get('ble') ?? undefined,
+        wifi_password: url.searchParams.get('wifi_password') ?? undefined,
+        psk: url.searchParams.get('psk') ?? undefined,
+      };
+    } else {
+      record = JSON.parse(trimmed) as Record<string, unknown>;
+    }
+
+    if ('wifi_password' in record && record.wifi_password !== undefined) {
+      return { ok: false, error: 'Rejected insecure QR code containing Wi-Fi credentials.' };
+    }
+    if ('psk' in record && record.psk !== undefined) {
+      return { ok: false, error: 'Rejected insecure QR code containing network secrets.' };
+    }
+
+    const version = Number(record.v ?? 1);
+    const pid = typeof record.pid === 'string' ? record.pid.trim() : '';
+    const claimCode = typeof record.claim_code === 'string' ? record.claim_code.trim() : '';
+
+    if (!pid || !/^sw_[a-zA-Z0-9_-]{4,64}$/.test(pid)) {
+      return { ok: false, error: 'Unrecognized SMART SWITCH device identifier in QR code.' };
+    }
+    if (!claimCode || claimCode.length < 8) {
+      return { ok: false, error: 'Missing or invalid pairing claim code in QR code.' };
+    }
+
+    return {
+      ok: true,
+      payload: {
+        version: Number.isFinite(version) ? version : 1,
+        publicDeviceId: pid,
+        claimCode,
+        bleNamePrefix: typeof record.ble_name === 'string' ? record.ble_name : undefined,
+      },
+    };
+  } catch {
+    return { ok: false, error: 'QR code format is not a valid SMART SWITCH onboarding code.' };
+  }
+}

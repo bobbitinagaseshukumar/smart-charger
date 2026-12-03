@@ -1,0 +1,137 @@
+import { AUTOMATION_CONSTANTS } from '../domain/automation.rules.js';
+import { TelemetryFreshness } from '../domain/automation.enums.js';
+import type {
+  BatteryTelemetryInput,
+  DesiredChargingState,
+  TelemetryClassification,
+  ThresholdConfig,
+} from '../domain/automation.types.js';
+import { validateThresholdPair } from '../domain/automation.validation.js';
+
+export function classifyBatteryTelemetry(
+  telemetry: BatteryTelemetryInput,
+  nowMs: number
+): TelemetryClassification {
+  if (telemetry.percentage === null || telemetry.percentage === undefined || !telemetry.reportedAt) {
+    return {
+      freshness: TelemetryFreshness.UNAVAILABLE,
+      percentage: null,
+      reportedAt: null,
+      reason: 'No phone battery percentage reading has been reported.',
+    };
+  }
+
+  if (
+    typeof telemetry.percentage !== 'number' ||
+    !Number.isFinite(telemetry.percentage) ||
+    telemetry.percentage < 0 ||
+    telemetry.percentage > 100
+  ) {
+    return {
+      freshness: TelemetryFreshness.INVALID,
+      percentage: null,
+      reportedAt: telemetry.reportedAt,
+      reason: `Rejected invalid battery percentage (${String(telemetry.percentage)}).`,
+    };
+  }
+
+  const reportedMs = new Date(telemetry.reportedAt).getTime();
+  if (!Number.isFinite(reportedMs)) {
+    return {
+      freshness: TelemetryFreshness.INVALID,
+      percentage: null,
+      reportedAt: telemetry.reportedAt,
+      reason: 'Battery telemetry timestamp is not a valid ISO-8601 date.',
+    };
+  }
+
+  if (reportedMs > nowMs + AUTOMATION_CONSTANTS.MAX_FUTURE_CLOCK_SKEW_MS) {
+    return {
+      freshness: TelemetryFreshness.INVALID,
+      percentage: null,
+      reportedAt: telemetry.reportedAt,
+      reason: 'Battery telemetry timestamp is ahead of server clock beyond allowed skew.',
+    };
+  }
+
+  if (telemetry.lastAcceptedReportedAt) {
+    const lastMs = new Date(telemetry.lastAcceptedReportedAt).getTime();
+    if (Number.isFinite(lastMs) && reportedMs < lastMs) {
+      return {
+        freshness: TelemetryFreshness.OUT_OF_ORDER,
+        percentage: telemetry.percentage,
+        reportedAt: telemetry.reportedAt,
+        reason: 'Ignored out-of-order battery reading older than latest accepted reading.',
+      };
+    }
+  }
+
+  if (nowMs - reportedMs > AUTOMATION_CONSTANTS.TELEMETRY_FRESH_WINDOW_MS) {
+    return {
+      freshness: TelemetryFreshness.STALE,
+      percentage: telemetry.percentage,
+      reportedAt: telemetry.reportedAt,
+      reason: 'Phone battery telemetry has exceeded the 15-minute freshness window.',
+    };
+  }
+
+  return {
+    freshness: TelemetryFreshness.FRESH,
+    percentage: Math.round(telemetry.percentage),
+    reportedAt: telemetry.reportedAt,
+    reason: 'Fresh phone battery reading available.',
+  };
+}
+
+export interface ThresholdEvaluationOutput {
+  desiredState: DesiredChargingState;
+  canDecide: boolean;
+  telemetry: TelemetryClassification;
+  reason: string;
+}
+
+export function evaluateBatteryThreshold(input: {
+  thresholds: ThresholdConfig;
+  previousDecision: DesiredChargingState;
+  telemetry: BatteryTelemetryInput;
+  nowMs?: number;
+}): ThresholdEvaluationOutput {
+  validateThresholdPair(input.thresholds.startPercentage, input.thresholds.stopPercentage);
+  const nowMs = input.nowMs ?? Date.now();
+  const classification = classifyBatteryTelemetry(input.telemetry, nowMs);
+
+  if (classification.freshness !== TelemetryFreshness.FRESH || classification.percentage === null) {
+    return {
+      desiredState: 'OFF',
+      canDecide: false,
+      telemetry: classification,
+      reason: `Threshold automation cannot authorize charging: ${classification.reason}`,
+    };
+  }
+
+  const soc = classification.percentage;
+  if (soc <= input.thresholds.startPercentage) {
+    return {
+      desiredState: 'ON',
+      canDecide: true,
+      telemetry: classification,
+      reason: `Battery at ${soc}% is at or below start threshold (${input.thresholds.startPercentage}%).`,
+    };
+  }
+
+  if (soc >= input.thresholds.stopPercentage) {
+    return {
+      desiredState: 'OFF',
+      canDecide: true,
+      telemetry: classification,
+      reason: `Battery at ${soc}% has reached or exceeded stop threshold (${input.thresholds.stopPercentage}%).`,
+    };
+  }
+
+  return {
+    desiredState: input.previousDecision,
+    canDecide: true,
+    telemetry: classification,
+    reason: `Battery at ${soc}% is between ${input.thresholds.startPercentage}% and ${input.thresholds.stopPercentage}%; preserving previous decision (${input.previousDecision}).`,
+  };
+}

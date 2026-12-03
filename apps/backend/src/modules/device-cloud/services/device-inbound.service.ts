@@ -1,0 +1,176 @@
+import { createSupabaseAdminClient } from '../../../config/supabase.js';
+import { logger } from '../../../config/logger.js';
+import { chargingService } from '../../../services/charging.service.js';
+import { automationSyncService } from '../../automation/services/automation-sync.service.js';
+import type { ControllerAutomationAckPayload } from '../../automation/interfaces/controller-automation.interface.js';
+import { deviceHeartbeatService } from './device-heartbeat.service.js';
+import { deviceTelemetryService } from './device-telemetry.service.js';
+import { deviceCloudRepository } from '../repositories/device-cloud.repository.js';
+import {
+  faultMonitorService,
+  type FaultSeverity,
+  type SupportedHardwareFaultCategory,
+} from '../../monitoring/services/fault-monitor.service.js';
+
+/**
+ * Routes authenticated inbound device messages from either WebSocket (/ws/device)
+ * or optional MQTTS broker to the corresponding domain service.
+ */
+export const deviceInboundService = {
+  async handleWebSocketMessage(deviceId: string, raw: string): Promise<void> {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      logger.warn({ deviceId }, 'Ignored malformed inbound device WebSocket JSON.');
+      return;
+    }
+
+    const msgType = String(parsed.channel ?? parsed.type ?? '').toUpperCase();
+    const payload =
+      parsed.payload && typeof parsed.payload === 'object'
+        ? (parsed.payload as Record<string, unknown>)
+        : parsed;
+
+    const admin = createSupabaseAdminClient();
+    const { data: device } = await admin
+      .from('devices')
+      .select('id, owner_id, device_identifier')
+      .eq('id', deviceId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!device) return;
+
+    if (msgType === 'COMMAND_ACK' || msgType === 'DEVICE_COMMAND_ACKNOWLEDGEMENTS') {
+      if (payload.command_identifier && payload.status) {
+        await chargingService.handleHardwareCommandAck({
+          commandIdentifier: String(payload.command_identifier),
+          status: payload.status as 'ACKNOWLEDGED' | 'EXECUTED' | 'FAILED',
+          relayState: payload.relay_state as 'ON' | 'OFF' | 'FAULT' | undefined,
+          errorMessage: payload.error_message ? String(payload.error_message) : undefined,
+        });
+      }
+      return;
+    }
+
+    if (msgType === 'AUTOMATION_ACK' || msgType === 'AUTOMATION_ACKNOWLEDGEMENTS') {
+      await automationSyncService.handleControllerSyncAck(
+        payload as unknown as ControllerAutomationAckPayload
+      );
+      return;
+    }
+
+    if (msgType === 'HEARTBEAT' || msgType === 'DEVICE_HEARTBEAT') {
+      await deviceHeartbeatService.processHeartbeat({
+        ...payload,
+        device_identifier: payload.device_identifier ?? device.device_identifier,
+      });
+      return;
+    }
+
+    if (msgType === 'TELEMETRY' || msgType === 'DEVICE_TELEMETRY') {
+      await deviceTelemetryService.ingestControllerTelemetry({
+        deviceId: device.id,
+        ownerId: device.owner_id,
+        rawPayload: payload,
+      });
+      return;
+    }
+
+    if (msgType === 'DEVICE_EVENTS' || msgType === 'DEVICE_FAULTS') {
+      const occurredAt = String(payload.occurred_at ?? new Date().toISOString());
+      await deviceCloudRepository.recordDeviceEvent({
+        deviceId: device.id,
+        eventType: String(payload.event_type ?? (msgType === 'DEVICE_FAULTS' ? 'hardware_fault' : 'hardware_event')),
+        eventSource: 'hardware',
+        eventPayload: payload,
+        occurredAt,
+      });
+
+      if (msgType === 'DEVICE_FAULTS' && payload.fault_code) {
+        const faultCode = String(payload.fault_code);
+        const sourceEventId = String(parsed.message_id ?? `${device.id}_${occurredAt}`);
+        if (payload.recovered === true) {
+          await faultMonitorService.recoverFault({
+            deviceId: device.id,
+            ownerId: device.owner_id,
+            faultCode,
+            recoveredAt: occurredAt,
+            sourceEventId,
+          });
+        } else {
+          await faultMonitorService.reportFault({
+            deviceId: device.id,
+            ownerId: device.owner_id,
+            faultCode,
+            category: (payload.category as SupportedHardwareFaultCategory) ?? 'internal_error',
+            severity: (payload.severity as FaultSeverity) ?? 'critical',
+            source: 'hardware',
+            description: String(payload.description ?? `Hardware fault ${faultCode} reported.`),
+            chargingDisabled: Boolean(payload.charging_disabled ?? true),
+            safetyLockActivated: Boolean(payload.safety_lock_activated ?? false),
+            sourceEventId,
+            detectedAt: occurredAt,
+          });
+        }
+      }
+    }
+  },
+
+  async handleMqttMessage(
+    deviceIdentifier: string,
+    channel: 'telemetry' | 'events' | 'status',
+    msg: { payload: Record<string, unknown> }
+  ): Promise<void> {
+    const record = await deviceCloudRepository.findDeviceWithCredentials(deviceIdentifier);
+    if (!record) return;
+
+    const { device } = record;
+    const payload = msg.payload;
+
+    if (channel === 'status') {
+      if (payload.command_identifier && payload.status) {
+        await chargingService.handleHardwareCommandAck({
+          commandIdentifier: String(payload.command_identifier),
+          status: payload.status as 'ACKNOWLEDGED' | 'EXECUTED' | 'FAILED',
+          relayState: payload.relay_state as 'ON' | 'OFF' | 'FAULT' | undefined,
+          errorMessage: payload.error_message ? String(payload.error_message) : undefined,
+        });
+        return;
+      }
+      if (payload.applied_configuration_version !== undefined) {
+        await automationSyncService.handleControllerSyncAck(
+          payload as unknown as ControllerAutomationAckPayload
+        );
+        return;
+      }
+      if (payload.controller_health !== undefined) {
+        await deviceHeartbeatService.processHeartbeat({
+          ...payload,
+          device_identifier: device.device_identifier,
+        });
+      }
+      return;
+    }
+
+    if (channel === 'telemetry') {
+      await deviceTelemetryService.ingestControllerTelemetry({
+        deviceId: device.id,
+        ownerId: device.owner_id,
+        rawPayload: payload,
+      });
+      return;
+    }
+
+    if (channel === 'events') {
+      await deviceCloudRepository.recordDeviceEvent({
+        deviceId: device.id,
+        eventType: String(payload.event_type ?? 'hardware_event'),
+        eventSource: 'hardware',
+        eventPayload: payload,
+        occurredAt: String(payload.occurred_at ?? new Date().toISOString()),
+      });
+    }
+  },
+};

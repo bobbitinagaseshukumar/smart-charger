@@ -1,0 +1,38 @@
+export type AuthStackParamList = {
+  Welcome: undefined;
+  Login: undefined;
+  Register: undefined;
+  EmailVerification: { email: string };
+  ForgotPassword: undefined;
+  ResetPassword: { token?: string };
+};
+
+export type MainTabParamList = {
+  Home: undefined;
+  Devices: undefined;
+  Automation: undefined;
+  History: undefined;
+  Profile: undefined;
+};
+
+export type AppStackParamList = {
+  MainTabs: undefined;
+  AddDevice: undefined;
+  QRScanner: undefined;
+  BluetoothPairing: { publicDeviceId?: string; bleChallengeToken?: string; sessionId?: string } | undefined;
+  DevicePairing: { publicDeviceId: string; sessionId: string; bleChallengeToken: string };
+  WifiProvisioning: { deviceName?: string; sessionId?: string } | undefined;
+  DeviceDetails: { deviceId: string };
+  ChargingControl: { deviceId?: string } | undefined;
+  Schedules: { deviceId?: string } | undefined;
+  Notifications: undefined;
+  NotificationSettings: undefined;
+  EditProfile: undefined;
+  ChangePassword: undefined;
+  AccountSecurity: undefined;
+  ThemeSettings: undefined;
+  LanguageSettings: undefined;
+  HelpCentre: undefined;
+  About: undefined;
+  LogoutConfirm: undefined;
+};

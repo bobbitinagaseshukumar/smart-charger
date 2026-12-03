@@ -1,0 +1,310 @@
+import React from 'react';
+import { Pressable, Text, TextInput, View } from 'react-native';
+import Slider from '@react-native-community/slider';
+import type {
+  AppNotification,
+  BatteryTelemetrySnapshot,
+  ChargingHistoryEntry,
+  ChargingMode,
+  ChargingSchedule,
+  RelayState,
+  SmartSwitchDevice,
+  WebSocketConnectionState,
+} from '@smart-switch/shared-types';
+import { radius, spacing } from '@smart-switch/shared-types';
+import { useMobileApp } from '../context/MobileAppContext';
+import { AppCard } from './MobileUI';
+
+export const DeviceStatusBadge: React.FC<{ relayState: RelayState; isOnline: boolean }> = ({
+  relayState,
+  isOnline,
+}) => {
+  const { palette } = useMobileApp();
+  let label = 'Offline';
+  let bg = palette.surfaceMuted;
+  let fg = palette.textSecondary;
+
+  if (isOnline) {
+    if (relayState === 'ON') {
+      label = 'Power ON';
+      bg = palette.successSoft;
+      fg = palette.success;
+    } else if (relayState === 'OFF') {
+      label = 'Power OFF';
+      bg = palette.infoSoft;
+      fg = palette.info;
+    } else if (relayState === 'FAULT') {
+      label = 'Fault';
+      bg = palette.dangerSoft;
+      fg = palette.danger;
+    } else {
+      label = 'Unknown';
+      bg = palette.warningSoft;
+      fg = palette.warning;
+    }
+  }
+
+  return (
+    <View style={{ backgroundColor: bg, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.full }}>
+      <Text style={{ color: fg, fontSize: 12, fontWeight: '700' }}>{label}</Text>
+    </View>
+  );
+};
+
+export const ConnectionIndicator: React.FC<{ wsState: WebSocketConnectionState }> = ({
+  wsState,
+}) => {
+  const { palette } = useMobileApp();
+  const labelMap: Record<WebSocketConnectionState, string> = {
+    CONNECTED: 'Cloud Realtime Connected',
+    CONNECTING: 'Connecting to Cloud...',
+    RECONNECTING: 'Reconnecting...',
+    DISCONNECTED: 'Cloud Offline (BLE Available Locally)',
+    UNCONFIGURED: 'Backend URL Not Configured',
+  };
+  return (
+    <View
+      style={{
+        alignSelf: 'flex-start',
+        backgroundColor: wsState === 'CONNECTED' ? palette.successSoft : palette.surfaceMuted,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: radius.full,
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 12,
+          fontWeight: '600',
+          color: wsState === 'CONNECTED' ? palette.success : palette.textSecondary,
+        }}
+      >
+        {labelMap[wsState]}
+      </Text>
+    </View>
+  );
+};
+
+export const BatteryPercentageCard: React.FC<{
+  battery: BatteryTelemetrySnapshot | null;
+  hardwareRelayState: RelayState;
+}> = ({ battery, hardwareRelayState }) => {
+  const { palette } = useMobileApp();
+  const labelBySource = {
+    LIVE_OS: 'Actual phone OS reading',
+    LAST_REPORTED: 'Last reported phone reading (stale)',
+    UNAVAILABLE: 'Phone battery reading unavailable',
+  };
+  const source = battery?.source ?? 'UNAVAILABLE';
+  return (
+    <AppCard>
+      <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
+        Phone Battery &amp; Switch State
+      </Text>
+      <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+        {labelBySource[source]}
+      </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, marginTop: 10 }}>
+        <Text style={{ fontSize: 32, fontWeight: '800', color: palette.accent }}>
+          {battery?.percentage !== null && battery?.percentage !== undefined
+            ? `${battery.percentage}%`
+            : '—'}
+        </Text>
+        <Text style={{ fontSize: 13, color: palette.textSecondary }}>
+          Hardware Switch: {hardwareRelayState}
+        </Text>
+      </View>
+      <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 6 }}>
+        {battery?.recordedAt
+          ? `Recorded ${new Date(battery.recordedAt).toLocaleTimeString()} (${battery.platform})`
+          : 'Waiting for OS battery telemetry.'}
+      </Text>
+    </AppCard>
+  );
+};
+
+export const DeviceCard: React.FC<{
+  device: SmartSwitchDevice;
+  selected?: boolean;
+  onPress: () => void;
+}> = ({ device, selected = false, onPress }) => {
+  const { palette } = useMobileApp();
+  return (
+    <Pressable onPress={onPress}>
+      <AppCard highlighted={selected}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary }}>
+              {device.name}
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+              {device.publicDeviceId} • {device.transport}
+            </Text>
+          </View>
+          <DeviceStatusBadge relayState={device.relayState} isOnline={device.isOnline} />
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 }}>
+          <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+            Mode: {device.activeMode}
+          </Text>
+          <Text style={{ fontSize: 12, color: palette.textMuted }}>
+            FW: {device.firmwareVersion ?? 'Not reported'}
+          </Text>
+        </View>
+      </AppCard>
+    </Pressable>
+  );
+};
+
+export const PercentageSlider: React.FC<{
+  label: string;
+  value: number;
+  error?: string;
+  onChange: (next: number) => void;
+}> = ({ label, value, error, onChange }) => {
+  const { palette } = useMobileApp();
+  return (
+    <View style={{ marginBottom: spacing.md }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: palette.textPrimary }}>{label}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <TextInput
+            keyboardType="number-pad"
+            value={String(value)}
+            onChangeText={(txt) => {
+              const num = parseInt(txt, 10);
+              onChange(Number.isNaN(num) ? 0 : num);
+            }}
+            style={{
+              width: 56,
+              height: 36,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: palette.borderStrong,
+              color: palette.textPrimary,
+              textAlign: 'center',
+              fontWeight: '700',
+            }}
+          />
+          <Text style={{ color: palette.textMuted }}>%</Text>
+        </View>
+      </View>
+      <Slider
+        minimumValue={0}
+        maximumValue={100}
+        step={1}
+        value={Math.min(100, Math.max(0, value))}
+        onValueChange={onChange}
+        minimumTrackTintColor={palette.accent}
+        maximumTrackTintColor={palette.borderStrong}
+      />
+      {error && <Text style={{ color: palette.danger, fontSize: 12 }}>{error}</Text>}
+    </View>
+  );
+};
+
+export const ChargingModeSelector: React.FC<{
+  value: ChargingMode;
+  onChange: (mode: ChargingMode) => void;
+}> = ({ value, onChange }) => {
+  const { palette } = useMobileApp();
+  const options: { id: ChargingMode; label: string }[] = [
+    { id: 'AUTO_SOC', label: 'Automatic (%)' },
+    { id: 'MANUAL_ON', label: 'Manual ON' },
+    { id: 'MANUAL_OFF', label: 'Manual OFF' },
+    { id: 'SCHEDULE', label: 'Scheduled' },
+    { id: 'DURATION', label: 'Duration' },
+  ];
+
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.md }}>
+      {options.map((opt) => {
+        const active = value === opt.id;
+        return (
+          <Pressable
+            key={opt.id}
+            onPress={() => onChange(opt.id)}
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              borderRadius: radius.md,
+              borderWidth: 1.5,
+              borderColor: active ? palette.accent : palette.border,
+              backgroundColor: active ? palette.accentSoft : palette.surface,
+            }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '600', color: palette.textPrimary }}>
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+};
+
+export const ScheduleCard: React.FC<{
+  schedule: ChargingSchedule;
+  onToggle: () => void;
+  onDelete: () => void;
+}> = ({ schedule, onToggle, onDelete }) => {
+  const { palette } = useMobileApp();
+  return (
+    <AppCard>
+      <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
+        {schedule.label}
+      </Text>
+      <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
+        {schedule.startTimeLocal} — {schedule.endTimeLocal} ({schedule.timezone})
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
+        <Pressable onPress={onToggle}>
+          <Text style={{ color: palette.accent, fontWeight: '600' }}>
+            {schedule.enabled ? 'Disable' : 'Enable'}
+          </Text>
+        </Pressable>
+        <Pressable onPress={onDelete}>
+          <Text style={{ color: palette.danger, fontWeight: '600' }}>Delete</Text>
+        </Pressable>
+      </View>
+    </AppCard>
+  );
+};
+
+export const HistoryItem: React.FC<{ entry: ChargingHistoryEntry }> = ({ entry }) => {
+  const { palette } = useMobileApp();
+  return (
+    <AppCard>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontWeight: '700', color: palette.textPrimary }}>{entry.deviceName}</Text>
+        <Text style={{ fontSize: 12, color: palette.accent }}>{entry.eventType}</Text>
+      </View>
+      <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4 }}>
+        Trigger: {entry.triggerSource} • {new Date(entry.startedAt).toLocaleString()}
+      </Text>
+    </AppCard>
+  );
+};
+
+export const NotificationItem: React.FC<{
+  item: AppNotification;
+  onMarkRead: () => void;
+}> = ({ item, onMarkRead }) => {
+  const { palette } = useMobileApp();
+  return (
+    <AppCard highlighted={!item.isRead}>
+      <Text style={{ fontWeight: '700', color: palette.textPrimary }}>{item.title}</Text>
+      <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>{item.body}</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
+        <Text style={{ fontSize: 11, color: palette.textMuted }}>
+          {item.category} • {new Date(item.createdAt).toLocaleString()}
+        </Text>
+        {!item.isRead && (
+          <Pressable onPress={onMarkRead}>
+            <Text style={{ fontSize: 12, color: palette.accent, fontWeight: '600' }}>Mark Read</Text>
+          </Pressable>
+        )}
+      </View>
+    </AppCard>
+  );
+};

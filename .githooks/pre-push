@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "Running pre-push secret guard..."
+node scripts/check-secrets.mjs --push
+exit $?

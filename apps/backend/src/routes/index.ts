@@ -1,0 +1,82 @@
+import { Router } from 'express';
+import { getEnv } from '../config/env.js';
+import { checkDatabaseConnectivity } from '../config/supabase.js';
+import { checkPostgresConnectivity } from '../config/postgres.js';
+import { mqttClientManager } from '../integrations/mqtt/mqtt.client.js';
+import { websocketGateway } from '../integrations/websocket/websocket.server.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import authRoutes from './auth.routes.js';
+import userRoutes from './user.routes.js';
+import deviceRoutes from './device.routes.js';
+import pairingRoutes from './pairing.routes.js';
+import chargingRoutes from './charging.routes.js';
+import automationRuleRouter, { deviceAutomationRouter } from './automation.routes.js';
+import scheduleItemRouter, { deviceScheduleRouter } from './schedule.routes.js';
+import historyRoutes from './history.routes.js';
+import notificationRoutes from './notification.routes.js';
+import telemetryRoutes from './telemetry.routes.js';
+import { analyticsRouter, globalHistoryRouter, reportsRouter } from './analytics.routes.js';
+import { notificationController } from '../controllers/notification.controller.js';
+import { dashboardOverviewService } from '../services/dashboard-overview.service.js';
+import { authenticateUser } from '../middleware/authenticate.js';
+
+const router = Router();
+
+router.get(
+  '/health',
+  asyncHandler(async (_req, res) => {
+    const env = getEnv();
+    const [dbStatus, postgresPoolStatus] = await Promise.all([
+      checkDatabaseConnectivity(),
+      checkPostgresConnectivity(),
+    ]);
+    const degraded = dbStatus === 'error' || postgresPoolStatus === 'error';
+    sendSuccess(
+      res,
+      {
+        status: degraded ? 'degraded' : 'ok',
+        environment: env.NODE_ENV,
+        database: dbStatus,
+        postgresPool: postgresPoolStatus,
+        services: {
+          websocket: websocketGateway.getMetrics(),
+          mqtt: {
+            configured: mqttClientManager.isConfigured(),
+            connected: mqttClientManager.isConnected(),
+          },
+        },
+      },
+      'Health check completed.'
+    );
+  })
+);
+
+router.use('/auth', authRoutes);
+router.use('/users', userRoutes);
+router.use('/', userRoutes);
+router.get(
+  '/dashboard/overview',
+  authenticateUser,
+  asyncHandler(async (req, res) => {
+    const data = await dashboardOverviewService.getOverview(req.auth!);
+    sendSuccess(res, data, 'Dashboard overview retrieved.');
+  })
+);
+router.use('/devices', deviceRoutes);
+router.use('/pairing', pairingRoutes);
+router.use('/devices/:deviceId/charging', chargingRoutes);
+router.use('/devices/:deviceId/automation', deviceAutomationRouter);
+router.use('/automation', automationRuleRouter);
+router.use('/devices/:deviceId/schedules', deviceScheduleRouter);
+router.use('/schedules', scheduleItemRouter);
+router.use('/devices/:deviceId', historyRoutes);
+router.use('/devices/:deviceId/telemetry', telemetryRoutes);
+router.use('/notifications', notificationRoutes);
+router.get('/notification-preferences', authenticateUser, notificationController.getPreferences);
+router.put('/notification-preferences', authenticateUser, notificationController.updatePreferences);
+router.use('/history', globalHistoryRouter);
+router.use('/analytics', analyticsRouter);
+router.use('/reports', reportsRouter);
+
+export default router;

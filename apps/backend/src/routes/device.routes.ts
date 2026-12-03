@@ -1,0 +1,135 @@
+import { Router } from 'express';
+import { deviceController } from '../controllers/device.controller.js';
+import { authenticateUser } from '../middleware/authenticate.js';
+import { requireDeviceOwnership } from '../middleware/ownershipVerification.js';
+import { pairingRateLimiter } from '../middleware/rateLimiter.js';
+import { validateBody, validateParams } from '../middleware/validate.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
+import { pairingService } from '../services/pairing.service.js';
+import { deviceService } from '../services/device.service.js';
+import {
+  deviceIdParamSchema,
+  registerDeviceSchema,
+  transferOwnershipSchema,
+  updateDeviceSchema,
+} from '../schemas/device.schema.js';
+
+const router = Router();
+
+router.post(
+  '/pairing/claim-intent',
+  authenticateUser,
+  pairingRateLimiter,
+  asyncHandler(async (req, res) => {
+    const parsedQr = req.body.qrRawPayload
+      ? pairingService.validateQr(String(req.body.qrRawPayload))
+      : null;
+    const deviceIdentifier = String(
+      parsedQr?.publicDeviceId ?? req.body.publicDeviceId ?? ''
+    ).trim();
+    const claimCode = String(parsedQr?.claimCode ?? req.body.claimCode ?? '').trim();
+
+    const result = await pairingService.createSession(req.auth!, {
+      device_identifier: deviceIdentifier,
+      claim_code: claimCode,
+      pairing_method: 'qr',
+      ttl_seconds: 600,
+    });
+    sendSuccess(
+      res,
+      {
+        pairingToken: result.session.id,
+        deviceId: result.session.device_id,
+        publicDeviceId: deviceIdentifier,
+        expiresAt: result.session.expires_at,
+      },
+      'Pairing claim intent registered.',
+      201
+    );
+  })
+);
+
+router.post(
+  '/pairing/confirm',
+  authenticateUser,
+  pairingRateLimiter,
+  asyncHandler(async (req, res) => {
+    const reg = await deviceService.registerDevice(req.auth!, {
+      device_identifier: req.body.publicDeviceId ?? req.body.device_identifier,
+      device_name: req.body.deviceName ?? 'SMART SWITCH',
+      claim_code: req.body.claimCode ?? req.body.pairingToken,
+    });
+    sendSuccess(res, reg, 'Device pairing confirmed.');
+  })
+);
+
+router.get('/', authenticateUser, deviceController.list);
+router.post('/', authenticateUser, validateBody(registerDeviceSchema), deviceController.register);
+router.get(
+  '/:deviceId',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.getOne
+);
+router.patch(
+  '/:deviceId',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  validateBody(updateDeviceSchema),
+  deviceController.update
+);
+router.delete(
+  '/:deviceId',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.remove
+);
+router.get(
+  '/:deviceId/status',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.status
+);
+router.get(
+  '/:deviceId/pairing-history',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.pairingHistory
+);
+router.post(
+  '/:deviceId/transfer-ownership',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  validateBody(transferOwnershipSchema),
+  deviceController.transferOwnership
+);
+router.post(
+  '/:deviceId/revoke',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.revokeAccess
+);
+router.post(
+  '/:deviceId/rotate-credentials',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.rotateCredentials
+);
+router.post(
+  '/:deviceId/cloud/reconcile',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.reconcileCloud
+);
+
+export default router;

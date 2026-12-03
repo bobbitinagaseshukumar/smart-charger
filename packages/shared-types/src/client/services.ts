@@ -1,0 +1,566 @@
+import type {
+  AnalyticsOverviewSummary,
+  ApiResult,
+  AuthSession,
+  AuthUser,
+  AutomationAnalyticsResponse,
+  AutomationStatusSummary,
+  ChangePasswordRequest,
+  ChargingTrendsResponse,
+  CommandExecutionResponse,
+  CreateScheduleRequest,
+  DashboardOverviewResponse,
+  DeviceAnalyticsResponse,
+  DeviceDetailBundle,
+  DeviceFaultDto,
+  DeviceHealthSnapshotDto,
+  ForgotPasswordRequest,
+  HistoryFilterParams,
+  IssueCommandRequest,
+  LoginRequest,
+  ManualOverrideRequest,
+  NotificationPreferences,
+  NotificationsListResponse,
+  PairingClaimIntentRequest,
+  PairingClaimIntentResponse,
+  PairingConfirmRequest,
+  RealtimeDeviceEvent,
+  RegisterRequest,
+  ResetPasswordRequest,
+  SecuritySessionInfo,
+  UpdateProfileRequest,
+  UpdateRuleRequest,
+} from '../api/contracts';
+import type {
+  ChargingHistoryEntry,
+  ChargingRuleConfig,
+  ChargingSchedule,
+  SmartSwitchDevice,
+} from '../domain/charging';
+import { SmartSwitchHttpClient } from './httpClient';
+
+export interface SmartSwitchApiServices {
+  http: SmartSwitchHttpClient;
+  auth: ReturnType<typeof createAuthService>;
+  user: ReturnType<typeof createUserService>;
+  device: ReturnType<typeof createDeviceService>;
+  automation: ReturnType<typeof createAutomationService>;
+  charging: ReturnType<typeof createChargingService>;
+  history: ReturnType<typeof createHistoryService>;
+  notification: ReturnType<typeof createNotificationService>;
+  analytics: ReturnType<typeof createAnalyticsService>;
+  monitoring: ReturnType<typeof createMonitoringService>;
+  websocket: SmartSwitchWebSocketService;
+}
+
+export function createAuthService(
+  http: SmartSwitchHttpClient,
+  supabasePublicConfig?: { url: string; anonKey: string }
+) {
+  return {
+    isSupabaseConfigured: () =>
+      Boolean(supabasePublicConfig?.url && supabasePublicConfig?.anonKey),
+
+    login: (payload: LoginRequest, signal?: AbortSignal): Promise<ApiResult<AuthSession>> =>
+      http.request<AuthSession>('/api/auth/login', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    googleFirebaseLogin: (idToken: string, signal?: AbortSignal): Promise<ApiResult<AuthSession>> =>
+      http.request<AuthSession>('/api/auth/google-firebase', {
+        method: 'POST',
+        body: { idToken },
+        signal,
+        skipAuth: true,
+      }),
+
+    register: (payload: RegisterRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>> =>
+      http.request('/api/auth/register', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    forgotPassword: (payload: ForgotPasswordRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
+      http.request('/api/auth/forgot-password', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    resetPassword: (payload: ResetPasswordRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
+      http.request('/api/auth/reset-password', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    resendVerification: (email: string, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
+      http.request('/api/auth/resend-verification', {
+        method: 'POST',
+        body: { email },
+        signal,
+        skipAuth: true,
+      }),
+
+    logout: (signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request('/api/auth/logout', { method: 'POST', signal }),
+  };
+}
+
+export function createUserService(http: SmartSwitchHttpClient) {
+  return {
+    getProfile: (signal?: AbortSignal): Promise<ApiResult<AuthUser>> =>
+      http.request<AuthUser>('/api/me', { signal }),
+
+    updateProfile: (payload: UpdateProfileRequest, signal?: AbortSignal): Promise<ApiResult<AuthUser>> =>
+      http.request<AuthUser>('/api/me', {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    changePassword: (payload: ChangePasswordRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
+      http.request('/api/me/password', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getSessions: (signal?: AbortSignal): Promise<ApiResult<SecuritySessionInfo[]>> =>
+      http.request<SecuritySessionInfo[]>('/api/me/sessions', { signal }),
+
+    revokeSession: (sessionId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/me/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+  };
+}
+
+export function createDeviceService(http: SmartSwitchHttpClient) {
+  return {
+    getDashboardOverview: (signal?: AbortSignal): Promise<ApiResult<DashboardOverviewResponse>> =>
+      http.request<DashboardOverviewResponse>('/api/dashboard/overview', { signal }),
+
+    listDevices: (signal?: AbortSignal): Promise<ApiResult<SmartSwitchDevice[]>> =>
+      http.request<SmartSwitchDevice[]>('/api/devices', { signal }),
+
+    getDeviceDetail: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<DeviceDetailBundle>> =>
+      http.request<DeviceDetailBundle>(`/api/devices/${encodeURIComponent(deviceId)}`, { signal }),
+
+    renameDevice: (deviceId: string, name: string, signal?: AbortSignal): Promise<ApiResult<SmartSwitchDevice>> =>
+      http.request<SmartSwitchDevice>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'PATCH',
+        body: { name },
+        signal,
+      }),
+
+    removeDevice: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    claimPairingIntent: (payload: PairingClaimIntentRequest, signal?: AbortSignal): Promise<ApiResult<PairingClaimIntentResponse>> =>
+      http.request<PairingClaimIntentResponse>('/api/devices/pairing/claim-intent', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    confirmPairing: (payload: PairingConfirmRequest, signal?: AbortSignal): Promise<ApiResult<SmartSwitchDevice>> =>
+      http.request<SmartSwitchDevice>('/api/devices/pairing/confirm', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+  };
+}
+
+export function createAutomationService(http: SmartSwitchHttpClient) {
+  return {
+    getRule: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> =>
+      http.request<ChargingRuleConfig>(`/api/devices/${encodeURIComponent(deviceId)}/rules`, { signal }),
+
+    getAutomationStatus: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<AutomationStatusSummary>> =>
+      http.request<AutomationStatusSummary>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/status`,
+        { signal }
+      ),
+
+    updateRule: (deviceId: string, payload: UpdateRuleRequest, signal?: AbortSignal): Promise<ApiResult<ChargingRuleConfig>> =>
+      http.request<ChargingRuleConfig>(`/api/devices/${encodeURIComponent(deviceId)}/automation`, {
+        method: 'PUT',
+        body: {
+          charging_mode: payload.mode,
+          start_percentage: payload.startPercent,
+          stop_percentage: payload.stopPercent,
+          duration_minutes: payload.durationMinutes,
+          auto_revert_to_auto: payload.autoRevertToAuto,
+        },
+        signal,
+      }),
+
+    evaluateAutomation: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<unknown>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/automation/evaluate`, {
+        method: 'POST',
+        signal,
+      }),
+
+    setManualOverride: (
+      deviceId: string,
+      payload: ManualOverrideRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<unknown>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/automation/manual-override`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    clearManualOverride: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<unknown>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/automation/manual-override`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    startDuration: (deviceId: string, durationMinutes: number, signal?: AbortSignal): Promise<ApiResult<unknown>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/charging/duration`, {
+        method: 'POST',
+        body: { duration_minutes: durationMinutes },
+        signal,
+      }),
+
+    cancelDuration: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<unknown>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/charging/duration`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    listSchedules: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<ChargingSchedule[]>> =>
+      http.request<ChargingSchedule[]>(`/api/devices/${encodeURIComponent(deviceId)}/schedules`, { signal }),
+
+    createSchedule: (deviceId: string, payload: CreateScheduleRequest, signal?: AbortSignal): Promise<ApiResult<ChargingSchedule>> =>
+      http.request<ChargingSchedule>(`/api/devices/${encodeURIComponent(deviceId)}/schedules`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateSchedule: (
+      deviceId: string,
+      scheduleId: string,
+      payload: Partial<CreateScheduleRequest>,
+      signal?: AbortSignal
+    ): Promise<ApiResult<ChargingSchedule>> =>
+      http.request<ChargingSchedule>(
+        `/api/devices/${encodeURIComponent(deviceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+        { method: 'PATCH', body: payload, signal }
+      ),
+
+    deleteSchedule: (deviceId: string, scheduleId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/schedules/${encodeURIComponent(scheduleId)}`,
+        { method: 'DELETE', signal }
+      ),
+  };
+}
+
+export function createChargingService(http: SmartSwitchHttpClient) {
+  return {
+    issueCommand: (payload: IssueCommandRequest, signal?: AbortSignal): Promise<ApiResult<CommandExecutionResponse>> =>
+      http.request<CommandExecutionResponse>(
+        `/api/devices/${encodeURIComponent(payload.deviceId)}/commands`,
+        { method: 'POST', body: payload, signal }
+      ),
+
+    reportPhoneBattery: (
+      deviceId: string,
+      telemetry: { phoneSocPercent: number; platform: 'ANDROID' | 'IOS'; source: string; recordedAt: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ accepted: boolean }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/telemetry`, {
+        method: 'POST',
+        body: telemetry,
+        signal,
+      }),
+  };
+}
+
+export function createHistoryService(http: SmartSwitchHttpClient) {
+  return {
+    listHistory: (params: HistoryFilterParams, signal?: AbortSignal): Promise<ApiResult<ChargingHistoryEntry[]>> => {
+      const qs = new URLSearchParams({ range: params.range });
+      if (params.deviceId) qs.set('deviceId', params.deviceId);
+      if (params.fromIso) qs.set('from', params.fromIso);
+      if (params.toIso) qs.set('to', params.toIso);
+      return http.request<ChargingHistoryEntry[]>(`/api/history?${qs.toString()}`, { signal });
+    },
+  };
+}
+
+export function createNotificationService(http: SmartSwitchHttpClient) {
+  return {
+    listNotifications: (signal?: AbortSignal): Promise<ApiResult<NotificationsListResponse>> =>
+      http.request<NotificationsListResponse>('/api/notifications', { signal }),
+
+    markRead: (notificationId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+        method: 'PATCH',
+        signal,
+      }),
+
+    markAllRead: (signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request('/api/notifications/read-all', { method: 'PATCH', signal }),
+
+    clearAll: (signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request('/api/notifications', { method: 'DELETE', signal }),
+
+    getPreferences: (signal?: AbortSignal): Promise<ApiResult<NotificationPreferences>> =>
+      http.request<NotificationPreferences>('/api/notification-preferences', { signal }),
+
+    updatePreferences: (prefs: NotificationPreferences | Record<string, unknown>, signal?: AbortSignal): Promise<ApiResult<NotificationPreferences>> =>
+      http.request<NotificationPreferences>('/api/notification-preferences', {
+        method: 'PUT',
+        body: prefs,
+        signal,
+      }),
+
+    registerPushToken: (
+      payload: { token: string; platform: 'android' | 'ios' | 'web'; provider?: 'expo' | 'fcm' | 'apns'; deviceLabel?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ id: string }>> =>
+      http.request('/api/notifications/push-tokens', { method: 'POST', body: payload, signal }),
+
+    revokePushToken: (token?: string, signal?: AbortSignal): Promise<ApiResult<{ revoked: boolean }>> =>
+      http.request('/api/notifications/push-tokens', {
+        method: 'DELETE',
+        body: token ? { token } : undefined,
+        signal,
+      }),
+  };
+}
+
+export function createAnalyticsService(http: SmartSwitchHttpClient) {
+  return {
+    getOverview: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<AnalyticsOverviewSummary>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const q = qs.toString();
+      return http.request<AnalyticsOverviewSummary>(`/api/analytics/overview${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getChargingTrends: (
+      params?: { granularity?: 'daily' | 'weekly' | 'monthly'; deviceId?: string; from?: string; to?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<ChargingTrendsResponse>> => {
+      const qs = new URLSearchParams();
+      if (params?.granularity) qs.set('granularity', params.granularity);
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const q = qs.toString();
+      return http.request<ChargingTrendsResponse>(`/api/analytics/charging-trends${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getAutomation: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<AutomationAnalyticsResponse>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const q = qs.toString();
+      return http.request<AutomationAnalyticsResponse>(`/api/analytics/automation${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getDevices: (params?: { deviceId?: string; from?: string; to?: string }, signal?: AbortSignal): Promise<ApiResult<DeviceAnalyticsResponse>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const q = qs.toString();
+      return http.request<DeviceAnalyticsResponse>(`/api/analytics/devices${q ? `?${q}` : ''}`, { signal });
+    },
+  };
+}
+
+export function createMonitoringService(http: SmartSwitchHttpClient) {
+  return {
+    getDeviceHealth: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<DeviceHealthSnapshotDto>> =>
+      http.request<DeviceHealthSnapshotDto>(`/api/devices/${encodeURIComponent(deviceId)}/health`, { signal }),
+
+    listDeviceFaults: (
+      deviceId: string,
+      params?: { status?: 'ACTIVE' | 'RECOVERED'; severity?: 'info' | 'warning' | 'critical' },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: DeviceFaultDto[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.status) qs.set('status', params.status);
+      if (params?.severity) qs.set('severity', params.severity);
+      const q = qs.toString();
+      return http.request(`/api/devices/${encodeURIComponent(deviceId)}/faults${q ? `?${q}` : ''}`, { signal });
+    },
+  };
+}
+
+export type WebSocketConnectionState =
+  | 'DISCONNECTED'
+  | 'UNCONFIGURED'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'RECONNECTING';
+
+export class SmartSwitchWebSocketService {
+  private readonly wsUrl: string;
+  private socket: WebSocket | null = null;
+  private listeners = new Set<(event: RealtimeDeviceEvent) => void>();
+  private stateListeners = new Set<(state: WebSocketConnectionState) => void>();
+  private currentState: WebSocketConnectionState = 'DISCONNECTED';
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+  private shouldStayConnected = false;
+  private getToken: () => Promise<string | null> | string | null;
+
+  constructor(wsUrl: string, getToken: () => Promise<string | null> | string | null) {
+    this.wsUrl = wsUrl;
+    this.getToken = getToken;
+    if (!wsUrl) {
+      this.currentState = 'UNCONFIGURED';
+    }
+  }
+
+  public getState(): WebSocketConnectionState {
+    return this.currentState;
+  }
+
+  public onEvent(cb: (event: RealtimeDeviceEvent) => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  public onStateChange(cb: (state: WebSocketConnectionState) => void): () => void {
+    this.stateListeners.add(cb);
+    cb(this.currentState);
+    return () => this.stateListeners.delete(cb);
+  }
+
+  private setState(next: WebSocketConnectionState) {
+    this.currentState = next;
+    this.stateListeners.forEach((cb) => cb(next));
+  }
+
+  public async connect(): Promise<void> {
+    if (!this.wsUrl) {
+      this.setState('UNCONFIGURED');
+      return;
+    }
+    this.shouldStayConnected = true;
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) return;
+
+    this.setState(this.reconnectAttempt > 0 ? 'RECONNECTING' : 'CONNECTING');
+    const token = await this.getToken();
+    if (!token) {
+      this.setState('DISCONNECTED');
+      return;
+    }
+
+    try {
+      const separator = this.wsUrl.includes('?') ? '&' : '?';
+      this.socket = new WebSocket(`${this.wsUrl}${separator}token=${encodeURIComponent(token)}`);
+
+      this.socket.onopen = () => {
+        this.reconnectAttempt = 0;
+        this.setState('CONNECTED');
+      };
+
+      this.socket.onmessage = (msg) => {
+        try {
+          const parsed = JSON.parse(String(msg.data)) as RealtimeDeviceEvent;
+          this.listeners.forEach((cb) => cb(parsed));
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      this.socket.onclose = () => {
+        this.socket = null;
+        if (this.shouldStayConnected) {
+          this.scheduleReconnect();
+        } else {
+          this.setState('DISCONNECTED');
+        }
+      };
+
+      this.socket.onerror = () => {
+        this.socket?.close();
+      };
+    } catch {
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectAttempt += 1;
+    const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)));
+    this.setState('RECONNECTING');
+    this.reconnectTimer = setTimeout(() => {
+      if (this.shouldStayConnected) void this.connect();
+    }, delayMs);
+  }
+
+  public disconnect() {
+    this.shouldStayConnected = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.socket?.close();
+    this.socket = null;
+    this.setState(this.wsUrl ? 'DISCONNECTED' : 'UNCONFIGURED');
+  }
+}
+
+export function createSmartSwitchServices(options: {
+  apiBaseUrl: string;
+  wsUrl: string;
+  supabaseUrl?: string;
+  supabaseAnonKey?: string;
+  getAccessToken: () => Promise<string | null> | string | null;
+  onRefreshToken?: () => Promise<string | null>;
+  onUnauthorized?: () => void;
+}): SmartSwitchApiServices {
+  const http = new SmartSwitchHttpClient({
+    baseUrl: options.apiBaseUrl,
+    getAccessToken: options.getAccessToken,
+    onRefreshToken: options.onRefreshToken,
+    onUnauthorized: options.onUnauthorized,
+  });
+
+  return {
+    http,
+    auth: createAuthService(
+      http,
+      options.supabaseUrl && options.supabaseAnonKey
+        ? { url: options.supabaseUrl, anonKey: options.supabaseAnonKey }
+        : undefined
+    ),
+    user: createUserService(http),
+    device: createDeviceService(http),
+    automation: createAutomationService(http),
+    charging: createChargingService(http),
+    history: createHistoryService(http),
+    notification: createNotificationService(http),
+    analytics: createAnalyticsService(http),
+    monitoring: createMonitoringService(http),
+    websocket: new SmartSwitchWebSocketService(options.wsUrl, options.getAccessToken),
+  };
+}

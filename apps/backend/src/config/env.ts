@@ -1,0 +1,48 @@
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config();
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  SUPABASE_URL: z.string().default(''),
+  SUPABASE_ANON_KEY: z.string().default(''),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().default(''),
+  DATABASE_URL: z.string().default(''),
+  PG_SSL_REJECT_UNAUTHORIZED: z.enum(['true', 'false']).default('false'),
+  CORS_ALLOWED_ORIGINS: z
+    .string()
+    .default('https://smart-charger.vercel.app,http://localhost:5173'),
+  DEVICE_COMMAND_HMAC_SECRET: z.string().default(''),
+  MQTT_BROKER_URL: z.string().default(''),
+  MQTT_USERNAME: z.string().default(''),
+  MQTT_PASSWORD: z.string().default(''),
+  MQTT_CLIENT_ID_PREFIX: z.string().default('smart-switch-backend'),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(200),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+  EXPO_PUSH_ENABLED: z.enum(['true', 'false']).default('false'),
+  EXPO_ACCESS_TOKEN: z.string().default(''),
+  FIREBASE_PROJECT_ID: z.string().default(''),
+  BREVO_API_KEY: z.string().default(''),
+  BREVO_SENDER_EMAIL: z.string().default(''),
+  BREVO_SENDER_NAME: z.string().default('SMART SWITCH'),
+  EMAIL_ALERT_WEBHOOK_URL: z.string().default(''),
+  TELEMETRY_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(90),
+});
+
+export type BackendEnv = z.infer<typeof envSchema>;
+
+let cachedEnv: BackendEnv | null = null;
+
+export function getEnv(): BackendEnv {
+  if (!cachedEnv) {
+    cachedEnv = envSchema.parse(process.env);
+  }
+  return cachedEnv;
+}
+
+export function resetEnvCacheForTests() {
+  cachedEnv = null;
+}

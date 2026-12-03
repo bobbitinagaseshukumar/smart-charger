@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "Running pre-commit secret guard..."
+node scripts/check-secrets.mjs --staged
+exit $?
