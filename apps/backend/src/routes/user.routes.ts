@@ -60,6 +60,7 @@ router.patch(
   validateBody(updateAccountPreferencesSchema),
   userController.updatePreferences
 );
+router.get('/me/export', authenticateUser, sensitiveAccountRateLimiter, userController.exportMyData);
 router.post(
   '/me/delete-account',
   authenticateUser,
@@ -67,6 +68,12 @@ router.post(
   validateBody(deleteAccountSchema),
   userController.deleteMe
 );
-router.delete('/me', authenticateUser, sensitiveAccountRateLimiter, userController.deleteMe);
+router.delete(
+  '/me',
+  authenticateUser,
+  sensitiveAccountRateLimiter,
+  validateBody(deleteAccountSchema),
+  userController.deleteMe
+);
 
 export default router;

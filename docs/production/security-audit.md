@@ -1,25 +1,42 @@
-# SMART SWITCH Security Audit Report
+# SMART SWITCH Security Audit & Hardening Report (Prompt 22)
 
-## 1. Implemented Security Controls
+## 1. Vulnerabilities Discovered & Fixed
 
-| Control Area | Implementation | Status |
+| Severity | Finding | Remediation Implemented | Verification Evidence |
+|---|---|---|---|
+| **Critical** | `DELETE /api/me` skipped reauthentication & `"DELETE"` confirmation whenever `req.body` was empty | Enforced `validateBody(deleteAccountSchema)` on `DELETE /api/me` and made confirmation + password/OAuth-email reauthentication unconditional in `userService.deleteAccount` | Unit test (`security-hardening-audit.test.ts`), live Supabase HTTP `DELETE /api/me` test (`400`) |
+| **High** | Client PostgREST `UPDATE` could attempt to spoof hardware/firmware fields (`ota_supported`, `firmware_version`, `owner_id`) on owned `devices` rows | Added PostgreSQL `BEFORE UPDATE` trigger `trg_guard_device_hardware_columns` + `trg_guard_profile_sensitive_columns` (`040_security_hardening_grants.sql` + `041_fix_device_hardware_column_guard.sql` using `current_setting('role', true)`) and `REVOKE ALL` on internal tables | Live Supabase PostgREST verification (`live-verify-p22-security.mjs` confirmed trigger rejection & `REVOKE ALL`) |
+| **High** | `/ws/device` handshake check missed actual schema `device_status` values `'disabled'` and `'decommissioned'` | Updated `deviceAuthService.authenticateHandshake` to explicitly reject `'disabled'`, `'decommissioned'`, `'unclaimed'`, `'OWNERSHIP_REVOKED'`, and `'SUSPENDED'` | Unit/WebSocket test (`security-hardening-audit.test.ts` rejected `disabled` device with valid HMAC) |
+| **High** | `/ws/client` transmitted bearer JWTs in `?token=` query string and lacked Origin checks, suspension checks, per-user socket limits, and JWT expiry disconnect timers | Added first-frame `{ type: 'AUTH', token }` authentication in `SmartSwitchWebSocketService` & `SmartSwitchWebSocketGateway`, `CORS_ALLOWED_ORIGINS` Origin checks, `account_status` checks, JWT `exp` close timer, 10-socket user cap, and `/ws/device` 60 msg/10s rate limit | WebSocket tests in `security-hardening-audit.test.ts` & `api-security.test.ts` |
+| **High** | Pairing endpoints `/pairing/claim-intent` & `/pairing/confirm` lacked `validateBody` Zod validation, and device claim `UPDATE` lacked atomic `owner_id IS NULL` filter | Added `pairingClaimIntentSchema` & `pairingConfirmSchema` in `device.schema.ts`/`device.routes.ts` and `.is('owner_id', null)` on `registerDevice` | `security-hardening-audit.test.ts` (`400`) & `devices.test.ts` (`201`) |
+| **High** | Production signing fallbacks could silently use dev placeholder keys if HMAC/OTP secrets were missing; `render.yaml` set `PG_SSL_REJECT_UNAUTHORIZED: "false"` | Production fail-closed checks (`503`) added to `device-command-delivery.service.ts` and `password-reset.service.ts`; `render.yaml` updated to `PG_SSL_REJECT_UNAUTHORIZED: "true"` and declared Ed25519 firmware signing keys | Typecheck, build & code audit |
+| **High** | Web static Vercel hosting (`apps/web/vercel.json`) lacked HTTP security headers (`CSP`, `HSTS`, `XFO`, `XCTO`, `Referrer-Policy`, `Permissions-Policy`) | Configured strict response headers across `/(.*)` in `apps/web/vercel.json` | Vite build & config audit |
+| **High** | Mobile BLE nonce helper (`createRandomNonceHex`) degraded to predictable `Math.random()` when `crypto.getRandomValues` was absent | Removed `Math.random()` fallback; fails closed (`CSPRNG_UNAVAILABLE`) unless `globalThis.crypto.getRandomValues` is present | `mobile.test.ts` (`CSPRNG_UNAVAILABLE` assertion) |
+| **High** | Missing user personal data export (`GET /api/me/export`) & incomplete privacy/backup documentation | Implemented `GET /api/me/export` (audit-logged `DATA_EXPORTED`, internal credentials excluded), Web/Mobile export buttons, expanded `PrivacyPage`, and created `docs/production/backup-and-recovery.md` | `security-hardening-audit.test.ts`, live Supabase `GET /api/me/export` (`200`), and `web.test.tsx` |
+| **Medium** | Log redaction omitted `otp`, `otpCode`, `resetToken`, `deviceProof`, `signatureEd25519`, `binaryBase64`, `cookie`, and `x-brevo-webhook-token` | Expanded Pino `redact.paths` in `logger.ts` and stripped URL query strings from `requestLogger.ts` | Observed `[REDACTED]` in backend test HTTP logs |
+
+---
+
+## 2. Unresolved Findings & Remaining Risks (Honest Classification)
+
+| Severity | Remaining Risk / Dependency | Mitigation / Required Owner Action |
 |---|---|---|
-| User Auth & JWT | Supabase Auth JWT validation per request (`authenticateUser`) and `/ws/client` | Verified (Mocked Auth/JWT tests) |
-| Row Level Security (RLS) | Enabled on all user/device tables across `017_rls_policies.sql`, `019`, `020`, `022` | Verified (SQL syntax check) |
-| Ownership & Lifecycle | `requireDeviceOwnership` middleware + ownership transfer + revocation (`OWNERSHIP_REVOKED`) | Verified (`tests/devices.test.ts`, `onboarding-ownership.test.ts`) |
-| QR Pairing Safety | Rejects `wifi_password`/`psk` inside QR payloads (`parsePairingQrPayload`); hashes claim codes (`SHA-256`) | Verified (`mobile.test.ts`, `devices.test.ts`) |
-| Device Cloud Auth | `/ws/device` HMAC-SHA256 using `device_internal_credentials.device_auth_hash`, constant-time compare, 5-min replay window | Verified (`device-auth.test.ts`) |
-| Wi-Fi Secret Hygiene | PSK transmitted solely over BLE characteristic; transient password buffer cleared; never stored in Supabase or logs | Verified (`deviceOnboarding.test.ts`, `wifiProvisioning.test.ts`) |
-| Replay & Duplicate Protection | `command_identifier` uniqueness, MQTT 5-min dedup window, Notification `idempotency_key`, `telemetry` clock-skew bounds | Verified across module tests |
-| HTTP Security & Rate Limiting | `helmet()`, strict `CORS_ALLOWED_ORIGINS` check, 64KB JSON body limit, global & auth/command rate limiters | Verified (`tests/api-security.test.ts`, `e2e-integration.test.ts`) |
-| Secret Management | `.gitignore` ignores `.env` & `.env.*` (`!.env.example`); zero production secrets committed | Verified |
+| **High** | **Transitive Production Dependency Advisories (`npm audit --omit=dev`):** Observed `30 vulnerabilities (19 moderate, 10 high, 1 critical)` driven primarily by `@xmldom/xmldom` (`@expo/plist`), `tar` (`@expo/cli`), `@grpc/grpc-js` (`firebase`), and `zod < 4.6.6` (`GHSA-mrhx-c7xc-m3w5`) | Do not run `npm audit fix --force` blindly (forces Expo SDK major breaking jump). Runtime HTTP inputs mitigate `zod` via `express.json({ limit: '64kb' })` and explicit array bounds. Upgrade Expo SDK & Firebase cleanly before native App Store/Play Store release. |
+| **High** | **No Embedded C/C++ Controller Binary in Repo:** Hardware safety protections, local watchdog timers, Ed25519 signature checks, dual-partition OTA rollback, and BLE encrypted bonding depend on flashing physical ESP32/nRF52 firmware built outside this TypeScript/SQL repo | Cloud software never fabricates relay/OTA confirmations (`ota_supported=false` enforced until hardware reports verified capabilities). Embedded MCU firmware must implement independent hardware overcurrent/thermal cutoff before field deployment. |
+| **Medium** | **Web Client Token Persistence:** Web "Remember Me" stores Supabase refresh tokens in browser `localStorage` (`sessionStorage` otherwise), making long-lived refresh tokens readable if an XSS flaw ever occurred | Mitigated via strict React escaping (zero `dangerouslySetInnerHTML`), strict CSP headers in `vercel.json`, short access-token TTLs, and session revocation controls. Migrating web auth to `HttpOnly; Secure; SameSite=Lax` BFF cookies requires server cookie session proxy. |
+| **Medium** | **Supabase Pooler CA Verification on Render:** Enabling `PG_SSL_REJECT_UNAUTHORIZED="true"` in `render.yaml` requires trusting Supabase's SSL root CA or using SSL mode compatible with Node's CA store | Verify Render runtime DB `/api/health` (`postgresPool: "connected"`) after deploying; if using a Supabase pooler chain requiring custom CA, configure `NODE_EXTRA_CA_CERTS` with the official Supabase root certificate rather than setting `"false"`. |
+| **Medium** | **Automated Backup Verification:** Application repository scripts do not manage cloud backup snapshots or PITR scheduling | Operator must enable and test Supabase Daily Backups / PITR and `pg_dump` restoration per `docs/production/backup-and-recovery.md`. |
+| **Low** | **Device Hardware Attestation & Rooted/Jailbroken Clients:** `expo-secure-store` protects mobile tokens via Android Keystore / iOS Keychain on standard devices, but rooted/jailbroken devices or physically tampered chargers cannot be guaranteed secure by software alone | Never market rooted/jailbroken devices as protected; monitor suspicious activity via `/admin/audit-logs` and revoke compromised sessions/devices rapidly. |
 
-## 2. Dependency Vulnerability Audit (`npm audit`)
+---
 
-Observed output on `npm audit --json`:
-- **Total across all workspaces (including Expo dev/CLI build tools):** `29` (`moderate: 20`, `high: 6`, `critical: 3`)
-- **Primary Drivers in `npm audit --omit=dev`:** `@xmldom/xmldom` (high via `@expo/plist`), `ajv` (moderate via `expo-dev-launcher`), `tar` (critical via `@expo/cli` build tooling), `glob` (moderate via `@expo/cli`), and `zod < 4.6.6` (high — `GHSA-mrhx-c7xc-m3w5`: memory exhaustion on oversized arrays).
-- **Mitigations & Remediation Status:**
-  - Do not blindly run `npm audit fix --force` (which forces an incompatible major Expo 58 jump).
-  - `zod` DoS vector is mitigated at HTTP edge by `express.json({ limit: '64kb' })` in `apps/backend/src/app.ts` and strict array length bounds on backend schemas.
-  - Expo `@xmldom/xmldom` / `tar` advisories live in build-time CLI packaging tools, not runtime backend/mobile handlers, and should be patched during scheduled minor Expo/dependency upgrades before App Store/Play Store binary submission.
+## 3. Verified Security Checks & Coverage
+
+- **Static Secret Scanning:** `npm run check:secrets` (`477` files), `.githooks/pre-commit`, and `.githooks/pre-push` passed with zero secrets in tracked code/env examples.
+- **Monorepo Typechecks & Builds:** `npm run typecheck`, `npm run build` (backend `tsc`), and `npm run build:web` (`tsc -b && vite build`, `1671` modules) exited `0`.
+- **Automated Test Suites (`npm run test`):**
+  - Backend: `35` test files passed (`126` tests passed), covering unauthorized API rejections, user-to-user IDOR blocking, SQLi/UUID validation, OTP hashing/lockout/replay, session revocation, RBAC & privilege escalation prevention, `/api/me/export` isolation, `DELETE /api/me` reauth guard, WebSocket first-frame auth & Origin/suspended/disabled-device rejection, HMAC device gateway/command replay protection, and logger redaction (`security-hardening-audit.test.ts`, `api-security.test.ts`, `admin-portal-security.test.ts`, `password-reset-otp.test.ts`, `firmware-ota-system.test.ts`, `devices.test.ts`, `onboarding-ownership.test.ts`, `account-profile-management.test.ts`).
+  - Mobile: `7` test files passed (`24` tests passed), verifying fail-closed WebCrypto CSPRNG BLE nonces (`CSPRNG_UNAVAILABLE`), HMAC packet signing, QR Wi-Fi password rejection, and offline BLE provisioning safety.
+  - Web: `1` test file passed (`18` tests passed), verifying route protection (`RequireAuth`, `RequireAdmin`), XSS-safe component rendering, `DeviceFirmwarePage` safety blocks, and `PrivacyPage` disclosures.
+- **Live Supabase Security Verification (`live-verify-p22-security.mjs`):**
+  - Verified against live PostgreSQL, Supabase Auth, and HTTP backend: cross-user RLS blocking on `devices`, `REVOKE ALL` enforcement on `device_internal_credentials`/`admin_roles`/`password_reset_challenges`, PostgreSQL trigger blocking on `devices.ota_supported`/`firmware_version` and `profiles.account_status`, HTTP `403` IDOR block, HTTP `400` unconfirmed `DELETE /api/me` block, and HTTP `200` `GET /api/me/export` without credential exposure.

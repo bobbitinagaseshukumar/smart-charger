@@ -42,6 +42,7 @@ import {
   SmartSwitchHttpClient,
 } from '@smart-switch/shared-types';
 import { BleFirmwareTransferService } from '../modules/ble/services/ble-firmware.service';
+import { createRandomNonceHex } from '../modules/ble/security/secure-message.service';
 import { batteryService } from '../services/batteryService';
 import { bluetoothService } from '../services/bluetoothService';
 import { pushRegistrationService } from '../services/pushRegistrationService';
@@ -186,5 +187,18 @@ describe('SMART SWITCH Mobile Services', () => {
     const fwSvc = createFirmwareService(client);
     const checkRes = await fwSvc.checkDeviceUpdate('dev-1');
     expect(checkRes.ok).toBe(false);
+  });
+
+  it('requires WebCrypto CSPRNG for BLE nonces (fails closed rather than degrading to Math.random)', () => {
+    const origCrypto = globalThis.crypto;
+    try {
+      const validNonce = createRandomNonceHex(12);
+      expect(validNonce).toHaveLength(24);
+
+      Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+      expect(() => createRandomNonceHex(12)).toThrow(/CSPRNG_UNAVAILABLE/i);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });
+    }
   });
 });

@@ -538,7 +538,9 @@ export const AccountSecurityPage: React.FC = () => {
   const [sessionMsg, setSessionMsg] = useState<string | null>(null);
   const [confirmSignOutAllOpen, setConfirmSignOutAllOpen] = useState(false);
 
-  // Account deletion state
+  // Data export & Account deletion state
+  const [exportingData, setExportingData] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteEmailConfirm, setDeleteEmailConfirm] = useState('');
@@ -982,6 +984,49 @@ export const AccountSecurityPage: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Personal Data Export & Privacy */}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h2 className="card-title" style={{ marginBottom: 4 }}>Privacy &amp; Personal Data Export</h2>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 720, margin: 0 }}>
+              Download a structured JSON copy of your profile, notification preferences, registered hardware metadata, charging sessions, support tickets, notifications, and security activity. Home Wi-Fi passwords and internal device secrets are never stored in cloud exports.{' '}
+              <Link to="/privacy">Read Privacy &amp; Data Protection Policy</Link>
+            </p>
+          </div>
+          <AppButton
+            variant="outline"
+            loading={exportingData}
+            disabled={exportingData}
+            onClick={async () => {
+              setExportingData(true);
+              setExportNotice(null);
+              const res = await webServices.user.exportPersonalData();
+              setExportingData(false);
+              if (!res.ok) {
+                setExportNotice(res.error.message || 'Unable to export personal data.');
+                return;
+              }
+              try {
+                const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `smart-switch-personal-data-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                setExportNotice(`Personal data exported cleanly (${res.data.devices.length} devices, ${res.data.chargingSessions.length} sessions).`);
+              } catch {
+                setExportNotice('Export generated. Browser download could not be triggered in this environment.');
+              }
+            }}
+          >
+            Download Personal Data (JSON)
+          </AppButton>
+        </div>
+        {exportNotice && <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '10px 0 0' }}>{exportNotice}</p>}
       </div>
 
       {/* Delete Account Workflow */}

@@ -207,6 +207,23 @@ export interface DeleteAccountResponse {
   message: string;
 }
 
+export interface PersonalDataExportResponse {
+  exportedAt: string;
+  privacyDisclosures: {
+    wifiPasswordsStoredInCloud: boolean;
+    internalDeviceCredentialsIncluded: boolean;
+    securityAuditRetentionPolicy: string;
+  };
+  profile: AuthUser;
+  notificationPreferences: NotificationPreferences | null;
+  devices: Array<Record<string, unknown>>;
+  chargingSessions: Array<Record<string, unknown>>;
+  supportTickets: Array<Record<string, unknown>>;
+  notifications: Array<Record<string, unknown>>;
+  authSessions: Array<Record<string, unknown>>;
+  securityAuditActivity: Array<Record<string, unknown>>;
+}
+
 export interface ChangePasswordRequest {
   currentPassword: string;
   newPassword: string;

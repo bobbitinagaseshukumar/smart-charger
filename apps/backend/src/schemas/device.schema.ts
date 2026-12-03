@@ -82,3 +82,37 @@ export const transferOwnershipSchema = z.object({
   target_owner_email: z.string().trim().email('Valid recipient email address is required.'),
   device_proof: z.string().trim().min(16, 'Hardware authorization proof is required.'),
 });
+
+export const pairingClaimIntentSchema = z
+  .object({
+    qrRawPayload: z.string().trim().min(4).max(1024).optional(),
+    publicDeviceId: z
+      .string()
+      .trim()
+      .regex(/^sw_[a-zA-Z0-9_-]{4,64}$/, 'Device identifier must match sw_<id>.')
+      .optional(),
+    claimCode: z.string().trim().min(8).max(128).optional(),
+  })
+  .refine((d) => Boolean(d.qrRawPayload || (d.publicDeviceId && d.claimCode)), {
+    message: 'Provide either qrRawPayload or both publicDeviceId and claimCode.',
+  });
+
+export const pairingConfirmSchema = z
+  .object({
+    publicDeviceId: z
+      .string()
+      .trim()
+      .regex(/^sw_[a-zA-Z0-9_-]{4,64}$/)
+      .optional(),
+    device_identifier: z
+      .string()
+      .trim()
+      .regex(/^sw_[a-zA-Z0-9_-]{4,64}$/)
+      .optional(),
+    deviceName: z.string().trim().min(1).max(80).optional(),
+    claimCode: z.string().trim().min(4).max(128).optional(),
+    pairingToken: z.string().trim().min(4).max(256).optional(),
+  })
+  .refine((d) => Boolean((d.publicDeviceId || d.device_identifier) && (d.claimCode || d.pairingToken)), {
+    message: 'Device identifier and claim verification token are required.',
+  });

@@ -13,6 +13,6 @@ export function attachRequestId(req: Request, res: Response, next: NextFunction)
 export const requestLogger = pinoHttp({
   logger,
   genReqId: (req) => (req as Request).requestId || crypto.randomUUID(),
-  customSuccessMessage: (req, res) => `${req.method} ${req.url} -> ${res.statusCode}`,
-  customErrorMessage: (req, res) => `${req.method} ${req.url} -> ${res.statusCode}`,
+  customSuccessMessage: (req, res) => `${req.method} ${String(req.url ?? '').split('?')[0]} -> ${res.statusCode}`,
+  customErrorMessage: (req, res) => `${req.method} ${String(req.url ?? '').split('?')[0]} -> ${res.statusCode}`,
 });

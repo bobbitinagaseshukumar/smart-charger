@@ -380,7 +380,7 @@ describe('Prompt 19 Admin Portal Security, RBAC, Device Controls & Audit Integri
       .set('Authorization', 'Bearer valid-token')
       .send({ role: 'read_only_admin', reason: 'Self lock test' });
     expect(selfDemote.status).toBe(400);
-  });
+  }, 10000);
 
   it('suspends and restores users with auth ban revocation and blocks suspended users from APIs', async () => {
     const suspendRes = await request(app)

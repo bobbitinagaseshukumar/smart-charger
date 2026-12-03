@@ -304,6 +304,8 @@ export const DeleteAccountScreen: React.FC = () => {
   const [confirmEmail, setConfirmEmail] = useState('');
   const [confirmationText, setConfirmationText] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportInfo, setExportInfo] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const requiresPassword = (user?.authProviders ?? ['email']).includes('email');
@@ -314,6 +316,38 @@ export const DeleteAccountScreen: React.FC = () => {
       contentContainerStyle={{ padding: spacing.lg }}
       keyboardShouldPersistTaps="handled"
     >
+      <AppCard>
+        <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary, marginBottom: 6 }}>
+          Privacy &amp; Personal Data Export
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textSecondary, lineHeight: 18, marginBottom: 12 }}>
+          Request an authenticated copy of your SMART SWITCH account profile, devices, charging sessions, notifications, and support records. Wi-Fi passwords are never stored in the cloud.
+        </Text>
+        {exportInfo && (
+          <Text style={{ fontSize: 12, color: palette.success, marginBottom: 10 }}>{exportInfo}</Text>
+        )}
+        <AppButton
+          title="Export Personal Data Summary"
+          variant="outline"
+          loading={exporting}
+          disabled={exporting}
+          onPress={async () => {
+            if (exporting) return;
+            setExporting(true);
+            setExportInfo(null);
+            const res = await mobileServices.user.exportPersonalData();
+            setExporting(false);
+            if (res.ok) {
+              setExportInfo(
+                `Export verified at ${res.data.exportedAt}: ${res.data.devices.length} devices, ${res.data.chargingSessions.length} charging sessions, ${res.data.supportTickets.length} support tickets.`
+              );
+            } else {
+              setErrMsg(res.error.message);
+            }
+          }}
+        />
+      </AppCard>
+
       <AppCard>
         <Text style={{ fontSize: 18, fontWeight: '800', color: palette.danger, marginBottom: 8 }}>
           Delete SMART SWITCH Account

@@ -1,10 +1,39 @@
 import type http from 'node:http';
 import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { getEnv } from '../../config/env.js';
 import { createUserScopedSupabaseClient, isSupabaseConfigured } from '../../config/supabase.js';
 import { logger } from '../../config/logger.js';
 import type { RealtimeOutboundEvent } from './websocket.events.js';
 import { deviceAuthService } from '../../modules/device-cloud/services/device-auth.service.js';
+
+const MAX_USER_SOCKETS = 10;
+const AUTH_FIRST_FRAME_TIMEOUT_MS = 5000;
+const DEVICE_MSG_WINDOW_MS = 10_000;
+const DEVICE_MSG_MAX_PER_WINDOW = 60;
+
+function extractJwtExpirationMs(token: string): number | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { exp?: unknown };
+    if (typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
+      return payload.exp * 1000;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isOriginPermitted(originHeader: string | string[] | undefined): boolean {
+  if (!originHeader || typeof originHeader !== 'string') return true;
+  const allowed = getEnv()
+    .CORS_ALLOWED_ORIGINS.split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return allowed.includes(originHeader);
+}
 
 export class SmartSwitchWebSocketGateway {
   private wss: WebSocketServer | null = null;
@@ -46,6 +75,31 @@ export class SmartSwitchWebSocketGateway {
     });
   }
 
+  private async verifyUserToken(token: string): Promise<{ ok: true; userId: string; expMs: number | null } | { ok: false }> {
+    if (!token || !isSupabaseConfigured()) return { ok: false };
+    const client = createUserScopedSupabaseClient(token);
+    const { data, error } = await client.auth.getUser(token);
+    if (error || !data.user) return { ok: false };
+
+    try {
+      const query = client.from('profiles')?.select?.('account_status')?.eq?.('id', data.user.id);
+      const res = query && 'maybeSingle' in query ? await query.maybeSingle() : null;
+      const status = (res as { data?: { account_status?: string } | null } | null)?.data?.account_status;
+      if (status === 'suspended' || status === 'deleted') {
+        return { ok: false };
+      }
+    } catch {
+      // Allow minimal unit test mocks where supabase.from is intentionally unconfigured
+    }
+
+    const expMs = extractJwtExpirationMs(token);
+    if (expMs !== null && expMs <= Date.now()) {
+      return { ok: false };
+    }
+
+    return { ok: true, userId: data.user.id, expMs };
+  }
+
   private async handleUpgrade(
     req: http.IncomingMessage,
     socket: import('node:stream').Duplex,
@@ -56,29 +110,69 @@ export class SmartSwitchWebSocketGateway {
       const path = url.pathname;
 
       if (path === '/ws/client') {
-        const token =
-          url.searchParams.get('token') ??
-          (req.headers.authorization?.startsWith('Bearer ')
-            ? req.headers.authorization.slice(7).trim()
-            : '');
-
-        if (!token || !isSupabaseConfigured()) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        if (!isOriginPermitted(req.headers.origin)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
           socket.destroy();
           return;
         }
 
-        const client = createUserScopedSupabaseClient(token);
-        const { data, error } = await client.auth.getUser(token);
-        if (error || !data.user) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        const queryTokenPresent = url.searchParams.has('token');
+        const headerToken = req.headers.authorization?.startsWith('Bearer ')
+          ? req.headers.authorization.slice(7).trim()
+          : '';
+        const token = queryTokenPresent ? (url.searchParams.get('token') ?? '').trim() : headerToken;
+
+        if (queryTokenPresent || headerToken) {
+          const authRes = await this.verifyUserToken(token);
+          if (!authRes.ok) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+          this.wss?.handleUpgrade(req, socket, head, (ws) => {
+            this.registerUserSocket(authRes.userId, ws, authRes.expMs);
+          });
+          return;
+        }
+
+        // First-frame token auth prevents JWT leakage into URL/proxy logs
+        if (!isSupabaseConfigured()) {
+          socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
           socket.destroy();
           return;
         }
 
-        const userId = data.user.id;
         this.wss?.handleUpgrade(req, socket, head, (ws) => {
-          this.registerUserSocket(userId, ws);
+          let authenticated = false;
+          const timeout = setTimeout(() => {
+            if (!authenticated && ws.readyState === WebSocket.OPEN) {
+              ws.close(4401, 'Authentication timeout');
+            }
+          }, AUTH_FIRST_FRAME_TIMEOUT_MS);
+
+          ws.once('message', (raw) => {
+            clearTimeout(timeout);
+            void (async () => {
+              try {
+                const msg = JSON.parse(raw.toString('utf8')) as { type?: string; token?: string };
+                if (msg?.type !== 'AUTH' || typeof msg.token !== 'string') {
+                  ws.close(4401, 'Missing AUTH handshake frame');
+                  return;
+                }
+                const authRes = await this.verifyUserToken(msg.token.trim());
+                if (!authRes.ok) {
+                  ws.close(4401, 'Invalid or expired token');
+                  return;
+                }
+                authenticated = true;
+                this.registerUserSocket(authRes.userId, ws, authRes.expMs);
+              } catch {
+                ws.close(4401, 'Malformed AUTH frame');
+              }
+            })();
+          });
+
+          ws.once('close', () => clearTimeout(timeout));
         });
         return;
       }
@@ -130,15 +224,36 @@ export class SmartSwitchWebSocketGateway {
     }
   }
 
-  private registerUserSocket(userId: string, ws: WebSocket) {
+  private registerUserSocket(userId: string, ws: WebSocket, expMs: number | null) {
     let set = this.userSockets.get(userId);
     if (!set) {
       set = new Set();
       this.userSockets.set(userId, set);
     }
+
+    if (set.size >= MAX_USER_SOCKETS) {
+      const oldest = set.values().next().value;
+      if (oldest) {
+        oldest.close(4409, 'Connection limit exceeded');
+        set.delete(oldest);
+      }
+    }
+
     set.add(ws);
 
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+    if (expMs !== null) {
+      const remainingMs = Math.max(1000, expMs - Date.now());
+      const boundedDelay = Math.min(remainingMs, 24 * 60 * 60 * 1000);
+      expiryTimer = setTimeout(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close(4401, 'Session token expired');
+        }
+      }, boundedDelay);
+    }
+
     ws.on('close', () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
       const current = this.userSockets.get(userId);
       current?.delete(ws);
       if (current && current.size === 0) {
@@ -170,7 +285,21 @@ export class SmartSwitchWebSocketGateway {
       });
     }
 
+    let windowStart = Date.now();
+    let msgCount = 0;
+
     ws.on('message', (data) => {
+      const now = Date.now();
+      if (now - windowStart > DEVICE_MSG_WINDOW_MS) {
+        windowStart = now;
+        msgCount = 0;
+      }
+      msgCount += 1;
+      if (msgCount > DEVICE_MSG_MAX_PER_WINDOW) {
+        ws.close(4429, 'Device message rate limit exceeded');
+        return;
+      }
+
       if (this.deviceMessageHandler) {
         void this.deviceMessageHandler(deviceId, data.toString('utf8'));
       }

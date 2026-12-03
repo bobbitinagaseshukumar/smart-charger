@@ -37,6 +37,7 @@ import type {
   DashboardOverviewResponse,
   DeleteAccountRequest,
   DeleteAccountResponse,
+  PersonalDataExportResponse,
   DeviceActivityEntry,
   DeviceAnalyticsResponse,
   DeviceCommandEntry,
@@ -325,6 +326,9 @@ export function createUserService(http: SmartSwitchHttpClient) {
         body: payload,
         signal,
       }),
+
+    exportPersonalData: (signal?: AbortSignal): Promise<ApiResult<PersonalDataExportResponse>> =>
+      http.request<PersonalDataExportResponse>('/api/me/export', { signal }),
 
     deleteAccount: (
       payload: DeleteAccountRequest,
@@ -1138,10 +1142,11 @@ export class SmartSwitchWebSocketService {
     }
 
     try {
-      const separator = this.wsUrl.includes('?') ? '&' : '?';
-      this.socket = new WebSocket(`${this.wsUrl}${separator}token=${encodeURIComponent(token)}`);
+      const cleanUrl = this.wsUrl.split('?')[0];
+      this.socket = new WebSocket(cleanUrl);
 
       this.socket.onopen = () => {
+        this.socket?.send(JSON.stringify({ type: 'AUTH', token }));
         this.reconnectAttempt = 0;
         this.setState('CONNECTED');
       };

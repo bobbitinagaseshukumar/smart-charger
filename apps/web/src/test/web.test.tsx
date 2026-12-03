@@ -522,4 +522,12 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByText(/Update Blocked \/ Preconditions Unmet/i)).toBeInTheDocument();
     expect(screen.getByText(/ota_supported=false/i)).toBeInTheDocument();
   });
+
+  it('renders honest Privacy & Data Protection disclosures and links personal data export', () => {
+    cleanup();
+    renderAt('/privacy');
+    expect(screen.getByRole('heading', { name: /Privacy & Data Protection Policy/i })).toBeInTheDocument();
+    expect(screen.getByText(/Home Wi-Fi Credentials/i)).toBeInTheDocument();
+    expect(screen.getByText(/GET \/api\/me\/export/i)).toBeInTheDocument();
+  });
 });

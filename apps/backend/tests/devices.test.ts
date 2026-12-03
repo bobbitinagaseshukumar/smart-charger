@@ -56,8 +56,8 @@ describe('Devices, Ownership & Pairing Expiration', () => {
               }),
             }),
           }),
-          update: () => ({
-            eq: () => ({
+          update: () => {
+            const selectChain = {
               select: () => ({
                 single: async () => ({
                   data: {
@@ -70,8 +70,14 @@ describe('Devices, Ownership & Pairing Expiration', () => {
                   error: null,
                 }),
               }),
-            }),
-          }),
+            };
+            return {
+              eq: () => ({
+                ...selectChain,
+                is: () => selectChain,
+              }),
+            };
+          },
         };
       }
       if (table === 'device_internal_credentials') {

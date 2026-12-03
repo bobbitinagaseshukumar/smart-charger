@@ -810,9 +810,88 @@ export const userService = {
     return this.getPreferences(auth);
   },
 
+  async exportPersonalData(auth: AuthenticatedUserContext) {
+    const [
+      profileRes,
+      devicesRes,
+      prefsRes,
+      sessionsRes,
+      ticketsRes,
+      notificationsRes,
+      chargingRes,
+      auditRes,
+    ] = await Promise.all([
+      auth.supabase.from('profiles').select(PROFILE_SELECT_COLS).eq('id', auth.userId).single(),
+      auth.supabase
+        .from('devices')
+        .select('id, device_identifier, device_name, device_model, hardware_revision, firmware_version, device_status, connection_type, registered_at')
+        .eq('owner_id', auth.userId)
+        .is('deleted_at', null),
+      moduleNotificationService.getPreferences(auth).catch(() => null),
+      auth.supabase
+        .from('user_auth_sessions')
+        .select('id, device_type, browser_or_platform, login_method, last_active_at, created_at, revoked_at')
+        .eq('user_id', auth.userId)
+        .order('last_active_at', { ascending: false })
+        .limit(50),
+      auth.supabase
+        .from('support_tickets')
+        .select('id, ticket_number, subject, category, priority, status, created_at, updated_at')
+        .eq('user_id', auth.userId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      auth.supabase
+        .from('notifications')
+        .select('id, title, body, category, notification_type, severity, is_read, created_at')
+        .eq('user_id', auth.userId)
+        .order('created_at', { ascending: false })
+        .limit(200),
+      auth.supabase
+        .from('charging_sessions')
+        .select('id, device_id, started_at, ended_at, duration_seconds, estimated_energy_wh, measured_energy_wh, start_battery_percentage, end_battery_percentage')
+        .eq('owner_id', auth.userId)
+        .order('started_at', { ascending: false })
+        .limit(200),
+      auth.supabase
+        .from('security_audit_logs')
+        .select('id, action, resource_type, result, created_at')
+        .eq('user_id', auth.userId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
+
+    if (profileRes.error || !profileRes.data) {
+      throw new ApiError(404, 'PROFILE_NOT_FOUND', 'Unable to load profile for export.');
+    }
+
+    const exportedAt = new Date().toISOString();
+    await safeAuditLog(auth.userId, 'DATA_EXPORTED', 'profile', auth.userId, 'success', {
+      devicesCount: (devicesRes.data ?? []).length,
+      sessionsCount: (chargingRes.data ?? []).length,
+    });
+
+    return {
+      exportedAt,
+      privacyDisclosures: {
+        wifiPasswordsStoredInCloud: false,
+        internalDeviceCredentialsIncluded: false,
+        securityAuditRetentionPolicy:
+          'Security audit logs and hardware fault safety records are preserved or anonymized for operational safety and compliance.',
+      },
+      profile: await mapProfileToDto(profileRes.data as Record<string, unknown>, auth),
+      notificationPreferences: prefsRes,
+      devices: devicesRes.data ?? [],
+      chargingSessions: chargingRes.data ?? [],
+      supportTickets: ticketsRes.data ?? [],
+      notifications: notificationsRes.data ?? [],
+      authSessions: sessionsRes.data ?? [],
+      securityAuditActivity: auditRes.data ?? [],
+    };
+  },
+
   /**
    * Account deletion policy:
-   * 1. Requires reauthentication + explicit confirmation when called via confirmation endpoint.
+   * 1. Always requires reauthentication + explicit confirmation ("DELETE" / "DELETE MY ACCOUNT").
    * 2. Prevents further actions cleanly (`account_status = 'deleted'`), revokes active sessions globally.
    * 3. Safely unbinds owned physical hardware controllers back to unclaimed without destroying devices.
    * 4. Removes user's private Storage avatar and records immutable security audit log.
@@ -820,18 +899,16 @@ export const userService = {
    */
   async deleteAccount(
     auth: AuthenticatedUserContext,
-    input?: { currentPassword?: string; confirmEmail?: string; confirmationText?: string }
+    input: { currentPassword?: string; confirmEmail?: string; confirmationText?: string }
   ) {
-    if (input) {
-      if (input.confirmationText !== 'DELETE' && input.confirmationText !== 'DELETE MY ACCOUNT') {
-        throw new ApiError(
-          400,
-          'CONFIRMATION_REQUIRED',
-          'Please type DELETE to confirm permanent account deletion.'
-        );
-      }
-      await verifyReauthentication(auth, input.currentPassword, input.confirmEmail);
+    if (!input || (input.confirmationText !== 'DELETE' && input.confirmationText !== 'DELETE MY ACCOUNT')) {
+      throw new ApiError(
+        400,
+        'CONFIRMATION_REQUIRED',
+        'Please type DELETE to confirm permanent account deletion.'
+      );
     }
+    await verifyReauthentication(auth, input.currentPassword, input.confirmEmail);
 
     const admin = createSupabaseAdminClient();
     const { data: profile } = await admin

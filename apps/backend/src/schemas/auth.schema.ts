@@ -86,7 +86,12 @@ export const updateProfileSchema = z
       .regex(/^\+?[0-9\s\-()]{7,20}$/, 'Phone number must be 7-20 valid characters.')
       .nullable()
       .optional(),
-    avatar_url: z.string().url().nullable().optional(),
+    avatar_url: z
+      .string()
+      .url()
+      .refine((v) => v.startsWith('https://'), { message: 'Avatar URL must use HTTPS.' })
+      .nullable()
+      .optional(),
     timezone: z.string().trim().min(1).max(64).optional(),
     language: z.enum(SUPPORTED_LANGUAGES).optional(),
     themePreference: z.enum(SUPPORTED_THEMES).optional(),

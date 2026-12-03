@@ -15,11 +15,12 @@ const MAX_RESENDS_PER_CHALLENGE = 3;
 
 function getOtpSigningKey(): string {
   const env = getEnv();
-  return (
-    env.DEVICE_COMMAND_HMAC_SECRET?.trim() ||
-    env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    'smart-switch-otp-dev-key'
-  );
+  const key = env.DEVICE_COMMAND_HMAC_SECRET?.trim() || env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (key) return key;
+  if (env.NODE_ENV === 'production') {
+    throw new ApiError(503, 'SECURITY_MISCONFIGURATION', 'OTP signing secret is not configured.');
+  }
+  return 'smart-switch-otp-dev-key';
 }
 
 function hashToken(rawToken: string): string {

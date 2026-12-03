@@ -58,10 +58,14 @@ export const deviceAuthService = {
     if (device.device_status === 'OWNERSHIP_REVOKED') {
       return { authenticated: false, reason: 'OWNERSHIP_REVOKED' };
     }
-    if (device.device_status === 'SUSPENDED') {
+    if (
+      device.device_status === 'SUSPENDED' ||
+      device.device_status === 'disabled' ||
+      device.device_status === 'decommissioned'
+    ) {
       return { authenticated: false, reason: 'DEVICE_SUSPENDED' };
     }
-    if (!device.owner_id) {
+    if (!device.owner_id || device.device_status === 'unclaimed') {
       return { authenticated: false, reason: 'UNCLAIMED_DEVICE' };
     }
     if (!creds?.device_auth_hash) {

@@ -11,6 +11,8 @@ import { deviceService } from '../services/device.service.js';
 import {
   commandIdParamSchema,
   deviceIdParamSchema,
+  pairingClaimIntentSchema,
+  pairingConfirmSchema,
   registerDeviceSchema,
   transferOwnershipSchema,
   updateDeviceSchema,
@@ -22,6 +24,7 @@ router.post(
   '/pairing/claim-intent',
   authenticateUser,
   pairingRateLimiter,
+  validateBody(pairingClaimIntentSchema),
   asyncHandler(async (req, res) => {
     const parsedQr = req.body.qrRawPayload
       ? pairingService.validateQr(String(req.body.qrRawPayload))
@@ -55,6 +58,7 @@ router.post(
   '/pairing/confirm',
   authenticateUser,
   pairingRateLimiter,
+  validateBody(pairingConfirmSchema),
   asyncHandler(async (req, res) => {
     const reg = await deviceService.registerDevice(req.auth!, {
       device_identifier: req.body.publicDeviceId ?? req.body.device_identifier,

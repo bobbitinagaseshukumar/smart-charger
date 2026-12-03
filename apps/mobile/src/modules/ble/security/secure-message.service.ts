@@ -20,13 +20,10 @@ export function constantTimeEqual(a: string, b: string): boolean {
 
 export function createRandomNonceHex(byteLength = 12): string {
   const bytes = new Uint8Array(byteLength);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < byteLength; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+    throw new Error('CSPRNG_UNAVAILABLE: Secure WebCrypto random source is required for BLE nonces.');
   }
+  globalThis.crypto.getRandomValues(bytes);
   return bytesToHex(bytes);
 }
 

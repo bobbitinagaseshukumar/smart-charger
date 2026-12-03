@@ -376,6 +376,7 @@ export const deviceService = {
         registered_at: new Date().toISOString(),
       })
       .eq('id', device.id)
+      .is('owner_id', null)
       .select(FALLBACK_DEVICE_COLUMNS)
       .single();
 

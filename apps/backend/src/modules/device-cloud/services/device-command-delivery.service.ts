@@ -84,7 +84,12 @@ export const deviceCommandDeliveryService = {
       throw new Error('COMMAND_CREATE_FAILED');
     }
 
-    const signingKey = getEnv().DEVICE_COMMAND_HMAC_SECRET || 'unprovisioned-signing-key';
+    const env = getEnv();
+    const signingKey = env.DEVICE_COMMAND_HMAC_SECRET?.trim();
+    if (!signingKey && env.NODE_ENV === 'production') {
+      throw new Error('COMMAND_SIGNING_SECRET_UNCONFIGURED');
+    }
+    const effectiveSigningKey = signingKey || 'unprovisioned-signing-key';
     const envelope = {
       version: 1,
       message_id: row.id as string,
@@ -94,7 +99,7 @@ export const deviceCommandDeliveryService = {
       issued_at: issuedAt,
       expires_at: expiresAt,
       signature: computeHmacSignature(
-        signingKey,
+        effectiveSigningKey,
         `${device.device_identifier}:${commandIdentifier}:${options.commandType}:${expiresAt}`
       ),
     };
