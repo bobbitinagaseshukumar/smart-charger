@@ -81,6 +81,12 @@ import type {
   ResetPasswordRequest,
   SecurityOverviewResponse,
   SecuritySessionInfo,
+  SimulatorDeviceDetailDto,
+  SimulatorEventDto,
+  SimulatorFaultType,
+  SimulatorScenarioRunDto,
+  SimulatorTelemetryScenario,
+  SimulatorVirtualDeviceDto,
   SupportAttachmentDto,
   SupportTicketDetailDto,
   SupportTicketDto,
@@ -1628,6 +1634,203 @@ export function createAdminService(http: SmartSwitchHttpClient) {
       const q = qs.toString();
       return http.request<AdminFirmwareHistoryResponseDto>(`/api/admin/firmware/history${q ? `?${q}` : ''}`, { signal });
     },
+
+    listSimulatorDevices: (signal?: AbortSignal): Promise<ApiResult<SimulatorVirtualDeviceDto[]>> =>
+      http.request<SimulatorVirtualDeviceDto[]>('/api/admin/simulator/devices', { signal }),
+
+    createSimulatorDevice: (
+      payload: {
+        deviceName: string;
+        virtualDeviceCode?: string;
+        hardwareModel?: string;
+        hardwareRevision?: string;
+        simulatedFirmwareVersion?: string;
+        initialBatteryPct?: number;
+        startPercentage?: number;
+        stopPercentage?: number;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<SimulatorVirtualDeviceDto>> =>
+      http.request<SimulatorVirtualDeviceDto>('/api/admin/simulator/devices', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getSimulatorDeviceDetail: (
+      virtualDeviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SimulatorDeviceDetailDto>> =>
+      http.request<SimulatorDeviceDetailDto>(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}`, {
+        signal,
+      }),
+
+    deleteSimulatorDevice: (
+      virtualDeviceId: string,
+      confirmText: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ deleted: boolean }>> =>
+      http.request<{ deleted: boolean }>(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}`, {
+        method: 'DELETE',
+        body: { confirmationText: confirmText },
+        signal,
+      }),
+
+    controlSimulatorLifecycle: (
+      virtualDeviceId: string,
+      action: 'start' | 'pause' | 'resume' | 'stop' | 'reset',
+      signal?: AbortSignal
+    ): Promise<ApiResult<SimulatorVirtualDeviceDto>> =>
+      http.request<SimulatorVirtualDeviceDto>(
+        `/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/lifecycle`,
+        { method: 'POST', body: { action }, signal }
+      ),
+
+    updateSimulatorTelemetry: (
+      virtualDeviceId: string,
+      payload: {
+        scenario?: SimulatorTelemetryScenario;
+        batteryPct?: number;
+        batteryMinPct?: number;
+        batteryMaxPct?: number;
+        batteryIncreaseRatePerMin?: number;
+        batteryDecreaseRatePerMin?: number;
+        telemetryIntervalSec?: number;
+        usbVoltageV?: number | null;
+        usbCurrentA?: number | null;
+        temperatureC?: number | null;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ device: SimulatorVirtualDeviceDto; evaluation: Record<string, unknown> }>> =>
+      http.request(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/telemetry`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    sendSimulatorCommand: (
+      virtualDeviceId: string,
+      payload: {
+        command:
+          | 'CHARGING_ON'
+          | 'CHARGING_OFF'
+          | 'AUTO_SOC'
+          | 'MANUAL_ON'
+          | 'MANUAL_OFF'
+          | 'SCHEDULE'
+          | 'DURATION'
+          | 'PAUSE_AUTOMATION'
+          | 'RESUME_AUTOMATION'
+          | 'EMERGENCY_OFF';
+        startPercentage?: number;
+        stopPercentage?: number;
+        durationMinutes?: number;
+        scheduleStart?: string;
+        scheduleEnd?: string;
+        timezone?: string;
+        repeatDays?: number[];
+        idempotencyKey?: string;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ acknowledged: boolean; isSimulated: true; status: string; message: string; device: SimulatorVirtualDeviceDto }>> =>
+      http.request(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/command`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    controlSimulatorConnectivity: (
+      virtualDeviceId: string,
+      payload: {
+        bleConnected?: boolean;
+        wifiConnected?: boolean;
+        cloudConnected?: boolean;
+        internetAvailable?: boolean;
+        backendAvailable?: boolean;
+        websocketConnected?: boolean;
+        delayAckMs?: number;
+        dropCommands?: boolean;
+        duplicateMessages?: boolean;
+        intermittentMode?: boolean;
+        localRulesEnabled?: boolean;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<SimulatorVirtualDeviceDto>> =>
+      http.request<SimulatorVirtualDeviceDto>(
+        `/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/connectivity`,
+        { method: 'POST', body: payload, signal }
+      ),
+
+    injectSimulatorFault: (
+      virtualDeviceId: string,
+      payload: { action: 'inject'; faultType: SimulatorFaultType } | { action: 'recover' },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ device: SimulatorVirtualDeviceDto; guidance: string; simulatedNotification: SimulatorEventDto }>> =>
+      http.request(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/fault`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    simulateFirmwareOta: (
+      virtualDeviceId: string,
+      payload: {
+        scenario:
+          | 'compatible_success'
+          | 'incompatible_hardware'
+          | 'interrupted_transfer'
+          | 'invalid_checksum'
+          | 'invalid_signature'
+          | 'install_failure'
+          | 'rollback_recovery';
+        targetVersion?: string;
+        targetHardwareModel?: string;
+        minBootloaderVersion?: string;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ status: string; isSimulated: true; message: string; device: SimulatorVirtualDeviceDto }>> =>
+      http.request(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/firmware`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    controlSimulatorClock: (
+      virtualDeviceId: string,
+      payload: { action: 'pause' | 'resume' | 'advance'; advanceSeconds?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ device: SimulatorVirtualDeviceDto; evaluation: Record<string, unknown> }>> =>
+      http.request(`/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/clock`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    runSimulatorScenario: (
+      virtualDeviceId: string,
+      scenarioKey:
+        | 'SCENARIO_A_NORMAL_CHARGING'
+        | 'SCENARIO_B_DEVICE_DISCONNECT'
+        | 'SCENARIO_C_STALE_TELEMETRY'
+        | 'SCENARIO_D_TEMPERATURE_FAULT'
+        | 'SCENARIO_E_FIRMWARE_FAILURE'
+        | 'SCENARIO_F_OFFLINE_AUTOMATION',
+      signal?: AbortSignal
+    ): Promise<ApiResult<SimulatorScenarioRunDto>> =>
+      http.request<SimulatorScenarioRunDto>(
+        `/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/scenarios`,
+        { method: 'POST', body: { scenarioKey }, signal }
+      ),
+
+    getSimulatorAnalytics: (
+      virtualDeviceId: string,
+      format?: 'json' | 'csv',
+      signal?: AbortSignal
+    ): Promise<ApiResult<Record<string, unknown>>> =>
+      http.request(
+        `/api/admin/simulator/devices/${encodeURIComponent(virtualDeviceId)}/analytics${format ? `?format=${format}` : ''}`,
+        { signal }
+      ),
   };
 }
 

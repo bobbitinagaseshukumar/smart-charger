@@ -15,6 +15,7 @@ import { adminOperationsService } from '../modules/admin/services/admin-operatio
 import { recordAdminAudit } from '../modules/admin/services/admin-auth.service.js';
 import { supportService } from '../modules/support/services/support.service.js';
 import { firmwareService } from '../modules/firmware/services/firmware.service.js';
+import simulatorRouter from './simulator.routes.js';
 
 const adminLoginSchema = z.object({
   email: z.string().trim().email().max(180),
@@ -486,5 +487,7 @@ router.get(
     sendSuccess(res, data, 'Platform-wide firmware update history retrieved.');
   })
 );
+
+router.use('/simulator', simulatorRouter);
 
 export default router;

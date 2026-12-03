@@ -1509,3 +1509,148 @@ export interface AdminFirmwareHistoryResponseDto {
     recoveryRequiredCount: number;
   };
 }
+
+export type SimulatorTelemetryScenario =
+  | 'normal'
+  | 'increasing'
+  | 'decreasing'
+  | 'at_threshold'
+  | 'unavailable'
+  | 'stale'
+  | 'sudden_change'
+  | 'invalid'
+  | 'interrupted'
+  | 'spike'
+  | 'high_temp'
+  | 'overcurrent'
+  | 'missing_electrical';
+
+export type SimulatorFaultType =
+  | 'OVERCURRENT'
+  | 'OVERTEMPERATURE'
+  | 'OVERVOLTAGE'
+  | 'UNDERVOLTAGE'
+  | 'SENSOR_FAILURE'
+  | 'RELAY_FAILURE'
+  | 'CONTROLLER_RESTART'
+  | 'WATCHDOG_EVENT'
+  | 'FIRMWARE_VERIFICATION_FAILURE';
+
+export interface SimulatorVirtualDeviceDto {
+  id: string;
+  virtualDeviceCode: string;
+  deviceName: string;
+  hardwareModel: string;
+  hardwareRevision: string;
+  simulatedFirmwareVersion: string;
+  bootloaderVersion: string;
+  otaSupported: boolean;
+  rollbackSupported: boolean;
+  isSimulated: true;
+  simulationStatus: 'running' | 'paused' | 'stopped';
+  connectionStatus: 'online' | 'offline' | 'reconnecting';
+  bleConnected: boolean;
+  wifiConnected: boolean;
+  cloudConnected: boolean;
+  internetAvailable: boolean;
+  backendAvailable: boolean;
+  websocketConnected: boolean;
+  chargingState: 'ON' | 'OFF' | 'FAULT';
+  automationMode: 'AUTO_SOC' | 'MANUAL_ON' | 'MANUAL_OFF' | 'SCHEDULE' | 'DURATION' | 'PAUSED';
+  startPercentage: number;
+  stopPercentage: number;
+  simulatedBatteryPct: number;
+  batteryMinPct: number;
+  batteryMaxPct: number;
+  batteryIncreaseRatePerMin: number;
+  batteryDecreaseRatePerMin: number;
+  telemetryIntervalSec: number;
+  telemetryScenario: SimulatorTelemetryScenario;
+  usbVoltageV: number | null;
+  usbCurrentA: number | null;
+  powerW: number | null;
+  energyWh: number;
+  temperatureC: number | null;
+  deviceHealth: 'healthy' | 'degraded' | 'fault' | 'offline';
+  activeFaultCode: string | null;
+  safetyLocked: boolean;
+  automationConfig: Record<string, unknown>;
+  connectivityConfig: Record<string, unknown>;
+  simulatedClockMs: number;
+  clockPaused: boolean;
+  simulationRuntimeSec: number;
+  lastTelemetryAt: string | null;
+  lastCommunicationAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SimulatorEventDto {
+  id: string;
+  virtualDeviceId: string;
+  isSimulated: true;
+  category:
+    | 'lifecycle'
+    | 'command'
+    | 'telemetry'
+    | 'automation'
+    | 'connectivity'
+    | 'fault'
+    | 'firmware'
+    | 'notification_test'
+    | 'scenario';
+  eventType: string;
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  simulatedAt: string;
+  createdAt: string;
+}
+
+export interface SimulatorSessionDto {
+  id: string;
+  virtualDeviceId: string;
+  isSimulated: true;
+  source: 'simulator';
+  status: 'active' | 'completed' | 'interrupted' | 'fault_aborted';
+  automationMode: string;
+  startBatteryPct: number | null;
+  endBatteryPct: number | null;
+  durationSeconds: number;
+  simulatedEnergyWh: number;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface SimulatorScenarioStepResult {
+  step: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface SimulatorScenarioRunDto {
+  id: string;
+  virtualDeviceId: string | null;
+  scenarioKey: string;
+  scenarioName: string;
+  isSimulated: true;
+  passed: boolean;
+  steps: SimulatorScenarioStepResult[];
+  summary: string;
+  createdAt: string;
+}
+
+export interface SimulatorDeviceDetailDto {
+  device: SimulatorVirtualDeviceDto;
+  telemetryLogs: Array<Record<string, unknown>>;
+  sessions: SimulatorSessionDto[];
+  events: SimulatorEventDto[];
+  scenarioRuns: SimulatorScenarioRunDto[];
+  analyticsSummary: {
+    totalSessions: number;
+    totalDurationSeconds: number;
+    totalSimulatedEnergyWh: number;
+    isSimulated: true;
+  };
+}

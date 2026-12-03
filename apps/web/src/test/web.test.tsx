@@ -21,6 +21,7 @@ import { AddDevicePage } from '../pages/dashboard/DevicePages';
 import { CriticalAlertsPage } from '../pages/dashboard/NotificationCenterPages';
 import { AnalyticsDashboardPage } from '../pages/dashboard/AnalyticsAndReportsPages';
 import { DeviceFirmwarePage } from '../pages/dashboard/FirmwarePages';
+import { AdminSimulatorPage } from '../pages/admin/AdminSimulatorPage';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -529,5 +530,151 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(screen.getByRole('heading', { name: /Privacy & Data Protection Policy/i })).toBeInTheDocument();
     expect(screen.getByText(/Home Wi-Fi Credentials/i)).toBeInTheDocument();
     expect(screen.getByText(/GET \/api\/me\/export/i)).toBeInTheDocument();
+  });
+
+  it('protects /admin/simulator and renders SIMULATED DEVICE environment badges', async () => {
+    cleanup();
+    renderAt('/admin/simulator');
+    expect(screen.getByText(/SMART SWITCH Admin Portal/i)).toBeInTheDocument();
+
+    cleanup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/admin/simulator/devices')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: [
+                {
+                  id: 'sim-1',
+                  virtualDeviceCode: 'sim_bench_01',
+                  deviceName: 'Bench Sim 01',
+                  hardwareModel: 'SS-SIM-ESP32-V1',
+                  hardwareRevision: 'rev-sim-a',
+                  simulatedFirmwareVersion: '1.0.0',
+                  bootloaderVersion: '1.1.0',
+                  otaSupported: true,
+                  rollbackSupported: true,
+                  isSimulated: true,
+                  simulationStatus: 'stopped',
+                  connectionStatus: 'online',
+                  bleConnected: true,
+                  wifiConnected: true,
+                  cloudConnected: true,
+                  internetAvailable: true,
+                  backendAvailable: true,
+                  websocketConnected: true,
+                  chargingState: 'OFF',
+                  automationMode: 'AUTO_SOC',
+                  startPercentage: 20,
+                  stopPercentage: 80,
+                  simulatedBatteryPct: 45,
+                  batteryMinPct: 0,
+                  batteryMaxPct: 100,
+                  batteryIncreaseRatePerMin: 2,
+                  batteryDecreaseRatePerMin: 0.5,
+                  telemetryIntervalSec: 30,
+                  telemetryScenario: 'normal',
+                  usbVoltageV: 5.05,
+                  usbCurrentA: 0,
+                  powerW: 0,
+                  energyWh: 0,
+                  temperatureC: 30,
+                  deviceHealth: 'healthy',
+                  activeFaultCode: null,
+                  safetyLocked: false,
+                  automationConfig: {},
+                  connectivityConfig: {},
+                  simulatedClockMs: 1796315000000,
+                  clockPaused: false,
+                  simulationRuntimeSec: 0,
+                  lastTelemetryAt: null,
+                  lastCommunicationAt: null,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              device: {
+                id: 'sim-1',
+                virtualDeviceCode: 'sim_bench_01',
+                deviceName: 'Bench Sim 01',
+                hardwareModel: 'SS-SIM-ESP32-V1',
+                hardwareRevision: 'rev-sim-a',
+                simulatedFirmwareVersion: '1.0.0',
+                bootloaderVersion: '1.1.0',
+                otaSupported: true,
+                rollbackSupported: true,
+                isSimulated: true,
+                simulationStatus: 'stopped',
+                connectionStatus: 'online',
+                bleConnected: true,
+                wifiConnected: true,
+                cloudConnected: true,
+                internetAvailable: true,
+                backendAvailable: true,
+                websocketConnected: true,
+                chargingState: 'OFF',
+                automationMode: 'AUTO_SOC',
+                startPercentage: 20,
+                stopPercentage: 80,
+                simulatedBatteryPct: 45,
+                batteryMinPct: 0,
+                batteryMaxPct: 100,
+                batteryIncreaseRatePerMin: 2,
+                batteryDecreaseRatePerMin: 0.5,
+                telemetryIntervalSec: 30,
+                telemetryScenario: 'normal',
+                usbVoltageV: 5.05,
+                usbCurrentA: 0,
+                powerW: 0,
+                energyWh: 0,
+                temperatureC: 30,
+                deviceHealth: 'healthy',
+                activeFaultCode: null,
+                safetyLocked: false,
+                automationConfig: {},
+                connectivityConfig: {},
+                simulatedClockMs: 1796315000000,
+                clockPaused: false,
+                simulationRuntimeSec: 0,
+                lastTelemetryAt: null,
+                lastCommunicationAt: null,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+              telemetryLogs: [],
+              sessions: [],
+              events: [],
+              scenarioRuns: [],
+              analyticsSummary: { totalSessions: 0, totalDurationSeconds: 0, totalSimulatedEnergyWh: 0, isSimulated: true },
+            },
+          }),
+        };
+      })
+    );
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/admin/simulator']}>
+          <AdminSimulatorPage />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText(/SIMULATED DEVICE ENVIRONMENT ONLY/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/SIMULATED DEVICE/i).length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -65,6 +65,7 @@ import {
   AdminSupportPage,
 } from './pages/admin/AdminCommsSupportAuditPages';
 import { AdminFirmwarePage } from './pages/admin/AdminFirmwarePage';
+import { AdminSimulatorPage } from './pages/admin/AdminSimulatorPage';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -179,6 +180,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="notifications" element={<AdminNotificationsPage />} />
       <Route path="support" element={<AdminSupportPage />} />
       <Route path="firmware" element={<AdminFirmwarePage />} />
+      <Route path="simulator" element={<AdminSimulatorPage />} />
       <Route path="activity" element={<AdminActivityPage />} />
       <Route path="system-health" element={<AdminSystemHealthPage />} />
       <Route path="settings" element={<AdminSettingsPage />} />
