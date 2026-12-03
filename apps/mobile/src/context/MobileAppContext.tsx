@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Appearance } from 'react-native';
 import {
   darkPalette,
@@ -9,6 +9,7 @@ import {
   type AuthSession,
   type AuthUser,
   type BatteryTelemetrySnapshot,
+  type CriticalAlertItem,
   type DashboardOverviewResponse,
   type LoginRequest,
   type RegisterRequest,
@@ -25,6 +26,7 @@ import {
   saveSecureTokens,
 } from '../services/mobileServices';
 import { batteryService } from '../services/batteryService';
+import { pushRegistrationService } from '../services/pushRegistrationService';
 
 interface MobileAppContextValue {
   theme: ThemeMode;
@@ -43,6 +45,9 @@ interface MobileAppContextValue {
   battery: BatteryTelemetrySnapshot | null;
   notifications: AppNotification[];
   unreadCount: number;
+  criticalUnreadCount: number;
+  criticalAlerts: CriticalAlertItem[];
+  activeCriticalAlertsCount: number;
   wsState: WebSocketConnectionState;
   dashboardLoading: boolean;
   dashboardError: ApiError | null;
@@ -52,6 +57,7 @@ interface MobileAppContextValue {
   refreshProfile: () => Promise<void>;
   refreshDashboard: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
+  refreshCriticalAlerts: () => Promise<void>;
   refreshBattery: () => Promise<void>;
 }
 
@@ -71,9 +77,12 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [battery, setBattery] = useState<BatteryTelemetrySnapshot | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [criticalUnreadCount, setCriticalUnreadCount] = useState(0);
+  const [criticalAlerts, setCriticalAlerts] = useState<CriticalAlertItem[]>([]);
   const [wsState, setWsState] = useState<WebSocketConnectionState>(
     mobileServices.websocket.getState()
   );
+  const prevWsStateRef = useRef<WebSocketConnectionState>(wsState);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState<ApiError | null>(null);
 
@@ -85,6 +94,8 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setDevices([]);
     setNotifications([]);
     setUnreadCount(0);
+    setCriticalUnreadCount(0);
+    setCriticalAlerts([]);
     mobileServices.websocket.disconnect();
   }, []);
 
@@ -144,19 +155,43 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const refreshNotifications = useCallback(async () => {
     if (!user) return;
-    const res = await mobileServices.notification.listNotifications();
+    const res = await mobileServices.notification.listNotifications({ limit: 30 });
     if (res.ok) {
       setNotifications(res.data.items);
       setUnreadCount(res.data.unreadCount);
+      setCriticalUnreadCount(
+        res.data.criticalUnreadCount ??
+          res.data.items.filter((n) => !n.isRead && n.severity === 'critical').length
+      );
+    }
+  }, [user]);
+
+  const refreshCriticalAlerts = useCallback(async () => {
+    if (!user) return;
+    const res = await mobileServices.notification.listCriticalAlerts({ status: 'ACTIVE' });
+    if (res.ok) {
+      setCriticalAlerts(res.data);
     }
   }, [user]);
 
   useEffect(() => {
     const unsubState = mobileServices.websocket.onStateChange(setWsState);
     const unsubEvent = mobileServices.websocket.onEvent((evt) => {
-      if (evt.type === 'device.status_changed' || evt.type === 'device.connectivity') {
+      if (
+        evt.type === 'device.status_changed' ||
+        evt.type === 'device.connectivity' ||
+        evt.type === 'device.status.updated'
+      ) {
         void refreshDashboard();
-      } else if (evt.type === 'notification.created') {
+      } else if (
+        evt.type === 'notification.created' ||
+        evt.type === 'notification.updated' ||
+        evt.type === 'notification.read' ||
+        evt.type === 'notification.deleted'
+      ) {
+        void refreshNotifications();
+      } else if (evt.type === 'critical_alert.created' || evt.type === 'critical_alert.updated') {
+        void refreshCriticalAlerts();
         void refreshNotifications();
       }
     });
@@ -164,14 +199,23 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       unsubState();
       unsubEvent();
     };
-  }, [refreshDashboard, refreshNotifications]);
+  }, [refreshCriticalAlerts, refreshDashboard, refreshNotifications]);
+
+  useEffect(() => {
+    if (user && prevWsStateRef.current !== 'CONNECTED' && wsState === 'CONNECTED') {
+      void refreshNotifications();
+      void refreshCriticalAlerts();
+    }
+    prevWsStateRef.current = wsState;
+  }, [user, wsState, refreshCriticalAlerts, refreshNotifications]);
 
   useEffect(() => {
     if (user) {
       void refreshDashboard();
       void refreshNotifications();
+      void refreshCriticalAlerts();
     }
-  }, [user, refreshDashboard, refreshNotifications]);
+  }, [user, refreshCriticalAlerts, refreshDashboard, refreshNotifications]);
 
   const login = async (payload: LoginRequest) => {
     setAuthLoading(true);
@@ -206,12 +250,14 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const logout = async () => {
+    await pushRegistrationService.revokeOnLogout().catch(() => undefined);
     await mobileServices.auth.logout().catch(() => null);
     await clearSecureTokens();
     handleForceLogout();
   };
 
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
+  const activeCriticalAlertsCount = criticalAlerts.filter((a) => a.status === 'ACTIVE').length;
 
   return (
     <MobileAppContext.Provider
@@ -232,6 +278,9 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         battery,
         notifications,
         unreadCount,
+        criticalUnreadCount,
+        criticalAlerts,
+        activeCriticalAlertsCount,
         wsState,
         dashboardLoading,
         dashboardError,
@@ -241,6 +290,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         refreshProfile,
         refreshDashboard,
         refreshNotifications,
+        refreshCriticalAlerts,
         refreshBattery,
       }}
     >

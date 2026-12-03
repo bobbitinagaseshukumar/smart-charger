@@ -37,6 +37,7 @@ vi.mock('expo-secure-store', () => ({
 import { SmartSwitchHttpClient } from '@smart-switch/shared-types';
 import { batteryService } from '../services/batteryService';
 import { bluetoothService } from '../services/bluetoothService';
+import { pushRegistrationService } from '../services/pushRegistrationService';
 import { wifiProvisioningService } from '../services/wifiProvisioningService';
 
 describe('SMART SWITCH Mobile Services', () => {
@@ -71,5 +72,25 @@ describe('SMART SWITCH Mobile Services', () => {
     if (!res.ok) {
       expect(res.error.code).toBe('BACKEND_NOT_CONFIGURED');
     }
+  });
+
+  it('resolves push notification tap targets and rejects empty push tokens honestly', async () => {
+    const emptyRes = await pushRegistrationService.registerTokenWithBackend({
+      expoPushToken: '   ',
+    });
+    expect(emptyRes.ok).toBe(false);
+    expect(emptyRes.permissionStatus).toBe('unavailable');
+
+    expect(
+      pushRegistrationService.resolveTapTarget({ notificationId: 'n-123' })
+    ).toEqual({ screen: 'NotificationDetail', params: { notificationId: 'n-123' } });
+
+    expect(
+      pushRegistrationService.resolveTapTarget({ severity: 'critical', deepLink: '/app/alerts' })
+    ).toEqual({ screen: 'CriticalAlerts' });
+
+    expect(
+      pushRegistrationService.resolveTapTarget({ deepLink: '/app/control', deviceId: 'dev-9' })
+    ).toEqual({ screen: 'ChargingControl', params: { deviceId: 'dev-9' } });
   });
 });

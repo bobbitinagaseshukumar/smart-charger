@@ -38,6 +38,7 @@ export const HomeScreen: React.FC = () => {
     selectedDevice,
     battery,
     unreadCount,
+    activeCriticalAlertsCount,
     wsState,
     dashboardLoading,
     dashboardError,
@@ -87,8 +88,12 @@ export const HomeScreen: React.FC = () => {
           <Text style={{ fontSize: 13, color: palette.textMuted }}>{user?.email}</Text>
         </View>
         <AppButton
-          title={`Alerts (${unreadCount})`}
-          variant="outline"
+          title={
+            activeCriticalAlertsCount > 0
+              ? `Alerts (${unreadCount}) • ${activeCriticalAlertsCount} Critical`
+              : `Alerts (${unreadCount})`
+          }
+          variant={activeCriticalAlertsCount > 0 ? 'danger' : 'outline'}
           size="sm"
           onPress={() => nav.navigate('Notifications')}
         />

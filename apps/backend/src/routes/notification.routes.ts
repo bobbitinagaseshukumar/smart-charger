@@ -8,6 +8,14 @@ const notificationIdParam = z.object({
   notificationId: z.string().uuid('Invalid notification UUID.'),
 });
 
+const faultIdParam = z.object({
+  faultId: z.string().uuid('Invalid fault UUID.'),
+});
+
+const bulkDeleteSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(100),
+});
+
 const perDevicePrefSchema = z.object({
   email_enabled: z.boolean().optional(),
   charging_events: z.boolean().optional(),
@@ -72,7 +80,15 @@ router.use(authenticateUser);
 
 router.get('/', notificationController.list);
 router.delete('/', notificationController.clearAll);
+router.post('/bulk-delete', validateBody(bulkDeleteSchema), notificationController.bulkDelete);
 router.get('/unread-count', notificationController.unreadCount);
+router.get('/critical-alerts', notificationController.listCriticalAlerts);
+router.post(
+  '/critical-alerts/:faultId/acknowledge',
+  validateParams(faultIdParam),
+  notificationController.acknowledgeCriticalAlert
+);
+router.get('/history', notificationController.listHistory);
 router.patch('/read-all', notificationController.markAllRead);
 router.post('/read-all', notificationController.markAllRead);
 router.get('/preferences', notificationController.getPreferences);
@@ -86,6 +102,7 @@ router.delete('/push-tokens', notificationController.revokePushToken);
 router.get('/:notificationId', validateParams(notificationIdParam), notificationController.getOne);
 router.patch('/:notificationId/read', validateParams(notificationIdParam), notificationController.markRead);
 router.post('/:notificationId/read', validateParams(notificationIdParam), notificationController.markRead);
+router.patch('/:notificationId/unread', validateParams(notificationIdParam), notificationController.markUnread);
 router.delete('/:notificationId', validateParams(notificationIdParam), notificationController.remove);
 
 export default router;

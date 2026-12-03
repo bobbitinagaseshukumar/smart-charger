@@ -1,71 +1,158 @@
 import React, { useEffect, useState } from 'react';
 import { Image, ScrollView, Switch, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   evaluatePasswordPolicy,
   spacing,
+  type AppNotification,
+  type NotificationFilterTab,
   type NotificationPreferences,
   type SecurityOverviewResponse,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
-import { AppButton, AppCard, AppInput, EmptyState } from '../components/MobileUI';
+import { AppButton, AppCard, AppInput, ConfirmationDialog, EmptyState } from '../components/MobileUI';
 import { NotificationItem } from '../components/MobileDomain';
 import type { AppStackParamList } from '../navigation/types';
 
 export const NotificationsScreen: React.FC = () => {
-  const { palette, notifications, refreshNotifications } = useMobileApp();
+  const nav = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
+  const { palette, notifications, unreadCount, activeCriticalAlertsCount, refreshNotifications } =
+    useMobileApp();
+  const [filter, setFilter] = useState<NotificationFilterTab>('ALL');
+  const [search, setSearch] = useState('');
+  const [filteredItems, setFilteredItems] = useState<AppNotification[]>(notifications);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  const loadFiltered = async () => {
+    const res = await mobileServices.notification.listNotifications({
+      filter,
+      search: search.trim() || undefined,
+      limit: 30,
+    });
+    if (res.ok) setFilteredItems(res.data.items);
+  };
+
+  useEffect(() => {
+    void loadFiltered();
+  }, [filter, notifications]);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
     >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>
-          Notifications ({notifications.filter((n) => !n.isRead).length} unread)
+          Notifications ({unreadCount} unread)
         </Text>
-        {notifications.length > 0 && (
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <AppButton
-              title="Read All"
-              variant="outline"
-              size="sm"
-              onPress={async () => {
-                const res = await mobileServices.notification.markAllRead?.();
-                if (res?.ok) await refreshNotifications();
-              }}
-            />
-            <AppButton
-              title="Clear All"
-              variant="outline"
-              size="sm"
-              onPress={async () => {
-                const res = await mobileServices.notification.clearAll();
-                if (res.ok) await refreshNotifications();
-              }}
-            />
-          </View>
-        )}
+        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+          <AppButton
+            title={`Critical (${activeCriticalAlertsCount})`}
+            variant={activeCriticalAlertsCount > 0 ? 'danger' : 'outline'}
+            size="sm"
+            onPress={() => nav.navigate('CriticalAlerts')}
+          />
+          <AppButton
+            title="History"
+            variant="outline"
+            size="sm"
+            onPress={() => nav.navigate('NotificationHistory')}
+          />
+          <AppButton
+            title="Settings"
+            variant="outline"
+            size="sm"
+            onPress={() => nav.navigate('NotificationSettings')}
+          />
+        </View>
       </View>
 
-      {notifications.length === 0 ? (
+      <AppInput
+        label="Search title or device"
+        value={search}
+        onChangeText={setSearch}
+        onSubmitEditing={() => void loadFiltered()}
+      />
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+        {(
+          ['ALL', 'UNREAD', 'CHARGING', 'DEVICE', 'WARNING', 'CRITICAL', 'SECURITY', 'SUCCESS'] as const
+        ).map((tab) => (
+          <AppButton
+            key={tab}
+            title={tab}
+            size="sm"
+            variant={filter === tab ? 'primary' : 'outline'}
+            onPress={() => setFilter(tab)}
+          />
+        ))}
+      </View>
+
+      {filteredItems.length > 0 && (
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+          <AppButton
+            title="Read All"
+            variant="outline"
+            size="sm"
+            onPress={async () => {
+              const res = await mobileServices.notification.markAllRead();
+              if (res.ok) {
+                await refreshNotifications();
+                await loadFiltered();
+              }
+            }}
+          />
+          <AppButton
+            title="Clear All"
+            variant="outline"
+            size="sm"
+            onPress={() => setConfirmClear(true)}
+          />
+        </View>
+      )}
+
+      {filteredItems.length === 0 ? (
         <EmptyState
           title="No Notifications"
           description="Alerts for charging events, connectivity changes, and security updates appear here."
         />
       ) : (
-        notifications.map((n) => (
+        filteredItems.map((n) => (
           <NotificationItem
             key={n.id}
             item={n}
+            onOpen={() => nav.navigate('NotificationDetail', { notificationId: n.id })}
             onMarkRead={async () => {
               const res = await mobileServices.notification.markRead(n.id);
+              if (res.ok) await refreshNotifications();
+            }}
+            onMarkUnread={async () => {
+              const res = await mobileServices.notification.markUnread(n.id);
+              if (res.ok) await refreshNotifications();
+            }}
+            onDelete={async () => {
+              const res = await mobileServices.notification.deleteNotification(n.id);
               if (res.ok) await refreshNotifications();
             }}
           />
         ))
       )}
+
+      <ConfirmationDialog
+        visible={confirmClear}
+        title="Clear All Inbox Notifications?"
+        message="This clears your inbox. Security audit records and delivery logs stay preserved."
+        confirmLabel="Clear Inbox"
+        onConfirm={async () => {
+          setConfirmClear(false);
+          const res = await mobileServices.notification.clearAll();
+          if (res.ok) await refreshNotifications();
+        }}
+        onCancel={() => setConfirmClear(false)}
+      />
     </ScrollView>
   );
 };
@@ -119,6 +206,13 @@ export const NotificationSettingsScreen: React.FC = () => {
             </Text>
 
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>In-App Notifications</Text>
+              <Switch
+                value={prefs.inAppEnabled ?? true}
+                onValueChange={(v) => setPrefs({ ...prefs, inAppEnabled: v })}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
               <Text style={{ color: palette.textPrimary }}>Push Notifications</Text>
               <Switch
                 value={prefs.pushEnabled}
@@ -152,6 +246,24 @@ export const NotificationSettingsScreen: React.FC = () => {
                       CHARGING_STARTED: v,
                       CHARGING_STOPPED: v,
                       TARGET_REACHED: v,
+                    },
+                  })
+                }
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Device Connectivity</Text>
+              <Switch
+                value={prefs.deviceConnectivityEnabled ?? prefs.categories?.DEVICE_DISCONNECTED ?? true}
+                onValueChange={(v) =>
+                  setPrefs({
+                    ...prefs,
+                    deviceConnectivityEnabled: v,
+                    categories: {
+                      ...prefs.categories,
+                      DEVICE_DISCONNECTED: v,
+                      DEVICE_RECONNECTED: v,
+                      PAIRING_COMPLETED: v,
                     },
                   })
                 }

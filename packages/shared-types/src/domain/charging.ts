@@ -148,6 +148,13 @@ export interface ChargingHistoryEntry {
 }
 
 export type NotificationCategory =
+  | 'CHARGING'
+  | 'AUTOMATION'
+  | 'DEVICE'
+  | 'SAFETY_FAULT'
+  | 'SECURITY'
+  | 'ACCOUNT'
+  | 'MAINTENANCE'
   | 'CHARGING_STARTED'
   | 'CHARGING_STOPPED'
   | 'TARGET_REACHED'
@@ -159,15 +166,26 @@ export type NotificationCategory =
   | 'DEVICE_ERROR'
   | 'SECURITY_ALERT';
 
+export type NotificationSeverity = 'info' | 'warning' | 'critical';
+export type NotificationPriority = 'CRITICAL' | 'WARNING' | 'IMPORTANT' | 'INFO' | 'SUMMARY';
+
 export interface AppNotification {
   id: string;
   deviceId: string | null;
   deviceName: string | null;
+  publicDeviceId?: string | null;
   category: NotificationCategory;
+  severity?: NotificationSeverity;
+  priority?: NotificationPriority;
+  notificationType?: string;
   title: string;
   body: string;
   isRead: boolean;
+  readAt?: string | null;
   createdAt: string;
+  deepLink?: string | null;
+  deliveryStatus?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ParsedQrPayload {

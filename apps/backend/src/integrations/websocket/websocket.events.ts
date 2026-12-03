@@ -9,7 +9,12 @@ export type SmartSwitchRealtimeEventType =
   | 'command.executed'
   | 'command.failed'
   | 'telemetry.received'
-  | 'notification.created';
+  | 'notification.created'
+  | 'notification.read'
+  | 'notification.updated'
+  | 'notification.deleted'
+  | 'critical_alert.created'
+  | 'critical_alert.updated';
 
 export interface RealtimeOutboundEvent {
   type: SmartSwitchRealtimeEventType;

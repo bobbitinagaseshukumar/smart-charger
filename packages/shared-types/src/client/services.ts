@@ -18,6 +18,7 @@ import type {
   CreateGroupRequest,
   CreateRoomRequest,
   CreateScheduleRequest,
+  CriticalAlertItem,
   DashboardOverviewResponse,
   DeleteAccountRequest,
   DeleteAccountResponse,
@@ -36,6 +37,9 @@ import type {
   IssueCommandRequest,
   LoginRequest,
   ManualOverrideRequest,
+  NotificationDetailBundle,
+  NotificationHistoryItem,
+  NotificationListParams,
   NotificationPreferences,
   NotificationsListResponse,
   PairingClaimIntentRequest,
@@ -736,8 +740,36 @@ export function createHistoryService(http: SmartSwitchHttpClient) {
 
 export function createNotificationService(http: SmartSwitchHttpClient) {
   return {
-    listNotifications: (signal?: AbortSignal): Promise<ApiResult<NotificationsListResponse>> =>
-      http.request<NotificationsListResponse>('/api/notifications', { signal }),
+    listNotifications: (
+      paramsOrSignal?: NotificationListParams | AbortSignal,
+      maybeSignal?: AbortSignal
+    ): Promise<ApiResult<NotificationsListResponse>> => {
+      const isSignal =
+        paramsOrSignal &&
+        typeof paramsOrSignal === 'object' &&
+        'aborted' in paramsOrSignal;
+      const params = isSignal ? undefined : (paramsOrSignal as NotificationListParams | undefined);
+      const signal = isSignal ? (paramsOrSignal as AbortSignal) : maybeSignal;
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      if (params?.filter && params.filter !== 'ALL') qs.set('filter', params.filter);
+      if (params?.search) qs.set('search', params.search);
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<NotificationsListResponse>(`/api/notifications${suffix}`, { signal });
+    },
+
+    getNotificationDetail: (
+      notificationId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<NotificationDetailBundle>> =>
+      http.request<NotificationDetailBundle>(
+        `/api/notifications/${encodeURIComponent(notificationId)}`,
+        { signal }
+      ),
 
     markRead: (notificationId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
@@ -745,11 +777,70 @@ export function createNotificationService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
+    markUnread: (notificationId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/notifications/${encodeURIComponent(notificationId)}/unread`, {
+        method: 'PATCH',
+        signal,
+      }),
+
     markAllRead: (signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request('/api/notifications/read-all', { method: 'PATCH', signal }),
 
+    deleteNotification: (notificationId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
+      http.request(`/api/notifications/${encodeURIComponent(notificationId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    bulkDelete: (ids: string[], signal?: AbortSignal): Promise<ApiResult<{ deletedCount: number }>> =>
+      http.request('/api/notifications/bulk-delete', {
+        method: 'POST',
+        body: { ids },
+        signal,
+      }),
+
     clearAll: (signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request('/api/notifications', { method: 'DELETE', signal }),
+
+    listCriticalAlerts: (
+      params?: { status?: 'ACTIVE' | 'RECOVERED'; deviceId?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<CriticalAlertItem[]>> => {
+      const qs = new URLSearchParams();
+      if (params?.status) qs.set('status', params.status);
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<CriticalAlertItem[]>(`/api/notifications/critical-alerts${suffix}`, {
+        signal,
+      });
+    },
+
+    acknowledgeCriticalAlert: (
+      faultId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<CriticalAlertItem>> =>
+      http.request<CriticalAlertItem>(
+        `/api/notifications/critical-alerts/${encodeURIComponent(faultId)}/acknowledge`,
+        { method: 'POST', signal }
+      ),
+
+    listNotificationHistory: (
+      params?: { page?: number; limit?: number; channel?: string; status?: string; from?: string; to?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: NotificationHistoryItem[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      if (params?.channel) qs.set('channel', params.channel);
+      if (params?.status) qs.set('status', params.status);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<{ items: NotificationHistoryItem[]; total: number | null }>(
+        `/api/notifications/history${suffix}`,
+        { signal }
+      );
+    },
 
     getPreferences: (signal?: AbortSignal): Promise<ApiResult<NotificationPreferences>> =>
       http.request<NotificationPreferences>('/api/notification-preferences', { signal }),

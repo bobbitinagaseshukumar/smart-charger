@@ -17,11 +17,13 @@ import {
   AccountSecurityPage,
 } from '../pages/dashboard/AccountManagementPages';
 import { AddDevicePage } from '../pages/dashboard/DevicePages';
+import { CriticalAlertsPage } from '../pages/dashboard/NotificationCenterPages';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
   ChargingStatusCard,
   DeviceCard,
+  NotificationItem,
   ScheduleCard,
 } from '../components';
 
@@ -293,5 +295,81 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(screen.getByText('Telemetry: STALE')).toBeInTheDocument();
     expect(screen.getByText('Fallback: PAUSE_AUTOMATION')).toBeInTheDocument();
     expect(screen.getByText('—')).toBeInTheDocument();
+  });
+
+  it('renders NotificationItem actions, CriticalAlertsPage safety lock guarantee, and protects /app/alerts', () => {
+    renderAt('/app/alerts');
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+
+    const onRead = vi.fn();
+    const onUnread = vi.fn();
+    const onDelete = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter>
+        <NotificationItem
+          item={{
+            id: 'notif-1',
+            deviceId: 'dev-1',
+            deviceName: 'Bedroom Switch',
+            category: 'SAFETY_FAULT',
+            severity: 'critical',
+            priority: 'CRITICAL',
+            title: 'Overtemperature Protection Activated',
+            body: 'Output disabled at 86°C.',
+            isRead: false,
+            createdAt: '2026-12-03T12:00:00.000Z',
+            deliveryStatus: 'email:ACCEPTED_BY_BREVO',
+          }}
+          onMarkRead={onRead}
+          onMarkUnread={onUnread}
+          onDelete={onDelete}
+        />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Critical Alert')).toBeInTheDocument();
+    expect(screen.getByText('CRITICAL')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Mark Read/i }));
+    expect(onRead).toHaveBeenCalledWith('notif-1');
+
+    rerender(
+      <MemoryRouter>
+        <NotificationItem
+          item={{
+            id: 'notif-1',
+            deviceId: 'dev-1',
+            deviceName: 'Bedroom Switch',
+            category: 'SAFETY_FAULT',
+            severity: 'critical',
+            priority: 'CRITICAL',
+            title: 'Overtemperature Protection Activated',
+            body: 'Output disabled at 86°C.',
+            isRead: true,
+            createdAt: '2026-12-03T12:00:00.000Z',
+          }}
+          onMarkRead={onRead}
+          onMarkUnread={onUnread}
+          onDelete={onDelete}
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Mark Unread/i }));
+    expect(onUnread).toHaveBeenCalledWith('notif-1');
+    fireEvent.click(screen.getByRole('button', { name: /Delete notification/i }));
+    expect(onDelete).toHaveBeenCalledWith('notif-1');
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) })));
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <DashboardProvider>
+            <MemoryRouter initialEntries={['/app/alerts']}>
+              <CriticalAlertsPage />
+            </MemoryRouter>
+          </DashboardProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('heading', { name: /Critical Safety Alerts/i })).toBeInTheDocument();
+    expect(screen.getByText(/Safety Lock Guarantee/i)).toBeInTheDocument();
   });
 });

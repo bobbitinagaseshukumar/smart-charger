@@ -3,6 +3,7 @@ import type {
   ApiError,
   AppNotification,
   ChargingHistoryEntry,
+  CriticalAlertItem,
   DashboardOverviewResponse,
   SmartSwitchDevice,
   WebSocketConnectionState,
@@ -17,6 +18,9 @@ interface DashboardContextValue {
   selectedDevice: SmartSwitchDevice | null;
   notifications: AppNotification[];
   unreadCount: number;
+  criticalUnreadCount: number;
+  criticalAlerts: CriticalAlertItem[];
+  activeCriticalAlertsCount: number;
   recentActivity: ChargingHistoryEntry[];
   wsState: WebSocketConnectionState;
   isLoading: boolean;
@@ -24,6 +28,7 @@ interface DashboardContextValue {
   selectDevice: (deviceId: string | null) => void;
   refreshOverview: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
+  refreshCriticalAlerts: () => Promise<void>;
 }
 
 const DashboardContext = createContext<DashboardContextValue | undefined>(undefined);
@@ -35,6 +40,8 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [criticalUnreadCount, setCriticalUnreadCount] = useState(0);
+  const [criticalAlerts, setCriticalAlerts] = useState<CriticalAlertItem[]>([]);
   const [recentActivity, setRecentActivity] = useState<ChargingHistoryEntry[]>([]);
   const [wsState, setWsState] = useState<WebSocketConnectionState>(
     webServices.websocket.getState()
@@ -66,14 +73,27 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const refreshNotifications = useCallback(async () => {
     if (!isAuthenticated) return;
-    const res = await webServices.notification.listNotifications();
+    const res = await webServices.notification.listNotifications({ limit: 30 });
     if (res.ok) {
       setNotifications(res.data.items);
       setUnreadCount(res.data.unreadCount);
+      setCriticalUnreadCount(
+        res.data.criticalUnreadCount ??
+          res.data.items.filter((n) => !n.isRead && n.severity === 'critical').length
+      );
+    }
+  }, [isAuthenticated]);
+
+  const refreshCriticalAlerts = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const res = await webServices.notification.listCriticalAlerts({ status: 'ACTIVE' });
+    if (res.ok) {
+      setCriticalAlerts(res.data);
     }
   }, [isAuthenticated]);
 
   const lastEventWatermarkRef = useRef<Map<string, number>>(new Map());
+  const prevWsStateRef = useRef<WebSocketConnectionState>(wsState);
 
   useEffect(() => {
     const unsubState = webServices.websocket.onStateChange(setWsState);
@@ -81,7 +101,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const eventMs = evt.timestamp ? new Date(evt.timestamp).getTime() : Date.now();
       const dedupKey = `${evt.deviceId ?? 'global'}:${evt.type}`;
       const prevMs = lastEventWatermarkRef.current.get(dedupKey) ?? 0;
-      if (Number.isFinite(eventMs) && eventMs <= prevMs) {
+      if (Number.isFinite(eventMs) && eventMs < prevMs) {
         return;
       }
       lastEventWatermarkRef.current.set(dedupKey, Number.isFinite(eventMs) ? eventMs : Date.now());
@@ -96,7 +116,15 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         evt.type === 'charging.configuration.updated'
       ) {
         void refreshOverview();
-      } else if (evt.type === 'notification.created') {
+      } else if (
+        evt.type === 'notification.created' ||
+        evt.type === 'notification.updated' ||
+        evt.type === 'notification.read' ||
+        evt.type === 'notification.deleted'
+      ) {
+        void refreshNotifications();
+      } else if (evt.type === 'critical_alert.created' || evt.type === 'critical_alert.updated') {
+        void refreshCriticalAlerts();
         void refreshNotifications();
       }
     });
@@ -104,23 +132,40 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       unsubState();
       unsubEvent();
     };
-  }, [refreshNotifications, refreshOverview]);
+  }, [refreshCriticalAlerts, refreshNotifications, refreshOverview]);
+
+  // Re-synchronize missed notifications & alerts upon WebSocket reconnect
+  useEffect(() => {
+    if (
+      isAuthenticated &&
+      prevWsStateRef.current !== 'CONNECTED' &&
+      wsState === 'CONNECTED'
+    ) {
+      void refreshNotifications();
+      void refreshCriticalAlerts();
+    }
+    prevWsStateRef.current = wsState;
+  }, [isAuthenticated, wsState, refreshNotifications, refreshCriticalAlerts]);
 
   useEffect(() => {
     if (isAuthenticated) {
       void refreshOverview();
       void refreshNotifications();
+      void refreshCriticalAlerts();
     } else {
       setOverview(null);
       setDevices([]);
       setNotifications([]);
       setUnreadCount(0);
+      setCriticalUnreadCount(0);
+      setCriticalAlerts([]);
       setRecentActivity([]);
       setSelectedDeviceId(null);
     }
-  }, [isAuthenticated, refreshNotifications, refreshOverview]);
+  }, [isAuthenticated, refreshCriticalAlerts, refreshNotifications, refreshOverview]);
 
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
+  const activeCriticalAlertsCount = criticalAlerts.filter((a) => a.status === 'ACTIVE').length;
 
   return (
     <DashboardContext.Provider
@@ -131,6 +176,9 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         selectedDevice,
         notifications,
         unreadCount,
+        criticalUnreadCount,
+        criticalAlerts,
+        activeCriticalAlertsCount,
         recentActivity,
         wsState,
         isLoading,
@@ -138,6 +186,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         selectDevice: setSelectedDeviceId,
         refreshOverview,
         refreshNotifications,
+        refreshCriticalAlerts,
       }}
     >
       {children}

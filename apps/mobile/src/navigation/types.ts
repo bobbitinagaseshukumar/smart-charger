@@ -29,7 +29,10 @@ export type AppStackParamList = {
   AutomationRules: { deviceId: string };
   AutomationHistory: { deviceId: string };
   Notifications: undefined;
+  NotificationDetail: { notificationId: string };
   NotificationSettings: undefined;
+  CriticalAlerts: undefined;
+  NotificationHistory: undefined;
   EditProfile: undefined;
   ChangeEmail: undefined;
   ChangePassword: undefined;

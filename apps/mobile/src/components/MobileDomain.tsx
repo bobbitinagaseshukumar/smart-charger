@@ -306,22 +306,58 @@ export const HistoryItem: React.FC<{ entry: ChargingHistoryEntry }> = ({ entry }
 export const NotificationItem: React.FC<{
   item: AppNotification;
   onMarkRead: () => void;
-}> = ({ item, onMarkRead }) => {
+  onMarkUnread?: () => void;
+  onDelete?: () => void;
+  onOpen?: () => void;
+}> = ({ item, onMarkRead, onMarkUnread, onDelete, onOpen }) => {
   const { palette } = useMobileApp();
+  const severityColor =
+    item.severity === 'critical' || item.category === 'SAFETY_FAULT'
+      ? palette.danger
+      : item.severity === 'warning'
+        ? palette.warning
+        : palette.accent;
+
   return (
-    <AppCard highlighted={!item.isRead}>
-      <Text style={{ fontWeight: '700', color: palette.textPrimary }}>{item.title}</Text>
-      <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>{item.body}</Text>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
-        <Text style={{ fontSize: 11, color: palette.textMuted }}>
-          {item.category} • {new Date(item.createdAt).toLocaleString()}
+    <Pressable onPress={onOpen}>
+      <AppCard highlighted={!item.isRead}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={{ fontWeight: '700', color: palette.textPrimary, flex: 1 }}>
+            {item.title}
+          </Text>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: severityColor }}>
+            {item.priority ?? (item.severity === 'critical' ? 'CRITICAL' : 'INFO')}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>{item.body}</Text>
+        <Text style={{ fontSize: 11, color: palette.textMuted, marginTop: 6 }}>
+          {item.category}
+          {item.deviceName ? ` • ${item.deviceName}` : ''} • {new Date(item.createdAt).toLocaleString()}
         </Text>
-        {!item.isRead && (
-          <Pressable onPress={onMarkRead}>
-            <Text style={{ fontSize: 12, color: palette.accent, fontWeight: '600' }}>Mark Read</Text>
-          </Pressable>
-        )}
-      </View>
-    </AppCard>
+        <View style={{ flexDirection: 'row', gap: 14, marginTop: 8 }}>
+          {!item.isRead ? (
+            <Pressable onPress={onMarkRead}>
+              <Text style={{ fontSize: 12, color: palette.accent, fontWeight: '600' }}>Mark Read</Text>
+            </Pressable>
+          ) : (
+            onMarkUnread && (
+              <Pressable onPress={onMarkUnread}>
+                <Text style={{ fontSize: 12, color: palette.accent, fontWeight: '600' }}>Mark Unread</Text>
+              </Pressable>
+            )
+          )}
+          {onOpen && (
+            <Pressable onPress={onOpen}>
+              <Text style={{ fontSize: 12, color: palette.textSecondary, fontWeight: '600' }}>Details</Text>
+            </Pressable>
+          )}
+          {onDelete && (
+            <Pressable onPress={onDelete}>
+              <Text style={{ fontSize: 12, color: palette.danger, fontWeight: '600' }}>Delete</Text>
+            </Pressable>
+          )}
+        </View>
+      </AppCard>
+    </Pressable>
   );
 };

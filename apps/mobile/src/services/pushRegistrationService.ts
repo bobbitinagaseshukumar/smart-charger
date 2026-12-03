@@ -8,14 +8,22 @@ export interface PushRegistrationOutcome {
   message: string;
 }
 
+export type PushNotificationTapTarget =
+  | { screen: 'NotificationDetail'; params: { notificationId: string } }
+  | { screen: 'CriticalAlerts' }
+  | { screen: 'ChargingControl'; params?: { deviceId?: string } }
+  | { screen: 'AccountSecurity' }
+  | { screen: 'Notifications' };
+
 /**
- * Registers or refreshes an Expo Push Notification token (FCMv1/APNs) for the active user.
- * Never guarantees delivery and never embeds server push credentials on the client.
+ * Registers, refreshes, and revokes Expo Push Notification tokens (FCMv1/APNs) for the active user.
+ * Never claims live delivery without actual Android/iOS device testing.
  */
 export const pushRegistrationService = {
   async registerTokenWithBackend(input: {
     expoPushToken: string;
     deviceLabel?: string;
+    provider?: 'expo' | 'fcm' | 'apns';
   }): Promise<PushRegistrationOutcome> {
     const cleanToken = input.expoPushToken.trim();
     if (!cleanToken) {
@@ -31,7 +39,7 @@ export const pushRegistrationService = {
     const res = await mobileServices.notification.registerPushToken?.({
       token: cleanToken,
       platform,
-      provider: 'expo',
+      provider: input.provider ?? 'expo',
       deviceLabel: input.deviceLabel,
     });
 
@@ -50,6 +58,44 @@ export const pushRegistrationService = {
       permissionStatus: 'granted',
       message: 'Push notification token synchronized.',
     };
+  },
+
+  async refreshTokenIfNeeded(input: {
+    previousToken: string | null;
+    nextToken: string;
+    deviceLabel?: string;
+  }): Promise<PushRegistrationOutcome | null> {
+    if (!input.nextToken.trim() || input.previousToken === input.nextToken.trim()) {
+      return null;
+    }
+    if (input.previousToken) {
+      await mobileServices.notification.revokePushToken?.(input.previousToken).catch(() => undefined);
+    }
+    return this.registerTokenWithBackend({
+      expoPushToken: input.nextToken,
+      deviceLabel: input.deviceLabel,
+    });
+  },
+
+  resolveTapTarget(data: Record<string, unknown> | null | undefined): PushNotificationTapTarget {
+    if (!data) return { screen: 'Notifications' };
+    if (typeof data.notificationId === 'string' && data.notificationId) {
+      return { screen: 'NotificationDetail', params: { notificationId: data.notificationId } };
+    }
+    const deepLink = typeof data.deepLink === 'string' ? data.deepLink : '';
+    if (data.severity === 'critical' || deepLink.includes('/alerts')) {
+      return { screen: 'CriticalAlerts' };
+    }
+    if (deepLink.includes('/security')) {
+      return { screen: 'AccountSecurity' };
+    }
+    if (deepLink.includes('/control')) {
+      return {
+        screen: 'ChargingControl',
+        params: typeof data.deviceId === 'string' ? { deviceId: data.deviceId } : undefined,
+      };
+    }
+    return { screen: 'Notifications' };
   },
 
   async revokeOnLogout(expoPushToken?: string): Promise<void> {

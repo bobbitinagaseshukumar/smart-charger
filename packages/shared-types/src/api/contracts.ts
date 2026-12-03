@@ -468,17 +468,128 @@ export interface RealtimeDeviceEvent {
     | 'command.acknowledged'
     | 'command.executed'
     | 'command.failed'
-    | 'charging.configuration.updated'
-    | 'notification.created'
-    | 'session.updated';
+      | 'charging.configuration.updated'
+      | 'notification.created'
+      | 'notification.updated'
+      | 'notification.read'
+      | 'notification.deleted'
+      | 'critical_alert.created'
+      | 'critical_alert.updated'
+      | 'session.updated';
   deviceId?: string;
   payload: Record<string, unknown>;
   timestamp: string;
 }
 
+export type NotificationFilterTab =
+  | 'ALL'
+  | 'UNREAD'
+  | 'READ'
+  | 'CHARGING'
+  | 'DEVICE'
+  | 'WARNING'
+  | 'CRITICAL'
+  | 'SECURITY'
+  | 'SUCCESS';
+
+export interface NotificationListParams {
+  page?: number;
+  limit?: number;
+  filter?: NotificationFilterTab;
+  search?: string;
+  deviceId?: string;
+  from?: string;
+  to?: string;
+}
+
 export interface NotificationsListResponse {
   items: AppNotification[];
   unreadCount: number;
+  criticalUnreadCount?: number;
+  page?: number;
+  limit?: number;
+  total?: number | null;
+}
+
+export interface NotificationDeliveryAttemptDto {
+  id: string;
+  notificationId: string | null;
+  channel: 'in_app' | 'push' | 'email';
+  status: string;
+  attemptCount: number;
+  providerMessageId: string | null;
+  providerName: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  deliveredAt?: string | null;
+  bouncedAt?: string | null;
+}
+
+export interface NotificationDetailBundle {
+  notification: AppNotification;
+  device: {
+    id: string;
+    publicDeviceId: string;
+    name: string;
+    relayState: RelayState;
+    isOnline: boolean;
+    firmwareVersion: string | null;
+    lastSeenAt: string | null;
+  } | null;
+  latestTelemetry: {
+    batteryPercentage: number | null;
+    reportedAt: string | null;
+    isStale: boolean;
+  } | null;
+  recommendedAction: {
+    label: string;
+    description: string;
+    route: string;
+  };
+  deliveryAttempts: NotificationDeliveryAttemptDto[];
+  relatedActivity: Array<{
+    id: string;
+    eventType: string;
+    summary: string;
+    occurredAt: string;
+  }>;
+}
+
+export interface CriticalAlertItem {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  publicDeviceId: string;
+  faultCode: string;
+  category: string;
+  severity: 'info' | 'warning' | 'critical';
+  source: string;
+  description: string;
+  chargingDisabled: boolean;
+  safetyLockActivated: boolean;
+  controllerSafetyState: string;
+  status: 'ACTIVE' | 'RECOVERED';
+  detectedAt: string;
+  latestOccurrenceAt: string;
+  occurrenceCount: number;
+  recoveredAt: string | null;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+}
+
+export interface NotificationHistoryItem {
+  id: string;
+  notificationId: string | null;
+  eventId: string;
+  notificationType: string;
+  title: string | null;
+  deviceId: string | null;
+  deviceName: string | null;
+  channel: string;
+  deliveryStatus: string;
+  isRead: boolean | null;
+  failureReason: string | null;
+  createdAt: string;
 }
 
 export interface DeviceRoom {

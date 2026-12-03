@@ -47,6 +47,11 @@ import {
   AutomationRulesScreen,
 } from './src/screens/AutomationScreens';
 import {
+  CriticalAlertsScreen,
+  NotificationDetailScreen,
+  NotificationHistoryScreen,
+} from './src/screens/NotificationScreens';
+import {
   AboutScreen,
   AccountSecurityScreen,
   ChangePasswordScreen,
@@ -147,8 +152,11 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />
             <AppStack.Screen name="AutomationRules" component={AutomationRulesScreen} options={{ title: 'Automation Rules' }} />
             <AppStack.Screen name="AutomationHistory" component={AutomationHistoryScreen} options={{ title: 'Automation History' }} />
-            <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
+            <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notification Center' }} />
+            <AppStack.Screen name="NotificationDetail" component={NotificationDetailScreen} options={{ title: 'Notification Detail' }} />
             <AppStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notification Preferences' }} />
+            <AppStack.Screen name="CriticalAlerts" component={CriticalAlertsScreen} options={{ title: 'Critical Safety Alerts' }} />
+            <AppStack.Screen name="NotificationHistory" component={NotificationHistoryScreen} options={{ title: 'Notification History' }} />
             <AppStack.Screen name="EditProfile" component={EditProfileScreen} options={{ title: 'Edit Profile' }} />
             <AppStack.Screen name="ChangeEmail" component={ChangeEmailScreen} options={{ title: 'Change Email' }} />
             <AppStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />

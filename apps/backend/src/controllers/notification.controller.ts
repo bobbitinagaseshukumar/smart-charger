@@ -24,6 +24,11 @@ export const notificationController = {
     sendSuccess(res, data, 'Notification marked as read.');
   }),
 
+  markUnread: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.markUnread(req.auth!, req.params.notificationId);
+    sendSuccess(res, data, 'Notification marked as unread.');
+  }),
+
   markAllRead: asyncHandler(async (req: Request, res: Response) => {
     const data = await notificationService.markAllRead(req.auth!);
     sendSuccess(res, data, 'All notifications marked as read.');
@@ -34,9 +39,30 @@ export const notificationController = {
     sendSuccess(res, data, 'Notification deleted.');
   }),
 
+  bulkDelete: asyncHandler(async (req: Request, res: Response) => {
+    const ids = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : [];
+    const data = await notificationService.bulkDeleteNotifications(req.auth!, ids);
+    sendSuccess(res, data, 'Selected notifications deleted.');
+  }),
+
   clearAll: asyncHandler(async (req: Request, res: Response) => {
     const data = await notificationService.clearAllNotifications(req.auth!);
     sendSuccess(res, data, 'Notifications cleared.');
+  }),
+
+  listCriticalAlerts: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.listCriticalAlerts(req.auth!, req.query);
+    sendSuccess(res, data, 'Critical alerts retrieved.');
+  }),
+
+  acknowledgeCriticalAlert: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.acknowledgeCriticalAlert(req.auth!, req.params.faultId);
+    sendSuccess(res, data, 'Critical alert acknowledged.');
+  }),
+
+  listHistory: asyncHandler(async (req: Request, res: Response) => {
+    const data = await notificationService.listNotificationHistory(req.auth!, req.query);
+    sendSuccess(res, data, 'Notification delivery history retrieved.');
   }),
 
   getPreferences: asyncHandler(async (req: Request, res: Response) => {

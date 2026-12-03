@@ -14,6 +14,7 @@ import {
   Power,
   Settings,
   Shield,
+  ShieldAlert,
   Sliders,
   Sun,
   User,
@@ -23,15 +24,24 @@ import {
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
+import { webServices } from '../../services/webServices';
 import { ConnectionIndicator } from '../domain/ConnectionIndicator';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
 
 export const DashboardLayout: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
-  const { unreadCount, wsState } = useDashboard();
+  const {
+    notifications,
+    unreadCount,
+    criticalUnreadCount,
+    activeCriticalAlertsCount,
+    wsState,
+    refreshNotifications,
+  } = useDashboard();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
 
   const links = [
@@ -42,7 +52,14 @@ export const DashboardLayout: React.FC = () => {
     { to: '/app/automation', label: 'Automation Settings', icon: Sliders },
     { to: '/app/schedules', label: 'Charging Schedules', icon: CalendarClock },
     { to: '/app/history', label: 'Charging History', icon: Activity },
-    { to: '/app/notifications', label: 'Notifications', icon: Bell, badge: unreadCount },
+    { to: '/app/notifications', label: 'Notification Center', icon: Bell, badge: unreadCount },
+    {
+      to: '/app/alerts',
+      label: 'Critical Alerts',
+      icon: ShieldAlert,
+      badge: activeCriticalAlertsCount,
+      dangerBadge: activeCriticalAlertsCount > 0,
+    },
     { to: '/app/profile', label: 'Account Profile', icon: User },
     { to: '/app/security', label: 'Security Settings', icon: Shield },
     { to: '/app/preferences', label: 'Preferences', icon: Settings },
@@ -89,7 +106,9 @@ export const DashboardLayout: React.FC = () => {
                 <Icon size={17} />
                 <span style={{ flex: 1 }}>{item.label}</span>
                 {item.badge !== undefined && item.badge > 0 && (
-                  <span className="badge badge-info">{item.badge}</span>
+                  <span className={`badge ${'dangerBadge' in item && item.dangerBadge ? 'badge-danger' : 'badge-info'}`}>
+                    {item.badge}
+                  </span>
                 )}
               </NavLink>
             );
@@ -123,7 +142,120 @@ export const DashboardLayout: React.FC = () => {
             <ConnectionIndicator wsState={wsState} />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label="Notification Center Menu"
+              onClick={() => setBellOpen((prev) => !prev)}
+              style={{ position: 'relative' }}
+            >
+              <Bell size={16} color={criticalUnreadCount > 0 || activeCriticalAlertsCount > 0 ? 'var(--danger)' : undefined} />
+              {unreadCount > 0 && (
+                <span
+                  className={`badge ${criticalUnreadCount > 0 ? 'badge-danger' : 'badge-info'}`}
+                  style={{ marginLeft: 4, fontSize: 11 }}
+                >
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            {bellOpen && (
+              <div
+                className="card"
+                role="region"
+                aria-label="Latest Notifications Preview"
+                style={{
+                  position: 'absolute',
+                  top: 44,
+                  right: 0,
+                  width: 340,
+                  maxWidth: '92vw',
+                  zIndex: 50,
+                  padding: 14,
+                  boxShadow: '0 12px 32px rgba(15, 23, 42, 0.18)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <strong style={{ fontSize: 14 }}>Notifications ({unreadCount} unread)</strong>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={async () => {
+                        const res = await webServices.notification.markAllRead();
+                        if (res.ok) await refreshNotifications();
+                      }}
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+
+                {(criticalUnreadCount > 0 || activeCriticalAlertsCount > 0) && (
+                  <Link
+                    to="/app/alerts"
+                    onClick={() => setBellOpen(false)}
+                    style={{
+                      display: 'block',
+                      padding: 8,
+                      borderRadius: 8,
+                      background: 'var(--danger-soft)',
+                      color: 'var(--danger)',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      marginBottom: 10,
+                    }}
+                  >
+                    {activeCriticalAlertsCount} active critical safety alert(s) — Review now
+                  </Link>
+                )}
+
+                {notifications.length === 0 ? (
+                  <p style={{ margin: '8px 0', fontSize: 13, color: 'var(--text-muted)' }}>
+                    No recent notifications.
+                  </p>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+                    {notifications.slice(0, 4).map((n) => (
+                      <Link
+                        key={n.id}
+                        to={`/app/notifications/${encodeURIComponent(n.id)}`}
+                        onClick={async () => {
+                          setBellOpen(false);
+                          if (!n.isRead) {
+                            await webServices.notification.markRead(n.id);
+                            await refreshNotifications();
+                          }
+                        }}
+                        style={{
+                          display: 'block',
+                          padding: 8,
+                          borderRadius: 8,
+                          border: '1px solid var(--border)',
+                          background: n.isRead ? 'transparent' : 'var(--accent-soft)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{n.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{n.body}</div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                  <Link to="/app/notifications" onClick={() => setBellOpen(false)} style={{ fontWeight: 600 }}>
+                    View all notifications
+                  </Link>
+                  <Link to="/app/notifications/settings" onClick={() => setBellOpen(false)}>
+                    Settings
+                  </Link>
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm"

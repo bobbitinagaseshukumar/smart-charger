@@ -28,6 +28,12 @@ import {
   ProfilePage,
   SecurityPage as DashboardSecurityPage,
 } from './pages/dashboard/AccountAndHistoryPages';
+import {
+  CriticalAlertsPage,
+  NotificationDetailPage,
+  NotificationHistoryPage,
+  NotificationSettingsPage,
+} from './pages/dashboard/NotificationCenterPages';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -72,6 +78,10 @@ export const AppRoutes: React.FC = () => (
       <Route path="schedules" element={<SchedulesPage />} />
       <Route path="history" element={<HistoryPage />} />
       <Route path="notifications" element={<NotificationsPage />} />
+      <Route path="notifications/history" element={<NotificationHistoryPage />} />
+      <Route path="notifications/settings" element={<NotificationSettingsPage />} />
+      <Route path="notifications/:notificationId" element={<NotificationDetailPage />} />
+      <Route path="alerts" element={<CriticalAlertsPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="security" element={<DashboardSecurityPage />} />
       <Route path="preferences" element={<AccountPreferencesPage />} />
