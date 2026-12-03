@@ -174,6 +174,9 @@ function buildDetailRows(ctx: EmailRenderContext, formattedTime: string): Array<
   if (typeof m.newOwnerEmail === 'string' && m.newOwnerEmail.trim()) {
     rows.push({ label: 'New Owner', value: m.newOwnerEmail.trim() });
   }
+  if (typeof m.maskedEmail === 'string' && m.maskedEmail.trim()) {
+    rows.push({ label: 'Account', value: m.maskedEmail.trim() });
+  }
 
   rows.push({ label: 'Event Time', value: formattedTime });
   return rows;
@@ -207,6 +210,25 @@ export const emailLayoutService = {
         : ctx.metadata?.resolvedAutomatically === false
         ? 'No — condition remains active until cleared or restored.'
         : null;
+
+    const otpCode =
+      ctx.eventType === 'password_reset_otp' &&
+      typeof ctx.metadata?.otpCode === 'string' &&
+      /^\d{6}$/.test(ctx.metadata.otpCode)
+        ? ctx.metadata.otpCode
+        : null;
+
+    const otpHtml = otpCode
+      ? `
+        <div style="margin:20px 0;padding:20px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;text-align:center;">
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#475569;margin-bottom:8px;">Your Verification Code</div>
+          <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.28em;color:#0b192e;background:#ffffff;display:inline-block;padding:12px 22px;border-radius:8px;border:1px solid #cbd5e1;">${escapeHtml(
+            otpCode
+          )}</div>
+          <div style="margin-top:10px;font-size:13px;font-weight:600;color:#b45309;">This code expires in 5 minutes.</div>
+          <div style="margin-top:6px;font-size:12px;color:#64748b;">Smart Switch Security Team</div>
+        </div>`
+      : '';
 
     const detailRowsHtml = rows
       .map(
@@ -295,6 +317,8 @@ export const emailLayoutService = {
                 description
               )}</p>
 
+              ${otpHtml}
+
               <!-- Event Telemetry / Context Table -->
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="ss-table" style="border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;border-collapse:collapse;margin-bottom:18px;">
                 ${detailRowsHtml}
@@ -362,7 +386,9 @@ export const emailLayoutService = {
       `Hello ${greetingName},`,
       '',
       description,
-      '',
+      ...(otpCode
+        ? ['', `Your verification code is: ${otpCode}`, 'This code expires in 5 minutes.', '']
+        : ['']),
       ...rows.map((r) => `${r.label}: ${r.value}`),
       ...(automationImpact ? ['', `Automation & Safety Impact: ${automationImpact}`] : []),
       ...(resolvedAutoMsg ? [`Auto-Resolution: ${resolvedAutoMsg}`] : []),

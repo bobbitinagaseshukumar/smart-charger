@@ -1,6 +1,6 @@
 import { createSupabaseAdminClient } from '../config/supabase.js';
 import { ApiError } from '../utils/ApiError.js';
-import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
+import { passwordResetService } from './password-reset.service.js';
 import { emailChannel } from '../modules/notifications/channels/email.channel.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
@@ -49,19 +49,11 @@ export const userService = {
     return data;
   },
 
-  async changePassword(auth: AuthenticatedUserContext, newPassword: string) {
-    const { error } = await auth.supabase.auth.updateUser({ password: newPassword });
-    if (error) {
-      throw new ApiError(400, 'PASSWORD_CHANGE_FAILED', error.message);
-    }
-    await notificationDispatcherService
-      .dispatch({
-        userId: auth.userId,
-        eventType: 'password_changed',
-        sourceEventId: `pw_chg_${auth.userId}_${Date.now()}`,
-      })
-      .catch(() => undefined);
-    return { message: 'Password updated successfully.' };
+  async changePassword(
+    auth: AuthenticatedUserContext,
+    input: { currentPassword?: string; newPassword: string; confirmPassword?: string }
+  ) {
+    return passwordResetService.changePassword(auth, input);
   },
 
   async listSecuritySessions(auth: AuthenticatedUserContext) {

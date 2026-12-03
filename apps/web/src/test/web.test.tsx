@@ -75,15 +75,28 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(screen.getAllByRole('link', { name: /How It Works/i }).length).toBeGreaterThan(0);
   });
 
-  it('redirects unauthenticated dashboard route to login', () => {
+  it('redirects unauthenticated dashboard route to redesigned Welcome Back login page', () => {
     renderAt('/app');
-    expect(screen.getByText(/Sign in to SMART SWITCH/i)).toBeInTheDocument();
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to manage your smart charging devices/i)).toBeInTheDocument();
   });
 
-  it('validates login form before calling backend', () => {
+  it('validates login form and toggles password visibility cleanly', () => {
     renderAt('/login');
+    const pwInput = screen.getByLabelText('Password') as HTMLInputElement;
+    expect(pwInput.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: /Show Password/i }));
+    expect(pwInput.type).toBe('text');
+
     fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/valid email address/i);
+  });
+
+  it('renders OTP forgot-password stage and validates email before dispatching OTP', () => {
+    renderAt('/forgot-password');
+    expect(screen.getByText(/Forgot Your Password\?/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Send OTP/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/valid registered email/i);
   });
 
   it('displays explicit battery telemetry provenance without fabricating numbers', () => {

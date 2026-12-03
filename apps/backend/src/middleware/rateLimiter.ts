@@ -54,3 +54,16 @@ export const pairingRateLimiter = rateLimit({
     timestamp: new Date().toISOString(),
   },
 });
+
+export const otpRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many verification code requests. Please wait before trying again.',
+    code: 'OTP_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});

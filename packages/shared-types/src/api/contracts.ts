@@ -65,6 +65,44 @@ export interface ForgotPasswordRequest {
   email: string;
 }
 
+export interface RequestPasswordOtpRequest {
+  email: string;
+}
+
+export interface RequestPasswordOtpResponse {
+  accepted: boolean;
+  challengeToken: string;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  message: string;
+}
+
+export interface VerifyPasswordOtpRequest {
+  email: string;
+  challengeToken: string;
+  otp: string;
+}
+
+export interface VerifyPasswordOtpResponse {
+  verified: boolean;
+  resetToken: string;
+  expiresAt: string;
+  message: string;
+}
+
+export interface CompletePasswordResetRequest {
+  resetToken: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export interface CompletePasswordResetResponse {
+  passwordUpdated: boolean;
+  sessionsRevoked: boolean;
+  message: string;
+}
+
 export interface ResetPasswordRequest {
   token: string;
   newPassword: string;
@@ -78,6 +116,7 @@ export interface UpdateProfileRequest {
 export interface ChangePasswordRequest {
   currentPassword: string;
   newPassword: string;
+  confirmPassword?: string;
 }
 
 export interface DashboardOverviewResponse {

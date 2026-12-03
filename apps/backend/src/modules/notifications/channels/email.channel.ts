@@ -145,6 +145,8 @@ export const emailChannel = {
 
     if (input.persistAttempt !== false) {
       try {
+        const safeMetadata = { ...(input.metadata ?? {}) };
+        delete safeMetadata.otpCode;
         const admin = createSupabaseAdminClient();
         await admin.from('notification_delivery_attempts').insert({
           notification_id: null,
@@ -168,7 +170,7 @@ export const emailChannel = {
           idempotency_key: idempotencyKey,
           accepted_at: outcome.status === 'ACCEPTED_BY_BREVO' ? nowIso : null,
           error_message: outcome.errorMessage ?? null,
-          metadata: input.metadata ?? {},
+          metadata: safeMetadata,
         });
       } catch {
         // Non-blocking audit insert failure

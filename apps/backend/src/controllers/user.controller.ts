@@ -15,7 +15,7 @@ export const userController = {
   }),
 
   changePassword: asyncHandler(async (req: Request, res: Response) => {
-    const result = await userService.changePassword(req.auth!, req.body.newPassword);
+    const result = await userService.changePassword(req.auth!, req.body);
     sendSuccess(res, result, 'Password updated.');
   }),
 

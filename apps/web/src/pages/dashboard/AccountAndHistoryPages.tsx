@@ -8,6 +8,8 @@ import type {
   SecuritySessionInfo,
   TestEmailResponse,
 } from '@smart-switch/shared-types';
+import { evaluatePasswordPolicy } from '@smart-switch/shared-types';
+import { PasswordStrengthMeter } from '../public/AuthPages';
 import {
   AppButton,
   AppHeader,
@@ -678,7 +680,9 @@ export const ProfilePage: React.FC = () => {
 export const SecurityPage: React.FC = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [sessions, setSessions] = useState<SecuritySessionInfo[]>([]);
 
   useEffect(() => {
@@ -689,23 +693,52 @@ export const SecurityPage: React.FC = () => {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      setFeedback('New password must be at least 8 characters.');
+    if (savingPassword) return;
+    setFeedback(null);
+
+    if (!currentPassword) {
+      setFeedback({ type: 'error', text: 'Please enter your current password.' });
       return;
     }
-    const res = await webServices.user.changePassword({ currentPassword, newPassword });
-    setFeedback(res.ok ? res.data.message : res.error.message);
+    const policy = evaluatePasswordPolicy(newPassword);
+    if (!policy.valid) {
+      setFeedback({ type: 'error', text: `New password requirements: ${policy.errors.join(', ')}.` });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setFeedback({ type: 'error', text: 'New password and confirm password do not match.' });
+      return;
+    }
+
+    setSavingPassword(true);
+    const res = await webServices.auth.changePassword({
+      currentPassword,
+      newPassword,
+      confirmPassword: confirmNewPassword,
+    });
+    setSavingPassword(false);
+
+    if (res.ok) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setFeedback({ type: 'success', text: res.data.message });
+    } else {
+      setFeedback({ type: 'error', text: res.error.message });
+    }
   };
 
   return (
     <div>
       <AppHeader title="Security Settings" subtitle="Password updates and active session governance." />
       <div className="grid-2">
-        <form className="card" onSubmit={handlePasswordChange}>
+        <form className="card" onSubmit={handlePasswordChange} noValidate>
           <h2 className="card-title" style={{ marginBottom: 12 }}>Change Password</h2>
           <AppInput
             label="Current Password"
             type="password"
+            showPasswordToggle
+            autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             required
@@ -713,12 +746,37 @@ export const SecurityPage: React.FC = () => {
           <AppInput
             label="New Password"
             type="password"
+            showPasswordToggle
+            autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             required
           />
-          {feedback && <p style={{ fontSize: 13, color: 'var(--info)' }}>{feedback}</p>}
-          <AppButton type="submit">Update Password</AppButton>
+          {newPassword.length > 0 && <PasswordStrengthMeter password={newPassword} />}
+          <AppInput
+            label="Confirm New Password"
+            type="password"
+            showPasswordToggle
+            autoComplete="new-password"
+            value={confirmNewPassword}
+            onChange={(e) => setConfirmNewPassword(e.target.value)}
+            required
+          />
+          {feedback && (
+            <p
+              role={feedback.type === 'error' ? 'alert' : 'status'}
+              style={{
+                fontSize: 13,
+                color: feedback.type === 'error' ? 'var(--danger)' : 'var(--success)',
+                marginBottom: 12,
+              }}
+            >
+              {feedback.text}
+            </p>
+          )}
+          <AppButton type="submit" loading={savingPassword} disabled={savingPassword}>
+            Update Password
+          </AppButton>
         </form>
 
         <div className="card">

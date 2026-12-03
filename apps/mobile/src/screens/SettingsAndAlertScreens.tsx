@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
+  evaluatePasswordPolicy,
   spacing,
   type NotificationPreferences,
   type SecuritySessionInfo,
@@ -274,14 +275,22 @@ export const ChangePasswordScreen: React.FC = () => {
   const { palette } = useMobileApp();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  const policy = evaluatePasswordPolicy(newPassword);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
+      keyboardShouldPersistTaps="handled"
     >
       <AppCard>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: palette.textPrimary, marginBottom: 12 }}>
+          Change Password
+        </Text>
         <AppInput
           label="Current Password"
           secureTextEntry
@@ -293,14 +302,44 @@ export const ChangePasswordScreen: React.FC = () => {
           secureTextEntry
           value={newPassword}
           onChangeText={setNewPassword}
+          hint={
+            newPassword
+              ? `Strength: ${policy.label} — 12+ chars, upper, lower, number, symbol`
+              : 'Minimum 12 characters with upper, lower, number & symbol'
+          }
+        />
+        <AppInput
+          label="Confirm New Password"
+          secureTextEntry
+          value={confirmPassword}
+          onChangeText={setConfirmPassword}
         />
         {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
         <AppButton
-          title="Change Password"
+          title="Save New Password"
+          loading={saving}
+          disabled={saving}
           onPress={async () => {
-            if (newPassword.length < 8) return setMsg('Minimum 8 characters required.');
-            const res = await mobileServices.user.changePassword({ currentPassword, newPassword });
-            setMsg(res.ok ? res.data.message : res.error.message);
+            if (saving) return;
+            if (!currentPassword) return setMsg('Enter your current password.');
+            if (!policy.valid) return setMsg(`Password requirements: ${policy.errors.join(', ')}.`);
+            if (newPassword !== confirmPassword) return setMsg('Passwords do not match.');
+
+            setSaving(true);
+            const res = await mobileServices.auth.changePassword({
+              currentPassword,
+              newPassword,
+              confirmPassword,
+            });
+            setSaving(false);
+            if (res.ok) {
+              setCurrentPassword('');
+              setNewPassword('');
+              setConfirmPassword('');
+              setMsg(res.data.message);
+            } else {
+              setMsg(res.error.message);
+            }
           }}
         />
       </AppCard>

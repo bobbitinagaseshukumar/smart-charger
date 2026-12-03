@@ -29,8 +29,33 @@ export const resetPasswordSchema = z.object({
 });
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(6).optional(),
-  newPassword: z.string().min(8, 'New password must be at least 8 characters.'),
+  currentPassword: z.string().min(1, 'Current password is required.'),
+  newPassword: z.string().min(12, 'New password must be at least 12 characters.'),
+  confirmPassword: z.string().min(12, 'Confirmation password is required.').optional(),
+});
+
+export const requestPasswordOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+});
+
+export const resendPasswordOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+});
+
+export const verifyPasswordOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Verification code must be 6 numeric digits.'),
+});
+
+export const completePasswordResetSchema = z.object({
+  resetToken: z.string().trim().min(32, 'Valid reset token is required.'),
+  newPassword: z.string().min(12, 'Password must be at least 12 characters.'),
+  confirmPassword: z.string().min(12, 'Confirmation password must match.'),
 });
 
 export const updateProfileSchema = z

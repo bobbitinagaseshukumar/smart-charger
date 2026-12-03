@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { authService } from '../services/auth.service.js';
+import { passwordResetService } from '../services/password-reset.service.js';
 import { moduleNotificationService } from '../modules/notifications/services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -49,5 +50,49 @@ export const authController = {
   passwordRecovery: asyncHandler(async (req: Request, res: Response) => {
     const data = await authService.requestPasswordRecovery(req.body.email);
     sendSuccess(res, data, 'Password recovery processed.');
+  }),
+
+  requestPasswordOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await passwordResetService.requestOtp({
+      email: req.body.email,
+      requestIp: req.ip,
+    });
+    sendSuccess(res, data, 'Verification code request processed.');
+  }),
+
+  resendPasswordOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await passwordResetService.resendOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      requestIp: req.ip,
+    });
+    sendSuccess(res, data, 'Verification code resent.');
+  }),
+
+  verifyPasswordOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await passwordResetService.verifyOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      otp: req.body.otp,
+    });
+    sendSuccess(res, data, 'Verification code accepted.');
+  }),
+
+  completePasswordReset: asyncHandler(async (req: Request, res: Response) => {
+    const data = await passwordResetService.completeReset({
+      resetToken: req.body.resetToken,
+      newPassword: req.body.newPassword,
+      confirmPassword: req.body.confirmPassword,
+    });
+    sendSuccess(res, data, 'Password reset completed.');
+  }),
+
+  changePassword: asyncHandler(async (req: Request, res: Response) => {
+    const data = await passwordResetService.changePassword(req.auth!, {
+      currentPassword: req.body.currentPassword,
+      newPassword: req.body.newPassword,
+      confirmPassword: req.body.confirmPassword,
+    });
+    sendSuccess(res, data, 'Password updated successfully.');
   }),
 };

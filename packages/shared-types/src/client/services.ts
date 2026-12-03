@@ -9,6 +9,8 @@ import type {
   ChangePasswordRequest,
   ChargingTrendsResponse,
   CommandExecutionResponse,
+  CompletePasswordResetRequest,
+  CompletePasswordResetResponse,
   CreateScheduleRequest,
   DashboardOverviewResponse,
   DeviceAnalyticsResponse,
@@ -28,11 +30,15 @@ import type {
   PairingConfirmRequest,
   RealtimeDeviceEvent,
   RegisterRequest,
+  RequestPasswordOtpRequest,
+  RequestPasswordOtpResponse,
   ResetPasswordRequest,
   SecuritySessionInfo,
   TestEmailResponse,
   UpdateProfileRequest,
   UpdateRuleRequest,
+  VerifyPasswordOtpRequest,
+  VerifyPasswordOtpResponse,
 } from '../api/contracts';
 import type {
   ChargingHistoryEntry,
@@ -96,6 +102,60 @@ export function createAuthService(
         skipAuth: true,
       }),
 
+    requestPasswordOtp: (
+      payload: RequestPasswordOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<RequestPasswordOtpResponse>> =>
+      http.request<RequestPasswordOtpResponse>('/api/auth/password-reset/request-otp', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    verifyPasswordOtp: (
+      payload: VerifyPasswordOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<VerifyPasswordOtpResponse>> =>
+      http.request<VerifyPasswordOtpResponse>('/api/auth/password-reset/verify-otp', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    resendPasswordOtp: (
+      payload: { email: string; challengeToken: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<RequestPasswordOtpResponse>> =>
+      http.request<RequestPasswordOtpResponse>('/api/auth/password-reset/resend-otp', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    completePasswordReset: (
+      payload: CompletePasswordResetRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<CompletePasswordResetResponse>> =>
+      http.request<CompletePasswordResetResponse>('/api/auth/password-reset/complete', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    changePassword: (
+      payload: ChangePasswordRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ message: string }>> =>
+      http.request<{ message: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
     resetPassword: (payload: ResetPasswordRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
       http.request('/api/auth/reset-password', {
         method: 'POST',
@@ -114,6 +174,14 @@ export function createAuthService(
 
     logout: (signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request('/api/auth/logout', { method: 'POST', signal }),
+
+    refreshSession: (refreshToken: string, signal?: AbortSignal): Promise<ApiResult<AuthSession>> =>
+      http.request<AuthSession>('/api/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken },
+        signal,
+        skipAuth: true,
+      }),
   };
 }
 

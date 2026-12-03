@@ -1,15 +1,20 @@
 import { Router } from 'express';
 import { authController } from '../controllers/auth.controller.js';
 import { authenticateUser } from '../middleware/authenticate.js';
-import { authRateLimiter } from '../middleware/rateLimiter.js';
+import { authRateLimiter, otpRateLimiter } from '../middleware/rateLimiter.js';
 import { validateBody } from '../middleware/validate.js';
 import {
+  changePasswordSchema,
+  completePasswordResetSchema,
   firebaseGoogleLoginSchema,
   loginSchema,
   passwordRecoverySchema,
   refreshTokenSchema,
   registerSchema,
+  requestPasswordOtpSchema,
+  resendPasswordOtpSchema,
   resetPasswordSchema,
+  verifyPasswordOtpSchema,
 } from '../schemas/auth.schema.js';
 
 const router = Router();
@@ -33,6 +38,37 @@ router.post(
   authRateLimiter,
   validateBody(passwordRecoverySchema),
   authController.passwordRecovery
+);
+router.post(
+  '/password-reset/request-otp',
+  otpRateLimiter,
+  validateBody(requestPasswordOtpSchema),
+  authController.requestPasswordOtp
+);
+router.post(
+  '/password-reset/resend-otp',
+  otpRateLimiter,
+  validateBody(resendPasswordOtpSchema),
+  authController.resendPasswordOtp
+);
+router.post(
+  '/password-reset/verify-otp',
+  otpRateLimiter,
+  validateBody(verifyPasswordOtpSchema),
+  authController.verifyPasswordOtp
+);
+router.post(
+  '/password-reset/complete',
+  otpRateLimiter,
+  validateBody(completePasswordResetSchema),
+  authController.completePasswordReset
+);
+router.post(
+  '/change-password',
+  authenticateUser,
+  authRateLimiter,
+  validateBody(changePasswordSchema),
+  authController.changePassword
 );
 
 export default router;

@@ -14,12 +14,52 @@ import {
 } from '../services/webServices';
 import { signInWithGooglePopup, signOutFirebase } from '../services/firebaseAuth';
 
+const REFRESH_TOKEN_KEY = 'smart_switch_refresh_token';
+
+function persistSessionRefreshToken(refreshToken: string, rememberMe: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (rememberMe) {
+      window.localStorage?.setItem(REFRESH_TOKEN_KEY, refreshToken);
+      window.sessionStorage?.removeItem(REFRESH_TOKEN_KEY);
+    } else {
+      window.sessionStorage?.setItem(REFRESH_TOKEN_KEY, refreshToken);
+      window.localStorage?.removeItem(REFRESH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage unavailability cleanly
+  }
+}
+
+function readStoredRefreshToken(): { token: string; remembered: boolean } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const ss = window.sessionStorage?.getItem(REFRESH_TOKEN_KEY);
+    if (ss) return { token: ss, remembered: false };
+    const ls = window.localStorage?.getItem(REFRESH_TOKEN_KEY);
+    if (ls) return { token: ls, remembered: true };
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function clearStoredRefreshTokens() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.removeItem(REFRESH_TOKEN_KEY);
+    window.sessionStorage?.removeItem(REFRESH_TOKEN_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   authError: ApiError | null;
-  login: (payload: LoginRequest) => Promise<ApiResult<AuthSession>>;
+  login: (payload: LoginRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<AuthSession>>;
   loginWithGoogle: () => Promise<ApiResult<AuthSession>>;
   register: (payload: RegisterRequest) => Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>>;
   logout: () => Promise<void>;
@@ -36,15 +76,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const handleForceLogout = useCallback(() => {
     setWebAccessToken(null);
+    clearStoredRefreshTokens();
     setUser(null);
     webServices.websocket.disconnect();
   }, []);
 
   useEffect(() => {
     registerUnauthorizedHandler(handleForceLogout);
+
+    // Restore active session transparently when refresh token is present
+    const stored = readStoredRefreshToken();
+    if (!stored) return;
+    void (async () => {
+      const refreshed = await webServices.auth.refreshSession(stored.token);
+      if (refreshed.ok) {
+        setWebAccessToken(refreshed.data.accessToken);
+        persistSessionRefreshToken(refreshed.data.refreshToken, stored.remembered);
+        const prof = await webServices.user.getProfile();
+        if (prof.ok) {
+          setUser(prof.data);
+          void webServices.websocket.connect();
+        }
+      } else if (refreshed.error.code === 'UNAUTHORIZED') {
+        clearStoredRefreshTokens();
+      }
+    })();
   }, [handleForceLogout]);
 
-  const login = async (payload: LoginRequest): Promise<ApiResult<AuthSession>> => {
+  const login = async (
+    payload: LoginRequest,
+    options?: { rememberMe?: boolean }
+  ): Promise<ApiResult<AuthSession>> => {
     setIsLoading(true);
     setAuthError(null);
     const result = await webServices.auth.login(payload);
@@ -52,6 +114,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (result.ok) {
       setWebAccessToken(result.data.accessToken);
+      if (result.data.refreshToken) {
+        persistSessionRefreshToken(result.data.refreshToken, Boolean(options?.rememberMe));
+      }
       setUser(result.data.user);
       void webServices.websocket.connect();
     } else {
@@ -70,6 +135,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (result.ok) {
         setWebAccessToken(result.data.accessToken);
+        if (result.data.refreshToken) {
+          persistSessionRefreshToken(result.data.refreshToken, true);
+        }
         setUser(result.data.user);
         void webServices.websocket.connect();
       } else {

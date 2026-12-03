@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -80,30 +80,49 @@ export const AppButton: React.FC<{
 
 export const AppInput: React.FC<
   TextInputProps & { label: string; error?: string; hint?: string }
-> = ({ label, error, hint, style, ...rest }) => {
+> = ({ label, error, hint, style, secureTextEntry, ...rest }) => {
   const { palette } = useMobileApp();
+  const [revealed, setRevealed] = useState(false);
+  const isPassword = Boolean(secureTextEntry);
+
   return (
     <View style={{ marginBottom: spacing.md }}>
       <Text style={{ fontSize: 13, fontWeight: '600', color: palette.textSecondary, marginBottom: 6 }}>
         {label}
       </Text>
-      <TextInput
-        placeholderTextColor={palette.textMuted}
-        style={[
-          {
-            minHeight: 46,
-            borderRadius: radius.md,
-            borderWidth: 1,
-            borderColor: error ? palette.danger : palette.borderStrong,
-            backgroundColor: palette.surface,
-            color: palette.textPrimary,
-            paddingHorizontal: 12,
-            fontSize: 15,
-          },
-          style,
-        ]}
-        {...rest}
-      />
+      <View style={{ position: 'relative', justifyContent: 'center' }}>
+        <TextInput
+          placeholderTextColor={palette.textMuted}
+          secureTextEntry={isPassword ? !revealed : false}
+          style={[
+            {
+              minHeight: 46,
+              borderRadius: radius.md,
+              borderWidth: 1,
+              borderColor: error ? palette.danger : palette.borderStrong,
+              backgroundColor: palette.surface,
+              color: palette.textPrimary,
+              paddingHorizontal: 12,
+              paddingRight: isPassword ? 64 : 12,
+              fontSize: 15,
+            },
+            style,
+          ]}
+          {...rest}
+        />
+        {isPassword && (
+          <Pressable
+            onPress={() => setRevealed((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityLabel={revealed ? `Hide ${label}` : `Show ${label}`}
+            style={{ position: 'absolute', right: 12, paddingVertical: 6, paddingHorizontal: 4 }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '700', color: palette.accent }}>
+              {revealed ? 'Hide' : 'Show'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
       {error ? (
         <Text style={{ color: palette.danger, fontSize: 12, marginTop: 4 }}>{error}</Text>
       ) : hint ? (
