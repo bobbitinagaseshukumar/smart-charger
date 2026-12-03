@@ -23,13 +23,17 @@ export type AppStackParamList = {
   DevicePairing: { publicDeviceId: string; sessionId: string; bleChallengeToken: string };
   WifiProvisioning: { deviceName?: string; sessionId?: string } | undefined;
   DeviceDetails: { deviceId: string };
+  DeviceRooms: undefined;
   ChargingControl: { deviceId?: string } | undefined;
   Schedules: { deviceId?: string } | undefined;
   Notifications: undefined;
   NotificationSettings: undefined;
   EditProfile: undefined;
+  ChangeEmail: undefined;
   ChangePassword: undefined;
   AccountSecurity: undefined;
+  AccountPreferences: undefined;
+  DeleteAccount: undefined;
   ThemeSettings: undefined;
   LanguageSettings: undefined;
   HelpCentre: undefined;

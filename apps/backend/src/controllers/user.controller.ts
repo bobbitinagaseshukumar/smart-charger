@@ -14,9 +14,29 @@ export const userController = {
     sendSuccess(res, profile, 'Profile updated.');
   }),
 
+  uploadAvatar: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.uploadAvatar(req.auth!, req.body);
+    sendSuccess(res, result, 'Profile photo uploaded.');
+  }),
+
+  removeAvatar: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.removeAvatar(req.auth!);
+    sendSuccess(res, result, 'Profile photo removed.');
+  }),
+
+  requestEmailChange: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.requestEmailChange(req.auth!, req.body);
+    sendSuccess(res, result, 'Email change verification initiated.');
+  }),
+
   changePassword: asyncHandler(async (req: Request, res: Response) => {
     const result = await userService.changePassword(req.auth!, req.body);
     sendSuccess(res, result, 'Password updated.');
+  }),
+
+  getSecurityOverview: asyncHandler(async (req: Request, res: Response) => {
+    const overview = await userService.getSecurityOverview(req.auth!);
+    sendSuccess(res, overview, 'Security overview retrieved.');
   }),
 
   listSessions: asyncHandler(async (req: Request, res: Response) => {
@@ -29,8 +49,29 @@ export const userController = {
     sendSuccess(res, result, 'Security session revoked.');
   }),
 
+  revokeOtherSessions: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.revokeOtherSessions(req.auth!);
+    sendSuccess(res, result, 'Other active sessions revoked.');
+  }),
+
+  revokeAllSessions: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.revokeAllSessions(req.auth!);
+    sendSuccess(res, result, 'All active sessions revoked.');
+  }),
+
+  getPreferences: asyncHandler(async (req: Request, res: Response) => {
+    const prefs = await userService.getPreferences(req.auth!);
+    sendSuccess(res, prefs, 'Preferences retrieved.');
+  }),
+
+  updatePreferences: asyncHandler(async (req: Request, res: Response) => {
+    const prefs = await userService.updatePreferences(req.auth!, req.body);
+    sendSuccess(res, prefs, 'Preferences updated.');
+  }),
+
   deleteMe: asyncHandler(async (req: Request, res: Response) => {
-    const result = await userService.deleteAccount(req.auth!);
+    const hasBody = Boolean(req.body && Object.keys(req.body).length > 0);
+    const result = await userService.deleteAccount(req.auth!, hasBody ? req.body : undefined);
     sendSuccess(res, result, 'Account deleted according to data retention policy.');
   }),
 };

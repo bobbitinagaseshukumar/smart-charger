@@ -4,15 +4,23 @@ import { passwordResetService } from '../services/password-reset.service.js';
 import { moduleNotificationService } from '../modules/notifications/services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
+import { extractTrustedGeoLocation } from '../utils/clientSessionMeta.js';
+
+function readClientMeta(req: Request) {
+  return {
+    userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+    approximateLocation: extractTrustedGeoLocation(req.headers as Record<string, unknown>),
+  };
+}
 
 export const authController = {
   login: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.login(req.body);
+    const data = await authService.login(req.body, readClientMeta(req));
     sendSuccess(res, data, 'Signed in successfully.');
   }),
 
   firebaseGoogleLogin: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.loginWithFirebaseGoogle(req.body.idToken);
+    const data = await authService.loginWithFirebaseGoogle(req.body.idToken, readClientMeta(req));
     sendSuccess(res, data, 'Signed in with Google successfully.');
   }),
 
@@ -43,7 +51,7 @@ export const authController = {
   }),
 
   refresh: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.refreshSession(req.body.refreshToken);
+    const data = await authService.refreshSession(req.body.refreshToken, readClientMeta(req));
     sendSuccess(res, data, 'Session refreshed.');
   }),
 

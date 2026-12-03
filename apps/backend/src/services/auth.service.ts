@@ -8,9 +8,13 @@ import { ApiError } from '../utils/ApiError.js';
 import { verifyFirebaseIdToken } from '../utils/firebaseTokenVerifier.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
+import { recordUserAuthSession } from '../utils/clientSessionMeta.js';
 
 export const authService = {
-  async login(input: { email: string; password: string }) {
+  async login(
+    input: { email: string; password: string },
+    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
+  ) {
     if (!isSupabaseConfigured()) {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
     }
@@ -23,6 +27,14 @@ export const authService = {
     if (error || !data.session || !data.user) {
       throw new ApiError(401, 'UNAUTHORIZED', error?.message ?? 'Invalid email or password.');
     }
+
+    await recordUserAuthSession({
+      userId: data.user.id,
+      accessToken: data.session.access_token,
+      loginMethod: 'password',
+      userAgent: clientMeta?.userAgent,
+      approximateLocation: clientMeta?.approximateLocation,
+    });
 
     await notificationDispatcherService
       .dispatch({
@@ -44,11 +56,15 @@ export const authService = {
         timezone: String(data.user.user_metadata?.timezone ?? 'UTC'),
         emailVerified: Boolean(data.user.email_confirmed_at),
         createdAt: data.user.created_at ?? new Date().toISOString(),
+        lastLoginAt: new Date().toISOString(),
       },
     };
   },
 
-  async loginWithFirebaseGoogle(idToken: string) {
+  async loginWithFirebaseGoogle(
+    idToken: string,
+    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
+  ) {
     if (!isSupabaseConfigured()) {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
     }
@@ -105,6 +121,14 @@ export const authService = {
       throw new ApiError(401, 'GOOGLE_SESSION_FAILED', 'Unable to verify Google login session.');
     }
 
+    await recordUserAuthSession({
+      userId: verified.user.id,
+      accessToken: verified.session.access_token,
+      loginMethod: 'google',
+      userAgent: clientMeta?.userAgent,
+      approximateLocation: clientMeta?.approximateLocation,
+    });
+
     await notificationDispatcherService
       .dispatch({
         userId: verified.user.id,
@@ -125,6 +149,7 @@ export const authService = {
         timezone: String(verified.user.user_metadata?.timezone ?? 'UTC'),
         emailVerified: true,
         createdAt: verified.user.created_at ?? new Date().toISOString(),
+        lastLoginAt: new Date().toISOString(),
       },
     };
   },
@@ -217,7 +242,10 @@ export const authService = {
     return { signedOut: true };
   },
 
-  async refreshSession(refreshToken: string) {
+  async refreshSession(
+    refreshToken: string,
+    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
+  ) {
     if (!isSupabaseConfigured()) {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
     }
@@ -228,6 +256,14 @@ export const authService = {
     if (error || !data.session) {
       throw new ApiError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or expired.');
     }
+
+    await recordUserAuthSession({
+      userId: data.session.user.id,
+      accessToken: data.session.access_token,
+      loginMethod: 'refresh',
+      userAgent: clientMeta?.userAgent,
+      approximateLocation: clientMeta?.approximateLocation,
+    });
 
     return {
       accessToken: data.session.access_token,

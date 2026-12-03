@@ -67,3 +67,16 @@ export const otpRateLimiter = rateLimit({
     timestamp: new Date().toISOString(),
   },
 });
+
+export const sensitiveAccountRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many sensitive account management requests. Please try again shortly.',
+    code: 'ACCOUNT_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
@@ -11,7 +11,13 @@ import { ThemeProvider } from '../context/ThemeContext';
 import { AuthProvider } from '../context/AuthContext';
 import { DashboardProvider } from '../context/DashboardContext';
 import { AppRoutes } from '../App';
-import { BatteryPercentageCard, ChargingStatusCard } from '../components';
+import {
+  AccountPreferencesPage,
+  AccountProfilePage,
+  AccountSecurityPage,
+} from '../pages/dashboard/AccountManagementPages';
+import { AddDevicePage } from '../pages/dashboard/DevicePages';
+import { BatteryPercentageCard, ChargingStatusCard, DeviceCard } from '../components';
 
 function renderAt(initialPath: string) {
   return render(
@@ -134,5 +140,106 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
     expect(screen.getByRole('button', { name: /Turn Power ON/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Turn Power OFF/i })).toBeDisabled();
+  });
+
+  it('protects /app/preferences route when unauthenticated', () => {
+    renderAt('/app/preferences');
+    expect(screen.getByText(/Welcome Back/i)).toBeInTheDocument();
+  });
+
+  it('renders Account Profile, Security & Account Deletion UI sections cleanly', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401, json: async () => ({}) })));
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/app/profile']}>
+            <AccountProfilePage />
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('heading', { name: /Account Profile/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Profile Photo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose Photo/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Changes/i })).toBeInTheDocument();
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/app/security']}>
+            <AccountSecurityPage />
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('heading', { name: /Email Address Management/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Delete Account/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Begin Account Deletion/i }));
+    expect(screen.getByLabelText(/Type "DELETE" to confirm/i)).toBeInTheDocument();
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/app/preferences']}>
+            <AccountPreferencesPage />
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('heading', { name: /Account Preferences/i })).toBeInTheDocument();
+  });
+
+  it('renders DeviceCard with room badge and hides stale battery telemetry honestly, and validates QR in AddDevicePage', () => {
+    const freshDevice = {
+      id: 'dev-1',
+      publicDeviceId: 'sw_bed_01',
+      name: 'Bedroom Smart Switch',
+      model: 'SMART-SWITCH-PRO',
+      firmwareVersion: '2.1.0',
+      relayState: 'ON' as const,
+      activeMode: 'AUTO_SOC' as const,
+      isOnline: true,
+      transport: 'WIFI_CLOUD' as const,
+      lastSeenAt: '2026-12-03T12:00:00Z',
+      lastSynchronizedAt: null,
+      lastStateSeq: 5,
+      pairedAt: '2026-12-01T00:00:00Z',
+      remainingDurationSec: null,
+      roomName: 'Bedroom',
+      bluetoothState: 'disconnected',
+      wifiState: 'connected',
+      latestBatteryPercent: 74,
+      batteryTelemetryIsStale: false,
+    };
+
+    const { rerender } = render(<DeviceCard device={freshDevice} />);
+    expect(screen.getByText('Bedroom')).toBeInTheDocument();
+    expect(screen.getByText('Phone: 74%')).toBeInTheDocument();
+
+    rerender(
+      <DeviceCard
+        device={{
+          ...freshDevice,
+          batteryTelemetryIsStale: true,
+        }}
+      />
+    );
+    expect(screen.queryByText('Phone: 74%')).not.toBeInTheDocument();
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <DashboardProvider>
+            <MemoryRouter initialEntries={['/app/devices/add']}>
+              <AddDevicePage />
+            </MemoryRouter>
+          </DashboardProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+    expect(screen.getByRole('heading', { name: /Add Device/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Initiate Pairing Intent/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/public ID/i);
   });
 });

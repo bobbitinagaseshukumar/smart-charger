@@ -21,6 +21,7 @@ import { AddDevicePage, DeviceDetailPage, DevicesPage } from './pages/dashboard/
 import { ChargingControlPage } from './pages/dashboard/ChargingControlPage';
 import { AutomationPage, SchedulesPage } from './pages/dashboard/AutomationAndSchedulesPages';
 import {
+  AccountPreferencesPage,
   DashboardSupportPage,
   HistoryPage,
   NotificationsPage,
@@ -73,6 +74,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="notifications" element={<NotificationsPage />} />
       <Route path="profile" element={<ProfilePage />} />
       <Route path="security" element={<DashboardSecurityPage />} />
+      <Route path="preferences" element={<AccountPreferencesPage />} />
       <Route path="support" element={<DashboardSupportPage />} />
     </Route>
 

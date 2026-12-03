@@ -5,6 +5,14 @@ export interface AuthenticatedUserContext {
   email: string | null;
   accessToken: string;
   supabase: SupabaseClient;
+  jwtSessionId?: string | null;
+  lastSignInAt?: string | null;
+  pendingEmail?: string | null;
+  emailConfirmedAt?: string | null;
+  authCreatedAt?: string | null;
+  authProviders?: string[];
+  userAgent?: string | null;
+  approximateLocation?: string | null;
 }
 
 export interface AuthenticatedDeviceContext {

@@ -1,4 +1,5 @@
 import type {
+  AccountPreferences,
   AdminEmailMonitoringResponse,
   AnalyticsOverviewSummary,
   ApiResult,
@@ -11,12 +12,21 @@ import type {
   CommandExecutionResponse,
   CompletePasswordResetRequest,
   CompletePasswordResetResponse,
+  CreateGroupRequest,
+  CreateRoomRequest,
   CreateScheduleRequest,
   DashboardOverviewResponse,
+  DeleteAccountRequest,
+  DeleteAccountResponse,
+  DeviceActivityEntry,
   DeviceAnalyticsResponse,
+  DeviceCommandEntry,
   DeviceDetailBundle,
   DeviceFaultDto,
+  DeviceGroup,
   DeviceHealthSnapshotDto,
+  DeviceListFilters,
+  DeviceRoom,
   EmailDeliveryListResponse,
   ForgotPasswordRequest,
   HistoryFilterParams,
@@ -30,13 +40,22 @@ import type {
   PairingConfirmRequest,
   RealtimeDeviceEvent,
   RegisterRequest,
+  RequestEmailChangeRequest,
+  RequestEmailChangeResponse,
   RequestPasswordOtpRequest,
   RequestPasswordOtpResponse,
   ResetPasswordRequest,
+  SecurityOverviewResponse,
   SecuritySessionInfo,
   TestEmailResponse,
+  UpdateAccountPreferencesRequest,
+  UpdateDeviceRequest,
+  UpdateGroupRequest,
   UpdateProfileRequest,
+  UpdateRoomRequest,
   UpdateRuleRequest,
+  UploadAvatarRequest,
+  UploadAvatarResponse,
   VerifyPasswordOtpRequest,
   VerifyPasswordOtpResponse,
 } from '../api/contracts';
@@ -197,6 +216,29 @@ export function createUserService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
+    uploadAvatar: (payload: UploadAvatarRequest, signal?: AbortSignal): Promise<ApiResult<UploadAvatarResponse>> =>
+      http.request<UploadAvatarResponse>('/api/me/avatar', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    removeAvatar: (signal?: AbortSignal): Promise<ApiResult<{ removed: boolean }>> =>
+      http.request<{ removed: boolean }>('/api/me/avatar', {
+        method: 'DELETE',
+        signal,
+      }),
+
+    requestEmailChange: (
+      payload: RequestEmailChangeRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<RequestEmailChangeResponse>> =>
+      http.request<RequestEmailChangeResponse>('/api/me/email-change', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
     changePassword: (payload: ChangePasswordRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string }>> =>
       http.request('/api/me/password', {
         method: 'POST',
@@ -204,12 +246,50 @@ export function createUserService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
+    getSecurityOverview: (signal?: AbortSignal): Promise<ApiResult<SecurityOverviewResponse>> =>
+      http.request<SecurityOverviewResponse>('/api/me/security-overview', { signal }),
+
     getSessions: (signal?: AbortSignal): Promise<ApiResult<SecuritySessionInfo[]>> =>
       http.request<SecuritySessionInfo[]>('/api/me/sessions', { signal }),
 
     revokeSession: (sessionId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request(`/api/me/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
+        signal,
+      }),
+
+    revokeOtherSessions: (signal?: AbortSignal): Promise<ApiResult<{ revokedCount: number }>> =>
+      http.request<{ revokedCount: number }>('/api/me/sessions/revoke-others', {
+        method: 'POST',
+        signal,
+      }),
+
+    revokeAllSessions: (signal?: AbortSignal): Promise<ApiResult<{ revoked: boolean }>> =>
+      http.request<{ revoked: boolean }>('/api/me/sessions/revoke-all', {
+        method: 'POST',
+        signal,
+      }),
+
+    getPreferences: (signal?: AbortSignal): Promise<ApiResult<AccountPreferences>> =>
+      http.request<AccountPreferences>('/api/me/preferences', { signal }),
+
+    updatePreferences: (
+      payload: UpdateAccountPreferencesRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AccountPreferences>> =>
+      http.request<AccountPreferences>('/api/me/preferences', {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    deleteAccount: (
+      payload: DeleteAccountRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeleteAccountResponse>> =>
+      http.request<DeleteAccountResponse>('/api/me/delete-account', {
+        method: 'POST',
+        body: payload,
         signal,
       }),
   };
@@ -220,11 +300,27 @@ export function createDeviceService(http: SmartSwitchHttpClient) {
     getDashboardOverview: (signal?: AbortSignal): Promise<ApiResult<DashboardOverviewResponse>> =>
       http.request<DashboardOverviewResponse>('/api/dashboard/overview', { signal }),
 
-    listDevices: (signal?: AbortSignal): Promise<ApiResult<SmartSwitchDevice[]>> =>
-      http.request<SmartSwitchDevice[]>('/api/devices', { signal }),
+    listDevices: (
+      filtersOrSignal?: DeviceListFilters | AbortSignal,
+      maybeSignal?: AbortSignal
+    ): Promise<ApiResult<SmartSwitchDevice[]>> => {
+      const isSignal = filtersOrSignal && 'aborted' in filtersOrSignal;
+      const filters = isSignal ? undefined : (filtersOrSignal as DeviceListFilters | undefined);
+      const signal = isSignal ? (filtersOrSignal as AbortSignal) : maybeSignal;
+      const qs = new URLSearchParams();
+      if (filters?.q) qs.set('q', filters.q);
+      if (filters?.roomId) qs.set('room_id', filters.roomId);
+      if (filters?.groupId) qs.set('group_id', filters.groupId);
+      if (filters?.connectionStatus) qs.set('connection_status', filters.connectionStatus);
+      if (filters?.sort) qs.set('sort', filters.sort);
+      if (filters?.page !== undefined) qs.set('page', String(filters.page));
+      if (filters?.limit !== undefined) qs.set('limit', String(filters.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<SmartSwitchDevice[]>(`/api/devices${suffix}`, { signal });
+    },
 
     getDeviceDetail: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<DeviceDetailBundle>> =>
-      http.request<DeviceDetailBundle>(`/api/devices/${encodeURIComponent(deviceId)}`, { signal }),
+      http.request<DeviceDetailBundle>(`/api/devices/${encodeURIComponent(deviceId)}/detail`, { signal }),
 
     renameDevice: (deviceId: string, name: string, signal?: AbortSignal): Promise<ApiResult<SmartSwitchDevice>> =>
       http.request<SmartSwitchDevice>(`/api/devices/${encodeURIComponent(deviceId)}`, {
@@ -233,8 +329,135 @@ export function createDeviceService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
+    updateDevice: (
+      deviceId: string,
+      payload: UpdateDeviceRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SmartSwitchDevice>> =>
+      http.request<SmartSwitchDevice>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
     removeDevice: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<void>> =>
       http.request(`/api/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    refreshDeviceStatus: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ refreshed: boolean; status: string; message: string; commandId?: string }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/refresh-status`, {
+        method: 'POST',
+        signal,
+      }),
+
+    reconcileDeviceCloud: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ reconciled: boolean; message?: string }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/cloud/reconcile`, {
+        method: 'POST',
+        signal,
+      }),
+
+    listDeviceCommands: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceCommandEntry[]>> =>
+      http.request<DeviceCommandEntry[]>(`/api/devices/${encodeURIComponent(deviceId)}/commands`, { signal }),
+
+    cancelDeviceCommand: (
+      deviceId: string,
+      commandId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ cancelled: boolean; commandId: string }>> =>
+      http.request<{ cancelled: boolean; commandId: string }>(
+        `/api/devices/${encodeURIComponent(deviceId)}/commands/${encodeURIComponent(commandId)}/cancel`,
+        { method: 'POST', signal }
+      ),
+
+    listDeviceActivity: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceActivityEntry[]>> =>
+      http.request<DeviceActivityEntry[]>(`/api/devices/${encodeURIComponent(deviceId)}/activity`, { signal }),
+
+    listRooms: (signal?: AbortSignal): Promise<ApiResult<DeviceRoom[]>> =>
+      http.request<DeviceRoom[]>('/api/rooms', { signal }),
+
+    createRoom: (payload: CreateRoomRequest, signal?: AbortSignal): Promise<ApiResult<DeviceRoom>> =>
+      http.request<DeviceRoom>('/api/rooms', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateRoom: (
+      roomId: string,
+      payload: UpdateRoomRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceRoom>> =>
+      http.request<DeviceRoom>(`/api/rooms/${encodeURIComponent(roomId)}`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    deleteRoom: (roomId: string, signal?: AbortSignal): Promise<ApiResult<{ deleted: boolean }>> =>
+      http.request<{ deleted: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}`, {
+        method: 'DELETE',
+        signal,
+      }),
+
+    assignDeviceRoom: (
+      deviceId: string,
+      roomId: string | null,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SmartSwitchDevice>> =>
+      http.request<SmartSwitchDevice>(`/api/devices/${encodeURIComponent(deviceId)}`, {
+        method: 'PATCH',
+        body: { roomId },
+        signal,
+      }),
+
+    bulkAssignRoom: (
+      deviceIds: string[],
+      roomId: string | null,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ updatedCount: number }>> =>
+      http.request<{ updatedCount: number }>('/api/rooms/assign-bulk', {
+        method: 'POST',
+        body: { deviceIds, roomId },
+        signal,
+      }),
+
+    listGroups: (signal?: AbortSignal): Promise<ApiResult<DeviceGroup[]>> =>
+      http.request<DeviceGroup[]>('/api/device-groups', { signal }),
+
+    createGroup: (payload: CreateGroupRequest, signal?: AbortSignal): Promise<ApiResult<DeviceGroup>> =>
+      http.request<DeviceGroup>('/api/device-groups', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateGroup: (
+      groupId: string,
+      payload: UpdateGroupRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceGroup>> =>
+      http.request<DeviceGroup>(`/api/device-groups/${encodeURIComponent(groupId)}`, {
+        method: 'PATCH',
+        body: payload,
+        signal,
+      }),
+
+    deleteGroup: (groupId: string, signal?: AbortSignal): Promise<ApiResult<{ deleted: boolean }>> =>
+      http.request<{ deleted: boolean }>(`/api/device-groups/${encodeURIComponent(groupId)}`, {
         method: 'DELETE',
         signal,
       }),

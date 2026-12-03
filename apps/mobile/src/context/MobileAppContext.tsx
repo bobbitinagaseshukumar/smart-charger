@@ -49,6 +49,7 @@ interface MobileAppContextValue {
   login: (payload: LoginRequest) => Promise<ApiResult<AuthSession>>;
   register: (payload: RegisterRequest) => Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>>;
   logout: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   refreshDashboard: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
   refreshBattery: () => Promise<void>;
@@ -191,6 +192,19 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return res;
   };
 
+  const refreshProfile = useCallback(async () => {
+    const prof = await mobileServices.user.getProfile();
+    if (prof.ok) {
+      setUser(prof.data);
+      if (prof.data.themePreference === 'light' || prof.data.themePreference === 'dark') {
+        setTheme(prof.data.themePreference);
+      }
+      if (prof.data.language) {
+        setLanguage(prof.data.language);
+      }
+    }
+  }, []);
+
   const logout = async () => {
     await mobileServices.auth.logout().catch(() => null);
     await clearSecureTokens();
@@ -224,6 +238,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         login,
         register,
         logout,
+        refreshProfile,
         refreshDashboard,
         refreshNotifications,
         refreshBattery,

@@ -39,6 +39,7 @@ import {
   DevicePairingScreen,
   OwnershipDeviceDetailsScreen,
 } from './src/features/devices/screens/DeviceOnboardingScreens';
+import { DeviceRoomsScreen } from './src/features/devices/screens/DeviceRoomsScreen';
 import {
   AboutScreen,
   AccountSecurityScreen,
@@ -51,6 +52,11 @@ import {
   NotificationSettingsScreen,
   ThemeSettingsScreen,
 } from './src/screens/SettingsAndAlertScreens';
+import {
+  AccountPreferencesScreen,
+  ChangeEmailScreen,
+  DeleteAccountScreen,
+} from './src/screens/AccountScreens';
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
@@ -130,13 +136,17 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="DevicePairing" component={DevicePairingScreen} options={{ title: 'Verify Pairing' }} />
             <AppStack.Screen name="WifiProvisioning" component={WifiProvisioningScreen} options={{ title: 'Wi-Fi Setup' }} />
             <AppStack.Screen name="DeviceDetails" component={OwnershipDeviceDetailsScreen} options={{ title: 'Device Details' }} />
+            <AppStack.Screen name="DeviceRooms" component={DeviceRoomsScreen} options={{ title: 'Rooms & Groups' }} />
             <AppStack.Screen name="ChargingControl" component={ChargingControlScreen} options={{ title: 'Charging Control' }} />
             <AppStack.Screen name="Schedules" component={SchedulesScreen} options={{ title: 'Charging Schedules' }} />
             <AppStack.Screen name="Notifications" component={NotificationsScreen} options={{ title: 'Notifications' }} />
             <AppStack.Screen name="NotificationSettings" component={NotificationSettingsScreen} options={{ title: 'Notification Preferences' }} />
             <AppStack.Screen name="EditProfile" component={EditProfileScreen} options={{ title: 'Edit Profile' }} />
+            <AppStack.Screen name="ChangeEmail" component={ChangeEmailScreen} options={{ title: 'Change Email' }} />
             <AppStack.Screen name="ChangePassword" component={ChangePasswordScreen} options={{ title: 'Change Password' }} />
             <AppStack.Screen name="AccountSecurity" component={AccountSecurityScreen} options={{ title: 'Account Security' }} />
+            <AppStack.Screen name="AccountPreferences" component={AccountPreferencesScreen} options={{ title: 'Account Preferences' }} />
+            <AppStack.Screen name="DeleteAccount" component={DeleteAccountScreen} options={{ title: 'Delete Account' }} />
             <AppStack.Screen name="ThemeSettings" component={ThemeSettingsScreen} options={{ title: 'Theme Settings' }} />
             <AppStack.Screen name="LanguageSettings" component={LanguageSettingsScreen} options={{ title: 'Language Preferences' }} />
             <AppStack.Screen name="HelpCentre" component={HelpCentreScreen} options={{ title: 'Help Centre' }} />

@@ -40,6 +40,18 @@ export interface AuthUser {
   timezone: string;
   emailVerified: boolean;
   createdAt: string;
+  phoneNumber?: string | null;
+  avatarUrl?: string | null;
+  accountStatus?: 'active' | 'suspended' | 'pending_verification' | 'deleted' | string;
+  lastLoginAt?: string | null;
+  updatedAt?: string | null;
+  pendingEmail?: string | null;
+  language?: 'en' | 'es' | 'hi' | 'fr' | 'de' | string;
+  themePreference?: 'light' | 'dark' | 'system';
+  dateFormat?: 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | string;
+  timeFormat?: '12h' | '24h';
+  defaultDashboardView?: 'overview' | 'devices' | 'control' | 'automation' | 'history' | string;
+  authProviders?: string[];
 }
 
 export interface AuthSession {
@@ -109,8 +121,90 @@ export interface ResetPasswordRequest {
 }
 
 export interface UpdateProfileRequest {
-  fullName: string;
+  fullName?: string;
+  phoneNumber?: string | null;
+  timezone?: string;
+  language?: 'en' | 'es' | 'hi' | 'fr' | 'de';
+  themePreference?: 'light' | 'dark' | 'system';
+  dateFormat?: 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD/MM/YYYY';
+  timeFormat?: '12h' | '24h';
+  defaultDashboardView?: 'overview' | 'devices' | 'control' | 'automation' | 'history';
+}
+
+export interface UploadAvatarRequest {
+  dataUrl?: string;
+  base64?: string;
+  mimeType?: string;
+  fileName?: string;
+}
+
+export interface UploadAvatarResponse {
+  avatarUrl: string;
+  updatedAt: string;
+}
+
+export interface RequestEmailChangeRequest {
+  newEmail: string;
+  currentPassword?: string;
+}
+
+export interface RequestEmailChangeResponse {
+  requested: boolean;
+  pendingEmail: string;
+  currentEmail: string;
+  message: string;
+}
+
+export interface AccountActivityEntry {
+  id: string;
+  action: string;
+  resourceType: string;
+  result: 'success' | 'failure' | 'denied';
+  summary: string;
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SecurityOverviewResponse {
+  lastSuccessfulLoginAt: string | null;
+  authProviders: string[];
+  emailVerified: boolean;
+  pendingEmail: string | null;
+  passwordResetHistory: AccountActivityEntry[];
+  recentActivity: AccountActivityEntry[];
+  sessions: SecuritySessionInfo[];
+}
+
+export interface AccountPreferences {
+  themePreference: 'light' | 'dark' | 'system';
+  language: 'en' | 'es' | 'hi' | 'fr' | 'de';
   timezone: string;
+  dateFormat: 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD/MM/YYYY';
+  timeFormat: '12h' | '24h';
+  defaultDashboardView: 'overview' | 'devices' | 'control' | 'automation' | 'history';
+  notifications: NotificationPreferences;
+}
+
+export interface UpdateAccountPreferencesRequest {
+  themePreference?: 'light' | 'dark' | 'system';
+  language?: 'en' | 'es' | 'hi' | 'fr' | 'de';
+  timezone?: string;
+  dateFormat?: 'YYYY-MM-DD' | 'MM/DD/YYYY' | 'DD/MM/YYYY';
+  timeFormat?: '12h' | '24h';
+  defaultDashboardView?: 'overview' | 'devices' | 'control' | 'automation' | 'history';
+  notifications?: Partial<NotificationPreferences>;
+}
+
+export interface DeleteAccountRequest {
+  currentPassword?: string;
+  confirmEmail?: string;
+  confirmationText: string;
+}
+
+export interface DeleteAccountResponse {
+  deleted: boolean;
+  unboundDevicesCount: number;
+  message: string;
 }
 
 export interface ChangePasswordRequest {
@@ -294,6 +388,12 @@ export interface SecuritySessionInfo {
   platform: string;
   lastActiveAt: string;
   current: boolean;
+  deviceType?: string;
+  browserOrPlatform?: string;
+  loginMethod?: string;
+  approximateLocation?: string | null;
+  loginTime?: string;
+  source?: 'auth_session' | 'push_device';
 }
 
 export interface RealtimeDeviceEvent {
@@ -321,10 +421,121 @@ export interface NotificationsListResponse {
   unreadCount: number;
 }
 
+export interface DeviceRoom {
+  id: string;
+  name: string;
+  icon: string;
+  sortOrder: number;
+  deviceCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateRoomRequest {
+  name: string;
+  icon?: string;
+}
+
+export interface UpdateRoomRequest {
+  name?: string;
+  icon?: string;
+}
+
+export interface DeviceGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  deviceIds: string[];
+  deviceCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateGroupRequest {
+  name: string;
+  description?: string | null;
+  deviceIds?: string[];
+}
+
+export interface UpdateGroupRequest {
+  name?: string;
+  description?: string | null;
+  deviceIds?: string[];
+}
+
+export interface DeviceCommandEntry {
+  id: string;
+  deviceId: string;
+  commandType: string;
+  commandPayload: Record<string, unknown>;
+  commandStatus:
+    | 'PENDING'
+    | 'SENT'
+    | 'ACKNOWLEDGED'
+    | 'EXECUTED'
+    | 'FAILED'
+    | 'EXPIRED'
+    | 'REJECTED'
+    | 'CANCELLED'
+    | string;
+  commandIdentifier: string;
+  createdAt: string;
+  sentAt: string | null;
+  acknowledgedAt: string | null;
+  executedAt: string | null;
+  expiresAt: string;
+  errorMessage: string | null;
+}
+
+export interface DeviceActivityEntry {
+  id: string;
+  deviceId: string;
+  eventType: string;
+  eventSource: string;
+  occurredAt: string;
+  summary: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface UpdateDeviceRequest {
+  name?: string;
+  device_name?: string;
+  roomId?: string | null;
+  room_id?: string | null;
+  device_status?: 'active' | 'disabled';
+  wifiSsid?: string | null;
+  wifi_ssid?: string | null;
+}
+
+export interface DeviceListFilters {
+  q?: string;
+  roomId?: string;
+  groupId?: string;
+  connectionStatus?: 'online' | 'offline' | 'reconnecting';
+  sort?: 'name_asc' | 'name_desc' | 'registered_desc' | 'last_seen_desc';
+  page?: number;
+  limit?: number;
+}
+
 export interface DeviceDetailBundle {
   device: SmartSwitchDevice;
   rule: ChargingRuleConfig | null;
   schedules: ChargingSchedule[];
+  room?: DeviceRoom | null;
+  groups?: DeviceGroup[];
+  commands?: DeviceCommandEntry[];
+  activity?: DeviceActivityEntry[];
+  health?: DeviceHealthSnapshotDto | null;
+  faults?: DeviceFaultDto[];
+  latestTelemetry?: {
+    batteryPercentage: number | null;
+    chargingState: string;
+    powerState: string;
+    connectionType: string;
+    source: string;
+    reportedAt: string | null;
+    isStale: boolean;
+  } | null;
 }
 
 export type AutomationSyncStatus = 'PENDING_SYNC' | 'SYNCHRONIZED' | 'CONFLICT' | 'FAILED';

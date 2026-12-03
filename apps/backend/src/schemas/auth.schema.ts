@@ -58,14 +58,87 @@ export const completePasswordResetSchema = z.object({
   confirmPassword: z.string().min(12, 'Confirmation password must match.'),
 });
 
+export const SUPPORTED_LANGUAGES = ['en', 'es', 'hi', 'fr', 'de'] as const;
+export const SUPPORTED_THEMES = ['light', 'dark', 'system'] as const;
+export const SUPPORTED_DATE_FORMATS = ['YYYY-MM-DD', 'MM/DD/YYYY', 'DD/MM/YYYY'] as const;
+export const SUPPORTED_TIME_FORMATS = ['12h', '24h'] as const;
+export const SUPPORTED_DASHBOARD_VIEWS = [
+  'overview',
+  'devices',
+  'control',
+  'automation',
+  'history',
+] as const;
+
 export const updateProfileSchema = z
   .object({
     full_name: z.string().trim().min(1).max(120).optional(),
     fullName: z.string().trim().min(1).max(120).optional(),
-    phone_number: z.string().trim().min(7).max(20).nullable().optional(),
+    phone_number: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9\s\-()]{7,20}$/, 'Phone number must be 7-20 valid characters.')
+      .nullable()
+      .optional(),
+    phoneNumber: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9\s\-()]{7,20}$/, 'Phone number must be 7-20 valid characters.')
+      .nullable()
+      .optional(),
     avatar_url: z.string().url().nullable().optional(),
     timezone: z.string().trim().min(1).max(64).optional(),
+    language: z.enum(SUPPORTED_LANGUAGES).optional(),
+    themePreference: z.enum(SUPPORTED_THEMES).optional(),
+    theme_preference: z.enum(SUPPORTED_THEMES).optional(),
+    dateFormat: z.enum(SUPPORTED_DATE_FORMATS).optional(),
+    date_format: z.enum(SUPPORTED_DATE_FORMATS).optional(),
+    timeFormat: z.enum(SUPPORTED_TIME_FORMATS).optional(),
+    time_format: z.enum(SUPPORTED_TIME_FORMATS).optional(),
+    defaultDashboardView: z.enum(SUPPORTED_DASHBOARD_VIEWS).optional(),
+    default_dashboard_view: z.enum(SUPPORTED_DASHBOARD_VIEWS).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one profile field must be provided.',
   });
+
+export const uploadAvatarSchema = z
+  .object({
+    dataUrl: z.string().min(20).max(3_200_000).optional(),
+    base64: z.string().min(16).max(3_000_000).optional(),
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+    fileName: z.string().trim().max(120).optional(),
+  })
+  .refine((data) => Boolean(data.dataUrl || data.base64), {
+    message: 'Either dataUrl or base64 image data is required.',
+  });
+
+export const requestEmailChangeSchema = z.object({
+  newEmail: z.string().trim().email('Please enter a valid new email address.'),
+  currentPassword: z.string().min(1).max(128).optional(),
+});
+
+export const updateAccountPreferencesSchema = z
+  .object({
+    themePreference: z.enum(SUPPORTED_THEMES).optional(),
+    language: z.enum(SUPPORTED_LANGUAGES).optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
+    dateFormat: z.enum(SUPPORTED_DATE_FORMATS).optional(),
+    timeFormat: z.enum(SUPPORTED_TIME_FORMATS).optional(),
+    defaultDashboardView: z.enum(SUPPORTED_DASHBOARD_VIEWS).optional(),
+    notifications: z.record(z.unknown()).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one preference must be provided.',
+  });
+
+export const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1).max(128).optional(),
+  confirmEmail: z.string().trim().email().optional(),
+  confirmationText: z
+    .string()
+    .trim()
+    .refine((val) => val === 'DELETE' || val === 'DELETE MY ACCOUNT', {
+      message: 'Please type DELETE to confirm permanent account deletion.',
+    }),
+});

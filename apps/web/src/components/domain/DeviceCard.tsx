@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Cpu } from 'lucide-react';
+import { Bluetooth, ChevronRight, Cpu, FolderKanban, Wifi } from 'lucide-react';
 import type { SmartSwitchDevice } from '@smart-switch/shared-types';
 import { DeviceStatusBadge } from './DeviceStatusBadge';
 import { ConnectionIndicator } from './ConnectionIndicator';
@@ -7,12 +7,27 @@ import { ConnectionIndicator } from './ConnectionIndicator';
 export interface DeviceCardProps {
   device: SmartSwitchDevice;
   selected?: boolean;
+  selectable?: boolean;
+  onToggleSelect?: (deviceId: string) => void;
   onSelect?: (device: SmartSwitchDevice) => void;
+}
+
+function renderHealthPill(healthStatus?: string) {
+  if (!healthStatus || healthStatus === 'HEALTHY') return null;
+  if (healthStatus === 'CRITICAL') {
+    return <span className="badge badge-danger">Critical Fault</span>;
+  }
+  if (healthStatus === 'WARNING') {
+    return <span className="badge badge-warning">Warning</span>;
+  }
+  return null;
 }
 
 export const DeviceCard: React.FC<DeviceCardProps> = ({
   device,
   selected = false,
+  selectable = false,
+  onToggleSelect,
   onSelect,
 }) => {
   return (
@@ -33,18 +48,51 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
       }}
     >
       <div className="card-header">
-        <div>
-          <h3 className="card-title">{device.name}</h3>
-          <p className="card-subtitle" style={{ fontFamily: 'monospace' }}>
-            {device.publicDeviceId}
-          </p>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          {selectable && onToggleSelect && (
+            <input
+              type="checkbox"
+              aria-label={`Select ${device.name}`}
+              checked={selected}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => onToggleSelect(device.id)}
+              style={{ marginTop: 4 }}
+            />
+          )}
+          <div>
+            <h3 className="card-title">{device.name}</h3>
+            <p className="card-subtitle" style={{ fontFamily: 'monospace' }}>
+              {device.publicDeviceId} • {device.model}
+            </p>
+          </div>
         </div>
         <DeviceStatusBadge relayState={device.relayState} isOnline={device.isOnline} />
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
         <ConnectionIndicator transport={device.transport} />
+        {device.roomName && (
+          <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <FolderKanban size={11} />
+            {device.roomName}
+          </span>
+        )}
         <span className="badge badge-neutral">Mode: {device.activeMode}</span>
+        {device.latestBatteryPercent !== null &&
+          device.latestBatteryPercent !== undefined &&
+          !device.batteryTelemetryIsStale && (
+            <span className="badge badge-info">Phone: {device.latestBatteryPercent}%</span>
+          )}
+        {renderHealthPill(device.healthStatus)}
+      </div>
+
+      <div style={{ display: 'flex', gap: 12, fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <Bluetooth size={12} /> BLE: {device.bluetoothState ?? 'disconnected'}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <Wifi size={12} /> Wi-Fi: {device.wifiState ?? (device.isOnline ? 'connected' : 'disconnected')}
+        </span>
       </div>
 
       <div
@@ -55,16 +103,18 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           fontSize: 12,
           color: 'var(--text-muted)',
           borderTop: '1px solid var(--border)',
-          paddingTop: 12,
+          paddingTop: 10,
+          gap: 8,
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Cpu size={14} />
-          FW: {device.firmwareVersion ?? 'Not reported'}
+          FW: {device.firmwareVersion ?? 'Not reported'} •{' '}
+          {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : 'Never seen'}
         </span>
         {onSelect && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--accent)' }}>
-            Inspect <ChevronRight size={14} />
+          <span style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--accent)', fontWeight: 600 }}>
+            Manage <ChevronRight size={14} />
           </span>
         )}
       </div>

@@ -9,10 +9,15 @@ export const deviceController = {
   list: asyncHandler(async (req: Request, res: Response) => {
     const devices = await deviceService.listDevices(req.auth!, {
       q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      room_id: typeof req.query.room_id === 'string' ? req.query.room_id : undefined,
+      group_id: typeof req.query.group_id === 'string' ? req.query.group_id : undefined,
       connection_status:
         typeof req.query.connection_status === 'string' ? req.query.connection_status : undefined,
       provisioning_status:
         typeof req.query.provisioning_status === 'string' ? req.query.provisioning_status : undefined,
+      sort: typeof req.query.sort === 'string' ? req.query.sort : undefined,
+      page: typeof req.query.page === 'string' ? Number(req.query.page) : undefined,
+      limit: typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined,
     });
     sendSuccess(res, devices, 'Devices retrieved.');
   }),
@@ -25,6 +30,11 @@ export const deviceController = {
   getOne: asyncHandler(async (req: Request, res: Response) => {
     const device = await deviceService.getDeviceById(req.auth!, req.params.deviceId);
     sendSuccess(res, device, 'Device retrieved.');
+  }),
+
+  getDetail: asyncHandler(async (req: Request, res: Response) => {
+    const detail = await deviceService.getDeviceDetail(req.auth!, req.params.deviceId);
+    sendSuccess(res, detail, 'Device detail bundle retrieved.');
   }),
 
   update: asyncHandler(async (req: Request, res: Response) => {
@@ -40,6 +50,30 @@ export const deviceController = {
   status: asyncHandler(async (req: Request, res: Response) => {
     const status = await deviceService.getDeviceStatus(req.auth!, req.params.deviceId);
     sendSuccess(res, status, 'Device status retrieved.');
+  }),
+
+  refreshStatus: asyncHandler(async (req: Request, res: Response) => {
+    const result = await deviceService.refreshDeviceStatus(req.auth!, req.params.deviceId);
+    sendSuccess(res, result, 'Device status check processed.');
+  }),
+
+  listCommands: asyncHandler(async (req: Request, res: Response) => {
+    const commands = await deviceService.listDeviceCommands(req.auth!, req.params.deviceId);
+    sendSuccess(res, commands, 'Device commands retrieved.');
+  }),
+
+  cancelCommand: asyncHandler(async (req: Request, res: Response) => {
+    const result = await deviceService.cancelDeviceCommand(
+      req.auth!,
+      req.params.deviceId,
+      req.params.commandId
+    );
+    sendSuccess(res, result, 'Device command cancelled.');
+  }),
+
+  listActivity: asyncHandler(async (req: Request, res: Response) => {
+    const activity = await deviceService.listDeviceActivity(req.auth!, req.params.deviceId);
+    sendSuccess(res, activity, 'Device activity timeline retrieved.');
   }),
 
   pairingHistory: asyncHandler(async (req: Request, res: Response) => {

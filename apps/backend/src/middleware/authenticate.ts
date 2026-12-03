@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { createUserScopedSupabaseClient } from '../config/supabase.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { decodeJwtSessionId, extractTrustedGeoLocation } from '../utils/clientSessionMeta.js';
 
 export const authenticateUser = asyncHandler(
   async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
@@ -22,11 +23,26 @@ export const authenticateUser = asyncHandler(
       throw new ApiError(401, 'INVALID_TOKEN', 'Authentication token is invalid or expired.');
     }
 
+    const providersRaw = data.user.app_metadata?.providers;
+    const authProviders = Array.isArray(providersRaw)
+      ? providersRaw.map((p) => String(p))
+      : typeof data.user.app_metadata?.provider === 'string'
+      ? [data.user.app_metadata.provider]
+      : ['email'];
+
     req.auth = {
       userId: data.user.id,
       email: data.user.email ?? null,
       accessToken: token,
       supabase,
+      jwtSessionId: decodeJwtSessionId(token),
+      lastSignInAt: data.user.last_sign_in_at ?? null,
+      pendingEmail: data.user.new_email ?? null,
+      emailConfirmedAt: data.user.email_confirmed_at ?? null,
+      authCreatedAt: data.user.created_at ?? null,
+      authProviders,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+      approximateLocation: extractTrustedGeoLocation(req.headers as Record<string, unknown>),
     };
 
     next();

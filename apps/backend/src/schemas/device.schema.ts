@@ -4,6 +4,19 @@ export const deviceIdParamSchema = z.object({
   deviceId: z.string().uuid('Invalid device UUID.'),
 });
 
+export const roomIdParamSchema = z.object({
+  roomId: z.string().uuid('Invalid room UUID.'),
+});
+
+export const groupIdParamSchema = z.object({
+  groupId: z.string().uuid('Invalid group UUID.'),
+});
+
+export const commandIdParamSchema = z.object({
+  deviceId: z.string().uuid('Invalid device UUID.'),
+  commandId: z.string().uuid('Invalid command UUID.'),
+});
+
 export const registerDeviceSchema = z.object({
   device_identifier: z
     .string()
@@ -12,12 +25,54 @@ export const registerDeviceSchema = z.object({
   device_name: z.string().trim().min(1).max(80),
   device_model: z.string().trim().min(1).max(64).optional(),
   claim_code: z.string().trim().min(8, 'Valid claim code is required.'),
+  room_id: z.string().uuid().nullable().optional(),
 });
 
 export const updateDeviceSchema = z
   .object({
     device_name: z.string().trim().min(1).max(80).optional(),
+    name: z.string().trim().min(1).max(80).optional(),
     device_status: z.enum(['active', 'disabled']).optional(),
+    room_id: z.string().uuid().nullable().optional(),
+    roomId: z.string().uuid().nullable().optional(),
+    wifi_ssid: z.string().trim().min(1).max(64).nullable().optional(),
+    wifiSsid: z.string().trim().min(1).max(64).nullable().optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'Provide at least one field to update.',
+  });
+
+export const createRoomSchema = z.object({
+  name: z.string().trim().min(1, 'Room name is required.').max(60),
+  icon: z.string().trim().min(1).max(32).optional(),
+});
+
+export const updateRoomSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    icon: z.string().trim().min(1).max(32).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'Provide room name or icon to update.',
+  });
+
+export const bulkAssignRoomSchema = z.object({
+  deviceIds: z.array(z.string().uuid()).min(1, 'Select at least one device.').max(100),
+  roomId: z.string().uuid().nullable(),
+});
+
+export const createGroupSchema = z.object({
+  name: z.string().trim().min(1, 'Group name is required.').max(60),
+  description: z.string().trim().max(200).nullable().optional(),
+  deviceIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const updateGroupSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    description: z.string().trim().max(200).nullable().optional(),
+    deviceIds: z.array(z.string().uuid()).max(100).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Provide at least one field to update.',

@@ -9,6 +9,7 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { pairingService } from '../services/pairing.service.js';
 import { deviceService } from '../services/device.service.js';
 import {
+  commandIdParamSchema,
   deviceIdParamSchema,
   registerDeviceSchema,
   transferOwnershipSchema,
@@ -73,6 +74,13 @@ router.get(
   requireDeviceOwnership,
   deviceController.getOne
 );
+router.get(
+  '/:deviceId/detail',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.getDetail
+);
 router.patch(
   '/:deviceId',
   authenticateUser,
@@ -94,6 +102,34 @@ router.get(
   validateParams(deviceIdParamSchema),
   requireDeviceOwnership,
   deviceController.status
+);
+router.post(
+  '/:deviceId/refresh-status',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.refreshStatus
+);
+router.get(
+  '/:deviceId/commands',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.listCommands
+);
+router.post(
+  '/:deviceId/commands/:commandId/cancel',
+  authenticateUser,
+  validateParams(commandIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.cancelCommand
+);
+router.get(
+  '/:deviceId/activity',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.listActivity
 );
 router.get(
   '/:deviceId/pairing-history',

@@ -35,8 +35,14 @@ export const DeviceInformation: React.FC<{ device: SmartSwitchDevice }> = ({ dev
   const rows = [
     ['Device ID', device.publicDeviceId],
     ['Model', device.model],
+    ['Room', device.roomName ?? 'Unassigned'],
     ['Firmware', device.firmwareVersion ?? 'Not reported by hardware'],
     ['Transport', device.transport],
+    ['Bluetooth', device.bluetoothState ?? 'disconnected'],
+    ['Wi-Fi', device.wifiState ?? (device.isOnline ? 'connected' : 'disconnected')],
+    ['Cloud', device.cloudState ?? (device.isOnline ? 'connected' : 'disconnected')],
+    ...(device.wifiSsid ? [['Wi-Fi Network', device.wifiSsid]] : []),
+    ['Health', device.healthStatus ?? 'UNKNOWN'],
     ['Registered', new Date(device.pairedAt).toLocaleString()],
     ['Last Seen', device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : 'Never'],
   ];

@@ -555,15 +555,18 @@ export const ProfileScreen: React.FC = () => {
   const { palette, user } = useMobileApp();
 
   const items: { label: string; route: keyof AppStackParamList }[] = [
-    { label: 'Edit Profile', route: 'EditProfile' },
+    { label: 'Edit Profile & Photo', route: 'EditProfile' },
+    { label: 'Change Email Address', route: 'ChangeEmail' },
     { label: 'Change Password', route: 'ChangePassword' },
-    { label: 'Account Security', route: 'AccountSecurity' },
+    { label: 'Security & Active Sessions', route: 'AccountSecurity' },
+    { label: 'Account Preferences', route: 'AccountPreferences' },
     { label: 'Notifications & Alerts', route: 'Notifications' },
     { label: 'Notification Preferences', route: 'NotificationSettings' },
     { label: 'Theme Settings', route: 'ThemeSettings' },
     { label: 'Language Preferences', route: 'LanguageSettings' },
     { label: 'Help Centre', route: 'HelpCentre' },
     { label: 'About SMART SWITCH', route: 'About' },
+    { label: 'Delete Account', route: 'DeleteAccount' },
     { label: 'Log Out', route: 'LogoutConfirm' },
   ];
 
@@ -577,6 +580,14 @@ export const ProfileScreen: React.FC = () => {
           {user?.fullName || 'Account'}
         </Text>
         <Text style={{ fontSize: 13, color: palette.textMuted, marginTop: 2 }}>{user?.email}</Text>
+        {user?.pendingEmail && (
+          <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4 }}>
+            Pending email verification: {user.pendingEmail}
+          </Text>
+        )}
+        <Text style={{ fontSize: 11, color: palette.textMuted, marginTop: 6 }}>
+          Status: {user?.accountStatus ?? 'active'} • ID: {user?.id ?? '—'}
+        </Text>
       </AppCard>
 
       <View style={{ gap: 8 }}>
@@ -584,7 +595,11 @@ export const ProfileScreen: React.FC = () => {
           <AppButton
             key={item.route}
             title={item.label}
-            variant={item.route === 'LogoutConfirm' ? 'danger' : 'secondary'}
+            variant={
+              item.route === 'LogoutConfirm' || item.route === 'DeleteAccount'
+                ? 'danger'
+                : 'secondary'
+            }
             onPress={() => nav.navigate(item.route as never)}
           />
         ))}

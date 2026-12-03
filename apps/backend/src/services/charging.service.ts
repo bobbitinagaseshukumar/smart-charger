@@ -48,7 +48,7 @@ export const chargingService = {
     auth: AuthenticatedUserContext,
     deviceId: string,
     input: {
-      commandType: 'POWER_ON' | 'POWER_OFF' | 'SET_AUTO_MODE' | 'UPDATE_CONFIGURATION';
+      commandType: 'POWER_ON' | 'POWER_OFF' | 'SET_AUTO_MODE' | 'UPDATE_CONFIGURATION' | 'REQUEST_STATUS';
       commandPayload?: Record<string, unknown>;
       commandIdentifier?: string;
       expiresInSeconds?: number;

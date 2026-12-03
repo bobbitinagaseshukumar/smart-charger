@@ -15,6 +15,7 @@ export function createApp() {
   app.use(attachRequestId);
   app.use(helmet());
   app.use(cors(buildCorsOptions()));
+  app.use('/api/me/avatar', express.json({ limit: '4mb' }));
   app.use(express.json({ limit: '64kb' }));
   app.use(requestLogger);
   app.use('/api', globalRateLimiter);

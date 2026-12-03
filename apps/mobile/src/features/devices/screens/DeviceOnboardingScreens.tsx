@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { spacing, type DeviceDetailBundle } from '@smart-switch/shared-types';
+import {
+  spacing,
+  type DeviceDetailBundle,
+  type DeviceRoom,
+} from '@smart-switch/shared-types';
 import { useMobileApp } from '../../../context/MobileAppContext';
 import { mobileServices } from '../../../services/mobileServices';
 import {
@@ -39,32 +43,57 @@ export const DeviceListScreen: React.FC = () => {
     setSearchQuery,
     statusFilter,
     setStatusFilter,
+    roomFilter,
+    setRoomFilter,
+    sortBy,
+    setSortBy,
     loading,
     error,
     refresh,
   } = useDeviceList();
 
+  const [rooms, setRooms] = useState<DeviceRoom[]>([]);
+
+  useEffect(() => {
+    void mobileServices.device.listRooms().then((res) => {
+      if (res.ok) setRooms(res.data);
+    });
+  }, [totalCount]);
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={loading}
+          onRefresh={() => {
+            void refresh();
+            void mobileServices.device.listRooms().then((r) => {
+              if (r.ok) setRooms(r.data);
+            });
+          }}
+        />
+      }
     >
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
         <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>
           My Devices ({totalCount})
         </Text>
-        <AppButton title="+ Add Device" size="sm" onPress={() => nav.navigate('AddDevice')} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <AppButton title="Rooms" variant="outline" size="sm" onPress={() => nav.navigate('DeviceRooms')} />
+          <AppButton title="+ Add" size="sm" onPress={() => nav.navigate('AddDevice')} />
+        </View>
       </View>
 
       <AppInput
         label="Search Devices"
-        placeholder="Filter by name or sw_ identifier..."
+        placeholder="Name, sw_ ID, model, room..."
         value={searchQuery}
         onChangeText={setSearchQuery}
       />
 
-      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
         {(['ALL', 'ONLINE', 'OFFLINE'] as const).map((f) => (
           <AppButton
             key={f}
@@ -74,7 +103,37 @@ export const DeviceListScreen: React.FC = () => {
             onPress={() => setStatusFilter(f)}
           />
         ))}
+        <AppButton
+          title={sortBy === 'name_asc' ? 'Sort: A-Z' : sortBy === 'last_seen' ? 'Sort: Seen' : 'Sort: Newest'}
+          size="sm"
+          variant="secondary"
+          onPress={() =>
+            setSortBy((s) => (s === 'newest' ? 'name_asc' : s === 'name_asc' ? 'last_seen' : 'newest'))
+          }
+        />
       </View>
+
+      {rooms.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 14 }}>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <AppButton
+              title="All Rooms"
+              size="sm"
+              variant={roomFilter === 'ALL' ? 'primary' : 'outline'}
+              onPress={() => setRoomFilter('ALL')}
+            />
+            {rooms.map((r) => (
+              <AppButton
+                key={r.id}
+                title={r.name}
+                size="sm"
+                variant={roomFilter === r.id ? 'primary' : 'outline'}
+                onPress={() => setRoomFilter(r.id)}
+              />
+            ))}
+          </View>
+        </ScrollView>
+      )}
 
       {error && <ErrorState message={error.message} code={error.code} onRetry={() => void refresh()} />}
 
@@ -84,7 +143,7 @@ export const DeviceListScreen: React.FC = () => {
           description={
             totalCount === 0
               ? 'Scan a SMART SWITCH QR code or discover via Bluetooth to add your first controller.'
-              : 'Adjust your search query or connectivity filter.'
+              : 'Adjust your search query, room, or connectivity filter.'
           }
           actionTitle={totalCount === 0 ? 'Add SMART SWITCH' : undefined}
           onAction={totalCount === 0 ? () => nav.navigate('AddDevice') : undefined}
@@ -207,7 +266,9 @@ export const OwnershipDeviceDetailsScreen: React.FC<
 > = ({ route, navigation }) => {
   const { palette, user, refreshDashboard } = useMobileApp();
   const [detail, setDetail] = useState<DeviceDetailBundle | null>(null);
+  const [rooms, setRooms] = useState<DeviceRoom[]>([]);
   const [rename, setRename] = useState('');
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [transferEmail, setTransferEmail] = useState('');
   const [transferProof, setTransferProof] = useState('');
   const [history, setHistory] = useState<DeviceOwnershipHistoryItem[]>([]);
@@ -219,20 +280,25 @@ export const OwnershipDeviceDetailsScreen: React.FC<
   const load = async () => {
     setLoading(true);
     setError(null);
-    const [res, histRes] = await Promise.all([
+    const [res, histRes, roomsRes] = await Promise.all([
       mobileServices.device.getDeviceDetail(route.params.deviceId),
       deviceApi.getPairingHistory(route.params.deviceId),
+      mobileServices.device.listRooms(),
     ]);
     setLoading(false);
 
     if (res.ok) {
       setDetail(res.data);
       setRename(res.data.device.name);
+      setSelectedRoomId(res.data.device.roomId ?? null);
     } else {
       setError(res.error.message);
     }
     if (histRes.ok) {
       setHistory(histRes.data.ownershipEvents);
+    }
+    if (roomsRes.ok) {
+      setRooms(roomsRes.data);
     }
   };
 
@@ -240,8 +306,10 @@ export const OwnershipDeviceDetailsScreen: React.FC<
     void load();
   }, [route.params.deviceId]);
 
-  if (loading) return <AppLoader label="Loading device & ownership history..." />;
+  if (loading) return <AppLoader label="Loading device, telemetry & history..." />;
   if (error || !detail) return <ErrorState message={error ?? 'Not found'} onRetry={() => void load()} />;
+
+  const { device, rule, health, latestTelemetry, commands = [], activity = [] } = detail;
 
   return (
     <ScrollView
@@ -252,37 +320,194 @@ export const OwnershipDeviceDetailsScreen: React.FC<
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 20, fontWeight: '800', color: palette.textPrimary }}>
-              {detail.device.name}
+              {device.name}
             </Text>
             <Text style={{ fontSize: 12, color: palette.textMuted }}>
               Owner: {user?.email ?? 'Authenticated Owner'}
             </Text>
           </View>
-          <DeviceConnectionBadge
-            relayState={detail.device.relayState}
-            isOnline={detail.device.isOnline}
+          <DeviceConnectionBadge relayState={device.relayState} isOnline={device.isOnline} />
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          <AppButton
+            title="Refresh Status"
+            size="sm"
+            variant="outline"
+            onPress={async () => {
+              const res = await mobileServices.device.refreshDeviceStatus(device.id);
+              setFeedback(res.ok ? res.data.message : res.error.message);
+              void load();
+            }}
+          />
+          <AppButton
+            title="Retry Cloud Sync"
+            size="sm"
+            variant="outline"
+            onPress={async () => {
+              const res = await mobileServices.device.reconcileDeviceCloud(device.id);
+              setFeedback(res.ok ? 'Cloud reconciliation triggered.' : res.error.message);
+              void load();
+            }}
           />
         </View>
       </AppCard>
 
-      <DeviceInformation device={detail.device} />
+      <DeviceInformation device={device} />
 
+      {/* Phone Battery vs Hardware Electrical Telemetry */}
+      <AppCard>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+          Charging &amp; Sensor Telemetry
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 4 }}>
+          Phone Battery (OS):{' '}
+          {latestTelemetry?.batteryPercentage !== null && latestTelemetry?.batteryPercentage !== undefined
+            ? `${latestTelemetry.batteryPercentage}% (${latestTelemetry.isStale ? 'Stale' : 'Fresh'})`
+            : 'Unavailable'}
+        </Text>
+        {rule && (
+          <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 4 }}>
+            Automation Mode: {rule.mode} ({rule.startPercent}% – {rule.stopPercent}%)
+          </Text>
+        )}
+        <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+          Controller USB Voltage:{' '}
+          {health?.metrics.outputVoltage.available
+            ? `${health.metrics.outputVoltage.value} ${health.metrics.outputVoltage.unit}`
+            : 'Unavailable'}{' '}
+          • Current:{' '}
+          {health?.metrics.outputCurrent.available
+            ? `${health.metrics.outputCurrent.value} ${health.metrics.outputCurrent.unit}`
+            : 'Unavailable'}
+        </Text>
+      </AppCard>
+
+      {/* Rename & Room Move */}
       <AppCard>
         <AppInput label="Rename Device" value={rename} onChangeText={setRename} />
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 6 }}>Room Assignment</Text>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <AppButton
+            title="Unassigned"
+            size="sm"
+            variant={selectedRoomId === null ? 'primary' : 'outline'}
+            onPress={() => setSelectedRoomId(null)}
+          />
+          {rooms.map((r) => (
+            <AppButton
+              key={r.id}
+              title={r.name}
+              size="sm"
+              variant={selectedRoomId === r.id ? 'primary' : 'outline'}
+              onPress={() => setSelectedRoomId(r.id)}
+            />
+          ))}
+        </View>
         <AppButton
-          title="Save Name"
+          title="Save Name & Room"
           onPress={async () => {
-            const res = await mobileServices.device.renameDevice(detail.device.id, rename.trim());
+            const res = await mobileServices.device.updateDevice(device.id, {
+              name: rename.trim(),
+              roomId: selectedRoomId,
+            });
             if (res.ok) {
-              setDetail({ ...detail, device: res.data });
-              setFeedback('Device renamed.');
-              await refreshDashboard();
+              setFeedback('Device settings saved.');
+              await Promise.all([load(), refreshDashboard()]);
             } else {
               setFeedback(res.error.message);
             }
           }}
         />
       </AppCard>
+
+      {/* Network & Bluetooth Reconnection */}
+      <AppCard>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 6 }}>
+          Network &amp; Bluetooth Setup
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 10 }}>
+          Current Wi-Fi Network: {device.wifiSsid ?? 'Not reported'} (passwords are never stored or displayed)
+        </Text>
+        <View style={{ gap: 8 }}>
+          <AppButton
+            title="Reconnect / Scan Bluetooth (BLE)"
+            variant="outline"
+            onPress={() =>
+              navigation.navigate('BluetoothPairing', {
+                publicDeviceId: device.publicDeviceId,
+              })
+            }
+          />
+          <AppButton
+            title="Reconfigure Wi-Fi via BLE"
+            variant="outline"
+            onPress={() =>
+              navigation.navigate('WifiProvisioning', {
+                deviceName: device.name,
+              })
+            }
+          />
+        </View>
+      </AppCard>
+
+      {/* Command History */}
+      {commands.length > 0 && (
+        <AppCard>
+          <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+            Recent Commands
+          </Text>
+          {commands.slice(0, 8).map((cmd) => (
+            <View
+              key={cmd.id}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingVertical: 6,
+                borderBottomWidth: 1,
+                borderBottomColor: palette.border,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: palette.textPrimary }}>
+                  {cmd.commandType} • {cmd.commandStatus}
+                </Text>
+                <Text style={{ fontSize: 11, color: palette.textMuted }}>
+                  {new Date(cmd.createdAt).toLocaleString()}
+                </Text>
+              </View>
+              {(cmd.commandStatus === 'PENDING' || cmd.commandStatus === 'SENT') && (
+                <AppButton
+                  title="Cancel"
+                  size="sm"
+                  variant="outline"
+                  onPress={async () => {
+                    await mobileServices.device.cancelDeviceCommand(device.id, cmd.id);
+                    void load();
+                  }}
+                />
+              )}
+            </View>
+          ))}
+        </AppCard>
+      )}
+
+      {/* Activity Timeline */}
+      {activity.length > 0 && (
+        <AppCard>
+          <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+            Activity Timeline
+          </Text>
+          {activity.slice(0, 8).map((ev) => (
+            <View key={ev.id} style={{ paddingVertical: 5 }}>
+              <Text style={{ fontSize: 13, color: palette.textPrimary }}>{ev.summary}</Text>
+              <Text style={{ fontSize: 11, color: palette.textMuted }}>
+                {ev.eventSource} • {new Date(ev.occurredAt).toLocaleString()}
+              </Text>
+            </View>
+          ))}
+        </AppCard>
+      )}
 
       <AppCard>
         <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
@@ -304,7 +529,7 @@ export const OwnershipDeviceDetailsScreen: React.FC<
           title="Transfer Ownership"
           variant="outline"
           onPress={async () => {
-            const res = await deviceApi.transferOwnership(detail.device.id, {
+            const res = await deviceApi.transferOwnership(device.id, {
               target_owner_email: transferEmail.trim(),
               device_proof: transferProof.trim(),
             });
@@ -339,7 +564,7 @@ export const OwnershipDeviceDetailsScreen: React.FC<
       <View style={{ gap: 10 }}>
         <AppButton
           title="Open Charging Control"
-          onPress={() => navigation.navigate('ChargingControl', { deviceId: detail.device.id })}
+          onPress={() => navigation.navigate('ChargingControl', { deviceId: device.id })}
         />
         <AppButton
           title="Revoke Access & Unbind Device"
@@ -351,11 +576,11 @@ export const OwnershipDeviceDetailsScreen: React.FC<
       <ConfirmationDialog
         visible={confirmRevoke}
         title="Revoke Device Access?"
-        message="This unbinds the SMART SWITCH, disables automation, and rotates cloud credentials."
+        message="This unbinds the SMART SWITCH, disables automation, and rotates cloud credentials without deleting physical hardware."
         confirmLabel="Revoke Access"
         onConfirm={async () => {
           setConfirmRevoke(false);
-          const res = await deviceApi.revokeAccess(detail.device.id);
+          const res = await deviceApi.revokeAccess(device.id);
           if (res.ok) {
             await refreshDashboard();
             navigation.goBack();

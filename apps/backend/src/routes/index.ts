@@ -9,6 +9,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import authRoutes from './auth.routes.js';
 import userRoutes from './user.routes.js';
 import deviceRoutes from './device.routes.js';
+import { deviceGroupsRouter, roomsRouter } from './organization.routes.js';
 import pairingRoutes from './pairing.routes.js';
 import chargingRoutes from './charging.routes.js';
 import automationRuleRouter, { deviceAutomationRouter } from './automation.routes.js';
@@ -67,6 +68,8 @@ router.get(
   })
 );
 router.use('/devices', deviceRoutes);
+router.use('/rooms', roomsRouter);
+router.use('/device-groups', deviceGroupsRouter);
 router.use('/pairing', pairingRoutes);
 router.use('/devices/:deviceId/charging', chargingRoutes);
 router.use('/devices/:deviceId/automation', deviceAutomationRouter);

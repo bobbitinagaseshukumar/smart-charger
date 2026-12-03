@@ -12,6 +12,7 @@ import {
   Moon,
   PlusCircle,
   Power,
+  Settings,
   Shield,
   Sliders,
   Sun,
@@ -44,6 +45,7 @@ export const DashboardLayout: React.FC = () => {
     { to: '/app/notifications', label: 'Notifications', icon: Bell, badge: unreadCount },
     { to: '/app/profile', label: 'Account Profile', icon: User },
     { to: '/app/security', label: 'Security Settings', icon: Shield },
+    { to: '/app/preferences', label: 'Preferences', icon: Settings },
     { to: '/app/support', label: 'Help & Support', icon: HelpCircle },
   ];
 

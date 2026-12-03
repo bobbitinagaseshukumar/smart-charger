@@ -5,11 +5,8 @@ import type {
   EmailDeliveryLogEntry,
   HistoryFilterParams,
   NotificationPreferences,
-  SecuritySessionInfo,
   TestEmailResponse,
 } from '@smart-switch/shared-types';
-import { evaluatePasswordPolicy } from '@smart-switch/shared-types';
-import { PasswordStrengthMeter } from '../public/AuthPages';
 import {
   AppButton,
   AppHeader,
@@ -21,8 +18,6 @@ import {
   NotificationItem,
 } from '../../components';
 import { useDashboard } from '../../context/DashboardContext';
-import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
 import { getWebAccessToken, webServices } from '../../services/webServices';
 
 export const HistoryPage: React.FC = () => {
@@ -620,208 +615,11 @@ export const NotificationsPage: React.FC = () => {
   );
 };
 
-export const ProfilePage: React.FC = () => {
-  const { user, refreshProfile } = useAuth();
-  const { theme, setTheme } = useTheme();
-  const [fullName, setFullName] = useState(user?.fullName ?? '');
-  const [timezone, setTimezone] = useState(
-    user?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  );
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    const res = await webServices.user.updateProfile({ fullName, timezone });
-    setSaving(false);
-    if (res.ok) {
-      await refreshProfile();
-      setFeedback('Profile updated.');
-    } else {
-      setFeedback(res.error.message);
-    }
-  };
-
-  return (
-    <div>
-      <AppHeader title="Account Profile" subtitle="Manage your personal information and theme preferences." />
-      <div className="grid-2">
-        <form className="card" onSubmit={handleSave}>
-          <AppInput label="Email" value={user?.email ?? ''} disabled />
-          <AppInput label="Full Name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-          <AppInput label="Timezone" value={timezone} onChange={(e) => setTimezone(e.target.value)} required />
-          {feedback && <p style={{ fontSize: 13, color: 'var(--info)' }}>{feedback}</p>}
-          <AppButton type="submit" loading={saving}>Save Profile</AppButton>
-        </form>
-
-        <div className="card">
-          <h2 className="card-title" style={{ marginBottom: 12 }}>Appearance</h2>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <AppButton
-              variant={theme === 'light' ? 'primary' : 'outline'}
-              onClick={() => setTheme('light')}
-            >
-              Light Theme
-            </AppButton>
-            <AppButton
-              variant={theme === 'dark' ? 'primary' : 'outline'}
-              onClick={() => setTheme('dark')}
-            >
-              Dark Theme
-            </AppButton>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-export const SecurityPage: React.FC = () => {
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
-  const [sessions, setSessions] = useState<SecuritySessionInfo[]>([]);
-
-  useEffect(() => {
-    void webServices.user.getSessions().then((res) => {
-      if (res.ok) setSessions(res.data);
-    });
-  }, []);
-
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingPassword) return;
-    setFeedback(null);
-
-    if (!currentPassword) {
-      setFeedback({ type: 'error', text: 'Please enter your current password.' });
-      return;
-    }
-    const policy = evaluatePasswordPolicy(newPassword);
-    if (!policy.valid) {
-      setFeedback({ type: 'error', text: `New password requirements: ${policy.errors.join(', ')}.` });
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setFeedback({ type: 'error', text: 'New password and confirm password do not match.' });
-      return;
-    }
-
-    setSavingPassword(true);
-    const res = await webServices.auth.changePassword({
-      currentPassword,
-      newPassword,
-      confirmPassword: confirmNewPassword,
-    });
-    setSavingPassword(false);
-
-    if (res.ok) {
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmNewPassword('');
-      setFeedback({ type: 'success', text: res.data.message });
-    } else {
-      setFeedback({ type: 'error', text: res.error.message });
-    }
-  };
-
-  return (
-    <div>
-      <AppHeader title="Security Settings" subtitle="Password updates and active session governance." />
-      <div className="grid-2">
-        <form className="card" onSubmit={handlePasswordChange} noValidate>
-          <h2 className="card-title" style={{ marginBottom: 12 }}>Change Password</h2>
-          <AppInput
-            label="Current Password"
-            type="password"
-            showPasswordToggle
-            autoComplete="current-password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            required
-          />
-          <AppInput
-            label="New Password"
-            type="password"
-            showPasswordToggle
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-          />
-          {newPassword.length > 0 && <PasswordStrengthMeter password={newPassword} />}
-          <AppInput
-            label="Confirm New Password"
-            type="password"
-            showPasswordToggle
-            autoComplete="new-password"
-            value={confirmNewPassword}
-            onChange={(e) => setConfirmNewPassword(e.target.value)}
-            required
-          />
-          {feedback && (
-            <p
-              role={feedback.type === 'error' ? 'alert' : 'status'}
-              style={{
-                fontSize: 13,
-                color: feedback.type === 'error' ? 'var(--danger)' : 'var(--success)',
-                marginBottom: 12,
-              }}
-            >
-              {feedback.text}
-            </p>
-          )}
-          <AppButton type="submit" loading={savingPassword} disabled={savingPassword}>
-            Update Password
-          </AppButton>
-        </form>
-
-        <div className="card">
-          <h2 className="card-title" style={{ marginBottom: 12 }}>Active Sessions</h2>
-          {sessions.length === 0 ? (
-            <p style={{ fontSize: 14, color: 'var(--text-muted)' }}>
-              Session list will appear once connected to the authenticated backend.
-            </p>
-          ) : (
-            sessions.map((s) => (
-              <div
-                key={s.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '10px 0',
-                  borderBottom: '1px solid var(--border)',
-                }}
-              >
-                <div>
-                  <strong>{s.deviceLabel}</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    {s.platform} • Last active {new Date(s.lastActiveAt).toLocaleString()}
-                  </div>
-                </div>
-                {!s.current && (
-                  <AppButton
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      const res = await webServices.user.revokeSession(s.id);
-                      if (res.ok) setSessions((prev) => prev.filter((x) => x.id !== s.id));
-                    }}
-                  >
-                    Revoke
-                  </AppButton>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+export {
+  AccountProfilePage as ProfilePage,
+  AccountSecurityPage as SecurityPage,
+  AccountPreferencesPage,
+} from './AccountManagementPages';
 
 export const DashboardSupportPage: React.FC = () => (
   <div>

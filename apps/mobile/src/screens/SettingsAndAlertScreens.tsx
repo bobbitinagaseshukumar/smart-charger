@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Switch, Text, View } from 'react-native';
+import { Image, ScrollView, Switch, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
   evaluatePasswordPolicy,
   spacing,
   type NotificationPreferences,
-  type SecuritySessionInfo,
+  type SecurityOverviewResponse,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
@@ -243,29 +243,175 @@ export const NotificationSettingsScreen: React.FC = () => {
 };
 
 export const EditProfileScreen: React.FC = () => {
-  const { palette, user } = useMobileApp();
+  const { palette, user, refreshProfile } = useMobileApp();
   const [fullName, setFullName] = useState(user?.fullName ?? '');
+  const [phoneNumber, setPhoneNumber] = useState(user?.phoneNumber ?? '');
   const [timezone, setTimezone] = useState(
     user?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   );
-  const [msg, setMsg] = useState<string | null>(null);
+  const [avatarDataUrl, setAvatarDataUrl] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ error?: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    void refreshProfile();
+  }, [refreshProfile]);
+
+  useEffect(() => {
+    if (!user) return;
+    setFullName(user.fullName ?? '');
+    setPhoneNumber(user.phoneNumber ?? '');
+    setTimezone(user.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC');
+  }, [user?.id, user?.fullName, user?.phoneNumber, user?.timezone]);
+
+  const initials = (user?.fullName || user?.email || 'SS').slice(0, 2).toUpperCase();
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
+      keyboardShouldPersistTaps="handled"
     >
       <AppCard>
-        <AppInput label="Full Name" value={fullName} onChangeText={setFullName} />
-        <AppInput label="Timezone" value={timezone} onChangeText={setTimezone} />
-        {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
-        <AppButton
-          title="Save Profile"
-          onPress={async () => {
-            const res = await mobileServices.user.updateProfile({ fullName, timezone });
-            setMsg(res.ok ? 'Profile updated.' : res.error.message);
-          }}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 14 }}>
+          {user?.avatarUrl ? (
+            <Image
+              source={{ uri: user.avatarUrl }}
+              style={{ width: 64, height: 64, borderRadius: 32 }}
+            />
+          ) : (
+            <View
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 32,
+                backgroundColor: palette.accent,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '800' }}>{initials}</Text>
+            </View>
+          )}
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary }}>
+              {user?.fullName || 'Account'}
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textMuted }}>{user?.email}</Text>
+            <Text style={{ fontSize: 11, color: palette.textMuted, marginTop: 2 }}>
+              ID: {user?.id ?? '—'} • Status: {user?.accountStatus ?? 'active'}
+            </Text>
+          </View>
+        </View>
+
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 10 }}>
+          Last updated: {user?.updatedAt ? new Date(user.updatedAt).toLocaleString() : '—'}
+        </Text>
+
+        <AppInput
+          label="Profile Photo Data URL (PNG/JPEG/WEBP)"
+          value={avatarDataUrl}
+          onChangeText={setAvatarDataUrl}
+          placeholder="data:image/png;base64,..."
+          autoCapitalize="none"
         />
+
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+          <AppButton
+            title="Upload Photo"
+            size="sm"
+            variant="outline"
+            disabled={!avatarDataUrl.trim() || saving}
+            onPress={async () => {
+              setSaving(true);
+              const res = await mobileServices.user.uploadAvatar({ dataUrl: avatarDataUrl.trim() });
+              setSaving(false);
+              if (res.ok) {
+                setAvatarDataUrl('');
+                await refreshProfile();
+                setMsg({ text: 'Profile photo updated.' });
+              } else {
+                setMsg({ error: true, text: res.error.message });
+              }
+            }}
+          />
+          {user?.avatarUrl && (
+            <AppButton
+              title="Remove Photo"
+              size="sm"
+              variant="danger"
+              disabled={saving}
+              onPress={async () => {
+                setSaving(true);
+                const res = await mobileServices.user.removeAvatar();
+                setSaving(false);
+                if (res.ok) {
+                  await refreshProfile();
+                  setMsg({ text: 'Profile photo removed.' });
+                } else {
+                  setMsg({ error: true, text: res.error.message });
+                }
+              }}
+            />
+          )}
+        </View>
+
+        <AppInput label="Full Name" value={fullName} onChangeText={setFullName} />
+        <AppInput
+          label="Phone Number (Optional)"
+          value={phoneNumber}
+          onChangeText={setPhoneNumber}
+          keyboardType="phone-pad"
+          placeholder="+1 555 019 2834"
+        />
+        <AppInput label="Timezone" value={timezone} onChangeText={setTimezone} />
+
+        {msg && (
+          <Text style={{ color: msg.error ? palette.danger : palette.info, marginBottom: 10 }}>
+            {msg.text}
+          </Text>
+        )}
+
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <AppButton
+              title="Save Profile"
+              loading={saving}
+              disabled={saving}
+              onPress={async () => {
+                if (!fullName.trim()) {
+                  return setMsg({ error: true, text: 'Full name is required.' });
+                }
+                setSaving(true);
+                const res = await mobileServices.user.updateProfile({
+                  fullName: fullName.trim(),
+                  phoneNumber: phoneNumber.trim() ? phoneNumber.trim() : null,
+                  timezone: timezone.trim() || 'UTC',
+                });
+                setSaving(false);
+                if (res.ok) {
+                  await refreshProfile();
+                  setMsg({ text: 'Profile saved and synced.' });
+                } else {
+                  setMsg({ error: true, text: res.error.message });
+                }
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <AppButton
+              title="Cancel"
+              variant="outline"
+              disabled={saving}
+              onPress={() => {
+                setFullName(user?.fullName ?? '');
+                setPhoneNumber(user?.phoneNumber ?? '');
+                setTimezone(user?.timezone ?? 'UTC');
+                setMsg(null);
+              }}
+            />
+          </View>
+        </View>
       </AppCard>
     </ScrollView>
   );
@@ -348,13 +494,33 @@ export const ChangePasswordScreen: React.FC = () => {
 };
 
 export const AccountSecurityScreen: React.FC = () => {
-  const { palette } = useMobileApp();
-  const [sessions, setSessions] = useState<SecuritySessionInfo[]>([]);
+  const { palette, user, logout } = useMobileApp();
+  const [overview, setOverview] = useState<SecurityOverviewResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const loadOverview = async () => {
+    const res = await mobileServices.user.getSecurityOverview();
+    if (res.ok) {
+      setOverview(res.data);
+      return;
+    }
+    const sess = await mobileServices.user.getSessions();
+    if (sess.ok) {
+      setOverview({
+        lastSuccessfulLoginAt: user?.lastLoginAt ?? null,
+        authProviders: user?.authProviders ?? ['email'],
+        emailVerified: user?.emailVerified ?? true,
+        pendingEmail: user?.pendingEmail ?? null,
+        passwordResetHistory: [],
+        recentActivity: [],
+        sessions: sess.data,
+      });
+    }
+  };
 
   useEffect(() => {
-    void mobileServices.user.getSessions().then((res) => {
-      if (res.ok) setSessions(res.data);
-    });
+    void loadOverview();
   }, []);
 
   return (
@@ -362,31 +528,111 @@ export const AccountSecurityScreen: React.FC = () => {
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
     >
-      {sessions.length === 0 ? (
+      <AppCard>
+        <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary, marginBottom: 6 }}>
+          Login &amp; Security Overview
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textMuted }}>
+          Last Successful Login:{' '}
+          {overview?.lastSuccessfulLoginAt
+            ? new Date(overview.lastSuccessfulLoginAt).toLocaleString()
+            : 'Unavailable'}
+        </Text>
+        {overview && overview.passwordResetHistory.length > 0 && (
+          <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4 }}>
+            Latest password event: {overview.passwordResetHistory[0].summary} (
+            {new Date(overview.passwordResetHistory[0].createdAt).toLocaleString()})
+          </Text>
+        )}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+          <AppButton
+            title="Sign Out Other Devices"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              const res = await mobileServices.user.revokeOtherSessions();
+              setBusy(false);
+              if (res.ok) {
+                setStatusMsg('Other active devices signed out.');
+                void loadOverview();
+              } else {
+                setStatusMsg(res.error.message);
+              }
+            }}
+          />
+          <AppButton
+            title="Sign Out All"
+            size="sm"
+            variant="danger"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              await mobileServices.user.revokeAllSessions();
+              setBusy(false);
+              await logout();
+            }}
+          />
+        </View>
+        {statusMsg && (
+          <Text style={{ color: palette.info, marginTop: 8, fontSize: 12 }}>{statusMsg}</Text>
+        )}
+      </AppCard>
+
+      {!overview || overview.sessions.length === 0 ? (
         <EmptyState
           title="Active Sessions"
           description="Session management list will appear once connected to the authenticated backend."
         />
       ) : (
-        sessions.map((s) => (
+        overview.sessions.map((s) => (
           <AppCard key={s.id}>
-            <Text style={{ fontWeight: '700', color: palette.textPrimary }}>{s.deviceLabel}</Text>
-            <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 8 }}>
-              {s.platform} • {new Date(s.lastActiveAt).toLocaleString()}
+            <Text style={{ fontWeight: '700', color: palette.textPrimary }}>
+              {s.browserOrPlatform ?? s.deviceLabel} {s.current ? '(Current Session)' : ''}
             </Text>
-            {!s.current && (
-              <AppButton
-                title="Revoke Session"
-                variant="danger"
-                size="sm"
-                onPress={async () => {
-                  const res = await mobileServices.user.revokeSession(s.id);
-                  if (res.ok) setSessions((prev) => prev.filter((x) => x.id !== s.id));
-                }}
-              />
-            )}
+            <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 8 }}>
+              {s.deviceType ?? s.platform} • {s.approximateLocation ?? 'Location unavailable'} •{' '}
+              {new Date(s.lastActiveAt).toLocaleString()}
+            </Text>
+            <AppButton
+              title={s.current ? 'Sign Out This Device' : 'Revoke Session'}
+              variant="danger"
+              size="sm"
+              disabled={busy}
+              onPress={async () => {
+                const res = await mobileServices.user.revokeSession(s.id);
+                if (res.ok) {
+                  if (s.current) {
+                    await logout();
+                    return;
+                  }
+                  setOverview((prev) =>
+                    prev ? { ...prev, sessions: prev.sessions.filter((x) => x.id !== s.id) } : prev
+                  );
+                }
+              }}
+            />
           </AppCard>
         ))
+      )}
+
+      {overview && overview.recentActivity.length > 0 && (
+        <AppCard>
+          <Text style={{ fontSize: 15, fontWeight: '800', color: palette.textPrimary, marginBottom: 8 }}>
+            Recent Security Activity
+          </Text>
+          {overview.recentActivity.slice(0, 8).map((item) => (
+            <View key={item.id} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: palette.border }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: palette.textPrimary }}>
+                {item.summary}
+              </Text>
+              <Text style={{ fontSize: 11, color: palette.textMuted }}>
+                {new Date(item.createdAt).toLocaleString()} • {item.result}
+              </Text>
+            </View>
+          ))}
+        </AppCard>
       )}
     </ScrollView>
   );
@@ -399,12 +645,18 @@ export const ThemeSettingsScreen: React.FC = () => {
       <AppButton
         title="Light Theme"
         variant={theme === 'light' ? 'primary' : 'outline'}
-        onPress={() => setTheme('light')}
+        onPress={() => {
+          setTheme('light');
+          void mobileServices.user.updatePreferences({ themePreference: 'light' });
+        }}
       />
       <AppButton
         title="Dark Theme"
         variant={theme === 'dark' ? 'primary' : 'outline'}
-        onPress={() => setTheme('dark')}
+        onPress={() => {
+          setTheme('dark');
+          void mobileServices.user.updatePreferences({ themePreference: 'dark' });
+        }}
       />
     </View>
   );
@@ -412,10 +664,12 @@ export const ThemeSettingsScreen: React.FC = () => {
 
 export const LanguageSettingsScreen: React.FC = () => {
   const { palette, language, setLanguage } = useMobileApp();
-  const langs = [
+  const langs: Array<{ code: 'en' | 'es' | 'hi' | 'fr' | 'de'; label: string }> = [
     { code: 'en', label: 'English' },
     { code: 'es', label: 'Español' },
     { code: 'hi', label: 'हिन्दी' },
+    { code: 'fr', label: 'Français' },
+    { code: 'de', label: 'Deutsch' },
   ];
   return (
     <View style={{ flex: 1, backgroundColor: palette.background, padding: spacing.lg, gap: 10 }}>
@@ -424,7 +678,10 @@ export const LanguageSettingsScreen: React.FC = () => {
           key={l.code}
           title={l.label}
           variant={language === l.code ? 'primary' : 'outline'}
-          onPress={() => setLanguage(l.code)}
+          onPress={() => {
+            setLanguage(l.code);
+            void mobileServices.user.updatePreferences({ language: l.code });
+          }}
         />
       ))}
     </View>

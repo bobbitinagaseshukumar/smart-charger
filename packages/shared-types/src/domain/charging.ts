@@ -31,6 +31,18 @@ export interface BatteryTelemetrySnapshot {
   isStale: boolean;
 }
 
+export type DeviceHealthStatus = 'HEALTHY' | 'WARNING' | 'CRITICAL' | 'UNKNOWN';
+
+export type DeviceConnectionLabel =
+  | 'ONLINE'
+  | 'OFFLINE'
+  | 'CONNECTING'
+  | 'PAIRING'
+  | 'UPDATING'
+  | 'WARNING'
+  | 'CRITICAL_FAULT'
+  | 'UNKNOWN';
+
 export interface SmartSwitchDevice {
   id: string;
   publicDeviceId: string;
@@ -46,6 +58,22 @@ export interface SmartSwitchDevice {
   lastStateSeq: number;
   pairedAt: string;
   remainingDurationSec: number | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  groupIds?: string[];
+  connectionStatusLabel?: DeviceConnectionLabel;
+  bluetoothState?: 'connected' | 'disconnected' | 'pairing' | 'unavailable' | string;
+  wifiState?: 'connected' | 'connecting' | 'disconnected' | 'error' | string;
+  cloudState?: 'connected' | 'reconnecting' | 'disconnected' | 'error' | string;
+  wifiSsid?: string | null;
+  healthStatus?: DeviceHealthStatus;
+  deviceStatus?: string;
+  provisioningStatus?: string;
+  latestBatteryPercent?: number | null;
+  batteryTelemetryIsStale?: boolean;
+  batteryTelemetryReportedAt?: string | null;
+  lastErrorMessage?: string | null;
+  lastErrorAt?: string | null;
 }
 
 export interface ChargingRuleConfig {

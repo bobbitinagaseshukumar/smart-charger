@@ -71,6 +71,8 @@ export type NotificationEventType =
   | 'password_reset_requested'
   | 'password_reset_otp'
   | 'password_changed'
+  | 'email_change_requested'
+  | 'email_changed'
   | 'new_login_detected'
   | 'unrecognized_device_login'
   | 'account_security_warning'
