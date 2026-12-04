@@ -1,5 +1,4 @@
 import { createSupabaseAdminClient, isSupabaseConfigured } from '../config/supabase.js';
-import * as postgresConfig from '../config/postgres.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { timingSafeCompareHex } from '../utils/commandId.js';
@@ -8,6 +7,7 @@ import {
   assertValidPassword,
   decryptTransientSecret,
   encryptTransientSecret,
+  findAuthUserByEmail,
   generateNumericOtp,
   generateOpaqueToken,
   hashOtpForChallenge,
@@ -19,47 +19,6 @@ import {
 } from '../utils/otpHelpers.js';
 import { brevoEmailService } from '../modules/notifications/services/brevo-email.service.js';
 import { emailChannel } from '../modules/notifications/channels/email.channel.js';
-
-async function findAuthUserByEmail(
-  email: string
-): Promise<{ id: string; email_confirmed_at?: string | null } | null> {
-  try {
-    const mod = postgresConfig as Record<string, unknown>;
-    const poolFn = Object.prototype.hasOwnProperty.call(mod, 'getPostgresPool') ? mod.getPostgresPool : null;
-    const pool =
-      typeof poolFn === 'function'
-        ? (poolFn as () => { query: <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }> } | null)()
-        : null;
-    if (pool) {
-      const { rows } = await pool.query<{ id: string; email_confirmed_at: string | null }>(
-        'SELECT id, email_confirmed_at FROM auth.users WHERE lower(email) = $1 LIMIT 1',
-        [email]
-      );
-      return rows[0] ?? null;
-    }
-  } catch {
-    // Fall back to Supabase Admin API if auth.users direct query or pool helper is unavailable
-  }
-
-  const admin = createSupabaseAdminClient();
-  const listFn = admin.auth?.admin?.listUsers;
-  if (typeof listFn !== 'function') return null;
-
-  try {
-    let page = 1;
-    while (page <= 10) {
-      const { data, error } = await listFn.call(admin.auth.admin, { page, perPage: 200 });
-      if (error || !data?.users?.length) break;
-      const hit = data.users.find((u) => (u.email ?? '').toLowerCase() === email);
-      if (hit) return hit;
-      if (data.users.length < 200) break;
-      page += 1;
-    }
-  } catch {
-    // Fall back to profile check when mock/admin listUsers is unavailable
-  }
-  return null;
-}
 
 export const registrationOtpService = {
   async requestRegistrationOtp(input: {

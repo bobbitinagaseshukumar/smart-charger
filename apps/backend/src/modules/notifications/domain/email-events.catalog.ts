@@ -126,6 +126,26 @@ export const EMAIL_EVENTS_CATALOG: Record<NotificationEventType, EmailEventSpec>
     screen: 'Security',
     webPath: '/register',
   }),
+  login_otp: spec({
+    templateId: 'security_login_otp',
+    category: 'SECURITY',
+    severity: 'warning',
+    priority: 'CRITICAL',
+    mandatory: true,
+    cooldownSeconds: 0,
+    tone: 'important',
+    subjectPrefix: 'Your SMART SWITCH Sign-In Verification Code',
+    title: 'Verify Your Sign-In',
+    heading: 'Sign-In Verification Code',
+    statusLabel: 'Expires in 5 Minutes',
+    defaultSummary:
+      'Use the 6-digit verification code below to complete your sign-in to the SMART SWITCH dashboard.',
+    recommendedAction:
+      'Enter this 6-digit code directly on the SMART SWITCH login verification screen. Never share this code with anyone. If you did not try to sign in, change your password immediately.',
+    ctaLabel: 'Open SMART SWITCH',
+    screen: 'Security',
+    webPath: '/login',
+  }),
   password_reset_requested: spec({
     templateId: 'security_password_reset_requested',
     category: 'SECURITY',

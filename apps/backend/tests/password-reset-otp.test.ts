@@ -122,9 +122,10 @@ vi.mock('../src/config/supabase.js', () => ({
         };
       }
 
-      if (table === 'password_reset_challenges') {
+      if (table === 'password_reset_challenges' || table === 'login_otp_challenges') {
+        const bucket = table === 'login_otp_challenges' ? state.challenges : state.challenges;
         const filterRows = (filters: Array<{ op: string; col: string; val: unknown }>) =>
-          state.challenges.filter((row) =>
+          bucket.filter((row) =>
             filters.every((f) => {
               if (f.op === 'eq') return row[f.col] === f.val;
               if (f.op === 'is' && f.val === null) return row[f.col] === null || row[f.col] === undefined;
@@ -371,6 +372,8 @@ describe('OTP-Based Password Reset & Authenticated Password Change (Prompt 13)',
       password: newStrong,
     });
     expect(newLogin.status).toBe(200);
+    expect(newLogin.body.data.requiresOtp).toBe(true);
+    expect(newLogin.body.data.challengeToken).toBeTruthy();
   });
 
   it('prevents user enumeration on unknown email and returns 503 safely if Brevo fails', async () => {

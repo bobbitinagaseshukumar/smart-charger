@@ -212,7 +212,9 @@ export const emailLayoutService = {
         : null;
 
     const isOtpEmail =
-      ctx.eventType === 'password_reset_otp' || ctx.eventType === 'registration_otp';
+      ctx.eventType === 'password_reset_otp' ||
+      ctx.eventType === 'registration_otp' ||
+      ctx.eventType === 'login_otp';
 
     const otpCode =
       isOtpEmail &&

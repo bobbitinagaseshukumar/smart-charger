@@ -74,6 +74,11 @@ export const userController = {
     sendSuccess(res, exported, 'Personal account data export generated.');
   }),
 
+  deleteSelectedData: asyncHandler(async (req: Request, res: Response) => {
+    const result = await userService.deleteSelectedData(req.auth!, req.body);
+    sendSuccess(res, result, 'Selected personal data deleted.');
+  }),
+
   deleteMe: asyncHandler(async (req: Request, res: Response) => {
     const result = await userService.deleteAccount(req.auth!, req.body);
     sendSuccess(res, result, 'Account deleted according to data retention policy.');

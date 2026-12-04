@@ -39,7 +39,9 @@ export const DashboardLayout: React.FC = () => {
     criticalUnreadCount,
     activeCriticalAlertsCount,
     wsState,
+    wsFailureReason,
     refreshNotifications,
+    retryRealtimeConnection,
   } = useDashboard();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -88,7 +90,7 @@ export const DashboardLayout: React.FC = () => {
       )}
       <aside className={`dash-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Dashboard Navigation">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
-          <Link to="/" className="brand-mark">
+          <Link to="/app" className="brand-mark" onClick={() => setSidebarOpen(false)}>
             <span className="brand-icon">
               <Zap size={18} />
             </span>
@@ -151,7 +153,7 @@ export const DashboardLayout: React.FC = () => {
             >
               <Menu size={18} />
             </button>
-            <ConnectionIndicator wsState={wsState} />
+            <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
@@ -286,6 +288,36 @@ export const DashboardLayout: React.FC = () => {
         </header>
 
         <main className="dash-content">
+          {wsState === 'FAILED' && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '10px 14px',
+                marginBottom: 16,
+                borderRadius: 10,
+                background: 'var(--warning-soft, rgba(245, 158, 11, 0.12))',
+                border: '1px solid var(--border)',
+                fontSize: 13,
+              }}
+            >
+              <span>
+                <strong>Realtime channel paused:</strong>{' '}
+                {wsFailureReason || 'Live updates could not reconnect automatically.'} REST dashboard controls and manual refresh remain active.
+              </span>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={retryRealtimeConnection}
+              >
+                Retry Realtime
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

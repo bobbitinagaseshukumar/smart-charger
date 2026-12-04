@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { authService } from '../services/auth.service.js';
+import { loginOtpService } from '../services/login-otp.service.js';
 import { passwordResetService } from '../services/password-reset.service.js';
 import { registrationOtpService } from '../services/registration-otp.service.js';
 import { moduleNotificationService } from '../modules/notifications/services/notification.service.js';
@@ -11,18 +12,40 @@ function readClientMeta(req: Request) {
   return {
     userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
     approximateLocation: extractTrustedGeoLocation(req.headers as Record<string, unknown>),
+    requestIp: req.ip ?? null,
   };
 }
 
 export const authController = {
   login: asyncHandler(async (req: Request, res: Response) => {
     const data = await authService.login(req.body, readClientMeta(req));
-    sendSuccess(res, data, 'Signed in successfully.');
+    sendSuccess(res, data, 'Verification code sent to your email.');
   }),
 
   firebaseGoogleLogin: asyncHandler(async (req: Request, res: Response) => {
     const data = await authService.loginWithFirebaseGoogle(req.body.idToken, readClientMeta(req));
-    sendSuccess(res, data, 'Signed in with Google successfully.');
+    sendSuccess(res, data, 'Google sign-in verified; email OTP sent.');
+  }),
+
+  verifyLoginOtp: asyncHandler(async (req: Request, res: Response) => {
+    const meta = readClientMeta(req);
+    const data = await loginOtpService.verifyLoginOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      otp: req.body.otp,
+      userAgent: meta.userAgent,
+      approximateLocation: meta.approximateLocation,
+    });
+    sendSuccess(res, data, 'Sign-in OTP verified.');
+  }),
+
+  resendLoginOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await loginOtpService.resendLoginOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      requestIp: req.ip ?? null,
+    });
+    sendSuccess(res, data, 'Sign-in verification code resent.');
   }),
 
   register: asyncHandler(async (req: Request, res: Response) => {

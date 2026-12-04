@@ -70,6 +70,7 @@ export type NotificationEventType =
   | 'account_registration_confirmed'
   | 'email_verification'
   | 'registration_otp'
+  | 'login_otp'
   | 'password_reset_requested'
   | 'password_reset_otp'
   | 'password_changed'

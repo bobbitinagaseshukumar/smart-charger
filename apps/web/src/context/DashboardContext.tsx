@@ -23,12 +23,15 @@ interface DashboardContextValue {
   activeCriticalAlertsCount: number;
   recentActivity: ChargingHistoryEntry[];
   wsState: WebSocketConnectionState;
+  wsFailureReason: string | null;
+  backendReachable: boolean;
   isLoading: boolean;
   error: ApiError | null;
   selectDevice: (deviceId: string | null) => void;
   refreshOverview: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
   refreshCriticalAlerts: () => Promise<void>;
+  retryRealtimeConnection: () => void;
 }
 
 const DashboardContext = createContext<DashboardContextValue | undefined>(undefined);
@@ -46,28 +49,48 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [wsState, setWsState] = useState<WebSocketConnectionState>(
     webServices.websocket.getState()
   );
+  const [wsFailureReason, setWsFailureReason] = useState<string | null>(
+    webServices.websocket.getLastFailureReason()
+  );
+  const [backendReachable, setBackendReachable] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const overviewInFlightRef = useRef<Promise<void> | null>(null);
 
   const refreshOverview = useCallback(async () => {
     if (!isAuthenticated) return;
-    setIsLoading(true);
-    setError(null);
-    const res = await webServices.device.getDashboardOverview();
-    setIsLoading(false);
+    if (overviewInFlightRef.current) return overviewInFlightRef.current;
 
-    if (res.ok) {
-      setOverview(res.data);
-      setDevices(res.data.devices);
-      setRecentActivity(res.data.recentActivity);
-      setUnreadCount(res.data.unreadNotifications);
-      setSelectedDeviceId((prev) =>
-        prev && res.data.devices.some((d) => d.id === prev)
-          ? prev
-          : res.data.devices[0]?.id ?? null
-      );
-    } else {
-      setError(res.error);
+    const run = (async () => {
+      setIsLoading(true);
+      setError(null);
+      const res = await webServices.device.getDashboardOverview();
+      setIsLoading(false);
+
+      if (res.ok) {
+        setBackendReachable(true);
+        setOverview(res.data);
+        setDevices(res.data.devices);
+        setRecentActivity(res.data.recentActivity);
+        setUnreadCount(res.data.unreadNotifications);
+        setSelectedDeviceId((prev) =>
+          prev && res.data.devices.some((d) => d.id === prev)
+            ? prev
+            : res.data.devices[0]?.id ?? null
+        );
+      } else {
+        if (res.error.code === 'NETWORK_UNAVAILABLE' || res.error.code === 'BACKEND_NOT_CONFIGURED') {
+          setBackendReachable(false);
+        }
+        setError(res.error);
+      }
+    })();
+
+    overviewInFlightRef.current = run;
+    try {
+      await run;
+    } finally {
+      overviewInFlightRef.current = null;
     }
   }, [isAuthenticated]);
 
@@ -96,7 +119,10 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const prevWsStateRef = useRef<WebSocketConnectionState>(wsState);
 
   useEffect(() => {
-    const unsubState = webServices.websocket.onStateChange(setWsState);
+    const unsubState = webServices.websocket.onStateChange((next) => {
+      setWsState(next);
+      setWsFailureReason(webServices.websocket.getLastFailureReason());
+    });
     const unsubEvent = webServices.websocket.onEvent((evt) => {
       const eventMs = evt.timestamp ? new Date(evt.timestamp).getTime() : Date.now();
       const dedupKey = `${evt.deviceId ?? 'global'}:${evt.type}`;
@@ -164,8 +190,23 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [isAuthenticated, refreshCriticalAlerts, refreshNotifications, refreshOverview]);
 
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    const handleRefreshEvent = () => {
+      void refreshOverview();
+      void refreshNotifications();
+      void refreshCriticalAlerts();
+    };
+    window.addEventListener('smartswitch:refresh-dashboard', handleRefreshEvent);
+    return () => window.removeEventListener('smartswitch:refresh-dashboard', handleRefreshEvent);
+  }, [isAuthenticated, refreshCriticalAlerts, refreshNotifications, refreshOverview]);
+
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
   const activeCriticalAlertsCount = criticalAlerts.filter((a) => a.status === 'ACTIVE').length;
+
+  const retryRealtimeConnection = useCallback(() => {
+    void webServices.websocket.retryConnect();
+  }, []);
 
   return (
     <DashboardContext.Provider
@@ -181,12 +222,15 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         activeCriticalAlertsCount,
         recentActivity,
         wsState,
+        wsFailureReason,
+        backendReachable,
         isLoading,
         error,
         selectDevice: setSelectedDeviceId,
         refreshOverview,
         refreshNotifications,
         refreshCriticalAlerts,
+        retryRealtimeConnection,
       }}
     >
       {children}

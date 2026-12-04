@@ -33,8 +33,33 @@ export const authenticateUser = asyncHandler(
       if (profileStatusRow?.account_status === 'suspended') {
         throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'This account has been suspended by an administrator.');
       }
+      if (profileStatusRow?.account_status === 'deleted') {
+        throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
+      }
     } catch (err) {
       if (err instanceof ApiError) throw err;
+    }
+
+    const jwtSessionId = decodeJwtSessionId(token);
+    if (jwtSessionId) {
+      try {
+        const { data: sessionRow } = await supabase
+          .from('user_auth_sessions')
+          .select('revoked_at, otp_verified')
+          .eq('user_id', data.user.id)
+          .eq('auth_session_id', jwtSessionId)
+          .maybeSingle();
+        if (sessionRow) {
+          if (sessionRow.revoked_at) {
+            throw new ApiError(401, 'SESSION_REVOKED', 'Your session was signed out or revoked. Please sign in again.');
+          }
+          if (sessionRow.otp_verified === false) {
+            throw new ApiError(403, 'OTP_VERIFICATION_REQUIRED', 'Complete email OTP verification before accessing the dashboard.');
+          }
+        }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+      }
     }
 
     const providersRaw = data.user.app_metadata?.providers;
@@ -49,7 +74,7 @@ export const authenticateUser = asyncHandler(
       email: data.user.email ?? null,
       accessToken: token,
       supabase,
-      jwtSessionId: decodeJwtSessionId(token),
+      jwtSessionId,
       lastSignInAt: data.user.last_sign_in_at ?? null,
       pendingEmail: data.user.new_email ?? null,
       emailConfirmedAt: data.user.email_confirmed_at ?? null,

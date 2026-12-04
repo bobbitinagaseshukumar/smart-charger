@@ -12,10 +12,12 @@ import {
   refreshTokenSchema,
   registerSchema,
   requestPasswordOtpSchema,
+  resendLoginOtpSchema,
   resendPasswordOtpSchema,
   resendRegistrationOtpSchema,
   resendVerificationSchema,
   resetPasswordSchema,
+  verifyLoginOtpSchema,
   verifyPasswordOtpSchema,
   verifyRegistrationOtpSchema,
 } from '../schemas/auth.schema.js';
@@ -28,6 +30,18 @@ router.post(
   authRateLimiter,
   validateBody(firebaseGoogleLoginSchema),
   authController.firebaseGoogleLogin
+);
+router.post(
+  '/login/verify-otp',
+  otpRateLimiter,
+  validateBody(verifyLoginOtpSchema),
+  authController.verifyLoginOtp
+);
+router.post(
+  '/login/resend-otp',
+  otpRateLimiter,
+  validateBody(resendLoginOtpSchema),
+  authController.resendLoginOtp
 );
 router.post('/register', otpRateLimiter, validateBody(registerSchema), authController.register);
 router.post(

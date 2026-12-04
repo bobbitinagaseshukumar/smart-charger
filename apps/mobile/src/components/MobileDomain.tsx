@@ -59,6 +59,7 @@ export const ConnectionIndicator: React.FC<{ wsState: WebSocketConnectionState }
     CONNECTED: 'Cloud Realtime Connected',
     CONNECTING: 'Connecting to Cloud...',
     RECONNECTING: 'Reconnecting...',
+    FAILED: 'Cloud Connection Failed',
     DISCONNECTED: 'Cloud Offline (BLE Available Locally)',
     UNCONFIGURED: 'Backend URL Not Configured',
   };

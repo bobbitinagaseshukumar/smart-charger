@@ -6,12 +6,12 @@ import {
   type ApiError,
   type ApiResult,
   type AppNotification,
-  type AuthSession,
   type AuthUser,
   type BatteryTelemetrySnapshot,
   type CriticalAlertItem,
   type DashboardOverviewResponse,
   type LoginRequest,
+  type LoginResponse,
   type RegisterRequest,
   type SmartSwitchDevice,
   type ThemeMode,
@@ -51,7 +51,7 @@ interface MobileAppContextValue {
   wsState: WebSocketConnectionState;
   dashboardLoading: boolean;
   dashboardError: ApiError | null;
-  login: (payload: LoginRequest) => Promise<ApiResult<AuthSession>>;
+  login: (payload: LoginRequest) => Promise<ApiResult<LoginResponse>>;
   register: (payload: RegisterRequest) => Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -221,7 +221,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setAuthLoading(true);
     const res = await mobileServices.auth.login(payload);
     setAuthLoading(false);
-    if (res.ok) {
+    if (res.ok && 'accessToken' in res.data && res.data.accessToken && res.data.user) {
       await saveSecureTokens(res.data.accessToken, res.data.refreshToken);
       setUser(res.data.user);
       void mobileServices.websocket.connect();

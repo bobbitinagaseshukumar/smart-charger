@@ -1,6 +1,13 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from 'firebase/auth';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY ?? '',
@@ -43,16 +50,49 @@ export async function signInWithGooglePopup(): Promise<{
   const app = getOrInitFirebaseApp();
   const auth = getAuth(app);
   const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  const credential = await signInWithPopup(auth, provider);
-  const idToken = await credential.user.getIdToken(true);
+  try {
+    const credential = await signInWithPopup(auth, provider);
+    const idToken = await credential.user.getIdToken(true);
+    return {
+      idToken,
+      email: credential.user.email,
+      displayName: credential.user.displayName,
+    };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
+    if (code === 'auth/popup-blocked') {
+      await signInWithRedirect(auth, provider);
+      throw new Error('Redirecting to Google Sign-In because popup windows were blocked by your browser.');
+    }
+    throw err;
+  }
+}
 
-  return {
-    idToken,
-    email: credential.user.email,
-    displayName: credential.user.displayName,
-  };
+export async function consumeGoogleRedirectSignIn(): Promise<{
+  idToken: string;
+  email: string | null;
+  displayName: string | null;
+} | null> {
+  if (!isFirebaseConfigured() || typeof window === 'undefined') return null;
+  try {
+    const app = getOrInitFirebaseApp();
+    const auth = getAuth(app);
+    const result = await getRedirectResult(auth);
+    if (!result?.user) return null;
+    const idToken = await result.user.getIdToken(true);
+    return {
+      idToken,
+      email: result.user.email,
+      displayName: result.user.displayName,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

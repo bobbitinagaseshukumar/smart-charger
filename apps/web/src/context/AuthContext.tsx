@@ -4,16 +4,19 @@ import type {
   ApiResult,
   AuthSession,
   AuthUser,
+  LoginOtpChallengeResponse,
   LoginRequest,
+  LoginResponse,
   RegisterRequest,
   RegisterResponse,
+  VerifyLoginOtpRequest,
 } from '@smart-switch/shared-types';
 import {
   registerUnauthorizedHandler,
   setWebAccessToken,
   webServices,
 } from '../services/webServices';
-import { signInWithGooglePopup, signOutFirebase } from '../services/firebaseAuth';
+import { consumeGoogleRedirectSignIn, signInWithGooglePopup, signOutFirebase } from '../services/firebaseAuth';
 
 const REFRESH_TOKEN_KEY = 'smart_switch_refresh_token';
 
@@ -58,10 +61,16 @@ function clearStoredRefreshTokens() {
 interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
+  otpVerified: boolean;
+  isRestoringSession: boolean;
   isLoading: boolean;
   authError: ApiError | null;
-  login: (payload: LoginRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<AuthSession>>;
-  loginWithGoogle: () => Promise<ApiResult<AuthSession>>;
+  pendingLoginChallenge: LoginOtpChallengeResponse | null;
+  login: (payload: LoginRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<LoginResponse>>;
+  loginWithGoogle: () => Promise<ApiResult<LoginResponse>>;
+  verifyLoginOtp: (payload: VerifyLoginOtpRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<AuthSession>>;
+  resendLoginOtp: () => Promise<ApiResult<LoginResponse> | null>;
+  clearPendingLoginChallenge: () => void;
   applyAuthSession: (session: AuthSession, rememberMe?: boolean) => void;
   register: (payload: RegisterRequest) => Promise<ApiResult<RegisterResponse>>;
   logout: () => Promise<void>;
@@ -71,8 +80,15 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function isOtpChallengePayload(data: LoginResponse): data is LoginOtpChallengeResponse {
+  return 'requiresOtp' in data && data.requiresOtp === true;
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [pendingLoginChallenge, setPendingLoginChallenge] = useState<LoginOtpChallengeResponse | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState(() => Boolean(readStoredRefreshToken()));
   const [isLoading, setIsLoading] = useState(false);
   const [authError, setAuthError] = useState<ApiError | null>(null);
 
@@ -80,54 +96,100 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setWebAccessToken(null);
     clearStoredRefreshTokens();
     setUser(null);
+    setOtpVerified(false);
+    setPendingLoginChallenge(null);
     webServices.websocket.disconnect();
+  }, []);
+
+  const applyVerifiedSession = useCallback((session: AuthSession, rememberMe: boolean) => {
+    setWebAccessToken(session.accessToken);
+    if (session.refreshToken) {
+      persistSessionRefreshToken(session.refreshToken, rememberMe);
+    }
+    setUser(session.user);
+    setOtpVerified(session.otpVerified !== false);
+    setPendingLoginChallenge(null);
+    void webServices.websocket.connect();
   }, []);
 
   useEffect(() => {
     registerUnauthorizedHandler(handleForceLogout);
 
-    // Restore active session transparently when refresh token is present
-    const stored = readStoredRefreshToken();
-    if (!stored) return;
+    let cancelled = false;
     void (async () => {
-      const refreshed = await webServices.auth.refreshSession(stored.token);
-      if (refreshed.ok) {
-        setWebAccessToken(refreshed.data.accessToken);
-        persistSessionRefreshToken(refreshed.data.refreshToken, stored.remembered);
-        const prof = await webServices.user.getProfile();
-        if (prof.ok) {
-          setUser(prof.data);
-          void webServices.websocket.connect();
+      try {
+        // 1. Complete any Google Sign-In redirect fallback if user returned from Google OAuth
+        const redirectResult = await consumeGoogleRedirectSignIn();
+        if (!cancelled && redirectResult?.idToken) {
+          const res = await webServices.auth.googleFirebaseLogin(redirectResult.idToken);
+          if (!cancelled && res.ok) {
+            if (isOtpChallengePayload(res.data)) {
+              setPendingLoginChallenge(res.data);
+            } else {
+              applyVerifiedSession(res.data, true);
+            }
+          }
+          setIsRestoringSession(false);
+          return;
         }
-      } else if (refreshed.error.code === 'UNAUTHORIZED') {
-        clearStoredRefreshTokens();
+
+        // 2. Restore active session transparently when refresh token is present
+        const stored = readStoredRefreshToken();
+        if (!stored) {
+          if (!cancelled) setIsRestoringSession(false);
+          return;
+        }
+
+        const refreshed = await webServices.auth.refreshSession(stored.token);
+        if (!cancelled && refreshed.ok && refreshed.data.otpVerified !== false) {
+          setWebAccessToken(refreshed.data.accessToken);
+          persistSessionRefreshToken(refreshed.data.refreshToken, stored.remembered);
+          const prof = await webServices.user.getProfile();
+          if (!cancelled && prof.ok) {
+            setUser(prof.data);
+            setOtpVerified(true);
+            void webServices.websocket.connect();
+          } else if (!cancelled && !prof.ok && prof.error.code === 'UNAUTHORIZED') {
+            clearStoredRefreshTokens();
+            setWebAccessToken(null);
+          }
+        } else if (!cancelled && !refreshed.ok) {
+          clearStoredRefreshTokens();
+          setWebAccessToken(null);
+        }
+      } finally {
+        if (!cancelled) setIsRestoringSession(false);
       }
     })();
-  }, [handleForceLogout]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyVerifiedSession, handleForceLogout]);
 
   const login = async (
     payload: LoginRequest,
     options?: { rememberMe?: boolean }
-  ): Promise<ApiResult<AuthSession>> => {
+  ): Promise<ApiResult<LoginResponse>> => {
     setIsLoading(true);
     setAuthError(null);
     const result = await webServices.auth.login(payload);
     setIsLoading(false);
 
     if (result.ok) {
-      setWebAccessToken(result.data.accessToken);
-      if (result.data.refreshToken) {
-        persistSessionRefreshToken(result.data.refreshToken, Boolean(options?.rememberMe));
+      if (isOtpChallengePayload(result.data)) {
+        setOtpVerified(false);
+        setPendingLoginChallenge(result.data);
+      } else {
+        applyVerifiedSession(result.data, Boolean(options?.rememberMe));
       }
-      setUser(result.data.user);
-      void webServices.websocket.connect();
     } else {
       setAuthError(result.error);
     }
     return result;
   };
 
-  const loginWithGoogle = async (): Promise<ApiResult<AuthSession>> => {
+  const loginWithGoogle = async (): Promise<ApiResult<LoginResponse>> => {
     setIsLoading(true);
     setAuthError(null);
     try {
@@ -136,12 +198,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsLoading(false);
 
       if (result.ok) {
-        setWebAccessToken(result.data.accessToken);
-        if (result.data.refreshToken) {
-          persistSessionRefreshToken(result.data.refreshToken, true);
+        if (isOtpChallengePayload(result.data)) {
+          setOtpVerified(false);
+          setPendingLoginChallenge(result.data);
+        } else {
+          applyVerifiedSession(result.data, true);
         }
-        setUser(result.data.user);
-        void webServices.websocket.connect();
       } else {
         setAuthError(result.error);
       }
@@ -153,6 +215,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const message =
         code === 'auth/popup-closed-by-user'
           ? 'Google sign-in popup was closed before completing authentication.'
+          : code === 'auth/unauthorized-domain'
+          ? 'This domain is not authorized in Firebase OAuth settings. Please contact the administrator.'
+          : code === 'auth/network-request-failed'
+          ? 'Network connection failed while contacting Google Sign-In.'
           : err instanceof Error
           ? err.message
           : 'Google sign-in failed.';
@@ -161,6 +227,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { ok: false, error: apiErr };
     }
   };
+
+  const verifyLoginOtp = async (
+    payload: VerifyLoginOtpRequest,
+    options?: { rememberMe?: boolean }
+  ): Promise<ApiResult<AuthSession>> => {
+    setIsLoading(true);
+    setAuthError(null);
+    const result = await webServices.auth.verifyLoginOtp(payload);
+    setIsLoading(false);
+    if (result.ok) {
+      applyVerifiedSession(result.data, Boolean(options?.rememberMe));
+    } else {
+      setAuthError(result.error);
+    }
+    return result;
+  };
+
+  const resendLoginOtp = async (): Promise<ApiResult<LoginResponse> | null> => {
+    if (!pendingLoginChallenge) return null;
+    setIsLoading(true);
+    setAuthError(null);
+    const result = await webServices.auth.resendLoginOtp({
+      email: pendingLoginChallenge.email,
+      challengeToken: pendingLoginChallenge.challengeToken,
+    });
+    setIsLoading(false);
+    if (result.ok && isOtpChallengePayload(result.data)) {
+      setPendingLoginChallenge(result.data);
+    } else if (!result.ok) {
+      setAuthError(result.error);
+    }
+    return result;
+  };
+
+  const clearPendingLoginChallenge = useCallback(() => {
+    setPendingLoginChallenge(null);
+    setAuthError(null);
+  }, []);
 
   const register = async (payload: RegisterRequest) => {
     setIsLoading(true);
@@ -181,14 +285,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     handleForceLogout();
   };
 
-  const applyAuthSession = useCallback((session: AuthSession, rememberMe = false) => {
-    setWebAccessToken(session.accessToken);
-    if (session.refreshToken) {
-      persistSessionRefreshToken(session.refreshToken, rememberMe);
-    }
-    setUser(session.user);
-    void webServices.websocket.connect();
-  }, []);
+  const applyAuthSession = useCallback(
+    (session: AuthSession, rememberMe = false) => {
+      applyVerifiedSession(session, rememberMe);
+    },
+    [applyVerifiedSession]
+  );
 
   const refreshProfile = async () => {
     const res = await webServices.user.getProfile();
@@ -201,11 +303,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         user,
-        isAuthenticated: Boolean(user),
+        isAuthenticated: Boolean(user) && otpVerified,
+        otpVerified,
+        isRestoringSession,
         isLoading,
         authError,
+        pendingLoginChallenge,
         login,
         loginWithGoogle,
+        verifyLoginOtp,
+        resendLoginOtp,
+        clearPendingLoginChallenge,
         applyAuthSession,
         register,
         logout,

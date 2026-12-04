@@ -6,6 +6,7 @@ import { validateBody } from '../middleware/validate.js';
 import {
   changePasswordSchema,
   deleteAccountSchema,
+  deleteSelectedDataSchema,
   requestEmailChangeSchema,
   updateAccountPreferencesSchema,
   updateProfileSchema,
@@ -61,6 +62,13 @@ router.patch(
   userController.updatePreferences
 );
 router.get('/me/export', authenticateUser, sensitiveAccountRateLimiter, userController.exportMyData);
+router.post(
+  '/me/delete-selected-data',
+  authenticateUser,
+  sensitiveAccountRateLimiter,
+  validateBody(deleteSelectedDataSchema),
+  userController.deleteSelectedData
+);
 router.post(
   '/me/delete-account',
   authenticateUser,

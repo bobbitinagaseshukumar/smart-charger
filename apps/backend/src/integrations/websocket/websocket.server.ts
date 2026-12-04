@@ -109,7 +109,7 @@ export class SmartSwitchWebSocketGateway {
       const url = new URL(req.url ?? '/', 'http://localhost');
       const path = url.pathname;
 
-      if (path === '/ws/client') {
+      if (path === '/ws/client' || path === '/') {
         if (!isOriginPermitted(req.headers.origin)) {
           socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
           socket.destroy();
@@ -240,6 +240,9 @@ export class SmartSwitchWebSocketGateway {
     }
 
     set.add(ws);
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'AUTH_OK', timestamp: new Date().toISOString() }));
+    }
 
     let expiryTimer: ReturnType<typeof setTimeout> | null = null;
     if (expMs !== null) {

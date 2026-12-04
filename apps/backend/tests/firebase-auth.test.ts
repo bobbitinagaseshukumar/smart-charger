@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import request from 'supertest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetEnvCacheForTests } from '../src/config/env.js';
+
+vi.mock('../src/config/postgres.js', () => ({
+  isPostgresConfigured: () => false,
+  getPostgresPool: () => null,
+  checkPostgresConnectivity: vi.fn(async () => 'unconfigured'),
+}));
 import {
   clearFirebaseCertCacheForTests,
   verifyFirebaseIdToken,
@@ -33,7 +39,17 @@ function signTestFirebaseJwt(payload: Record<string, unknown>, kid = 'test-kid-1
 }
 
 const supabaseMocks = vi.hoisted(() => ({
-  createUser: vi.fn(async () => ({ error: null })),
+  loginChallenges: [] as Array<Record<string, unknown>>,
+  authUsers: [] as Array<{ id: string; email: string; email_confirmed_at: string | null }>,
+  sentEmails: [] as Array<{ to: string; text: string }>,
+  createUser: vi.fn(async (opts: { email: string }) => {
+    supabaseMocks.authUsers.push({
+      id: 'sb-user-uuid-1',
+      email: opts.email.toLowerCase(),
+      email_confirmed_at: new Date().toISOString(),
+    });
+    return { error: null };
+  }),
   generateLink: vi.fn(async () => ({
     data: { properties: { hashed_token: 'hashed_magic_tok_1' } },
     error: null,
@@ -62,9 +78,67 @@ vi.mock('../src/config/supabase.js', () => ({
   createSupabaseAdminClient: () => ({
     auth: {
       admin: {
+        listUsers: async () => ({ data: { users: supabaseMocks.authUsers }, error: null }),
         createUser: supabaseMocks.createUser,
         generateLink: supabaseMocks.generateLink,
       },
+    },
+    from: (table: string) => {
+      if (table === 'login_otp_challenges') {
+        const filterRows = (filters: Array<{ op: string; col: string; val: unknown }>) =>
+          supabaseMocks.loginChallenges.filter((row) =>
+            filters.every((f) => {
+              if (f.op === 'eq') return row[f.col] === f.val;
+              if (f.op === 'is' && f.val === null) return row[f.col] === null || row[f.col] === undefined;
+              return true;
+            })
+          );
+        const makeQuery = (filters: Array<{ op: string; col: string; val: unknown }> = []) => ({
+          eq: (col: string, val: unknown) => makeQuery([...filters, { op: 'eq', col, val }]),
+          is: (col: string, val: unknown) => makeQuery([...filters, { op: 'is', col, val }]),
+          maybeSingle: async () => ({ data: filterRows(filters)[0] ?? null }),
+        });
+        const makeUpdate = (patch: Record<string, unknown>, filters: Array<{ op: string; col: string; val: unknown }> = []) => ({
+          eq: (col: string, val: unknown) => makeUpdate(patch, [...filters, { op: 'eq', col, val }]),
+          is: (col: string, val: unknown) => makeUpdate(patch, [...filters, { op: 'is', col, val }]),
+          select: () => ({
+            maybeSingle: async () => {
+              const matched = filterRows(filters);
+              if (matched.length === 0) return { data: null };
+              Object.assign(matched[0], patch);
+              return { data: matched[0] };
+            },
+          }),
+          then: (resolve: (v: { error: null }) => void) => {
+            for (const row of filterRows(filters)) Object.assign(row, patch);
+            resolve({ error: null });
+          },
+        });
+        return {
+          delete: () => ({ lt: async () => ({ error: null }) }),
+          select: () => makeQuery(),
+          update: (patch: Record<string, unknown>) => makeUpdate(patch),
+          insert: (row: Record<string, unknown>) => {
+            const created = { id: `login-ch-${supabaseMocks.loginChallenges.length + 1}`, created_at: new Date().toISOString(), consumed_at: null, ...row };
+            supabaseMocks.loginChallenges.push(created);
+            return { select: () => ({ single: async () => ({ data: created, error: null }) }) };
+          },
+        };
+      }
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: null }) }),
+          }),
+        };
+      }
+      if (table === 'user_auth_sessions' || table === 'security_audit_logs' || table === 'notification_delivery_attempts') {
+        return {
+          insert: async () => ({ error: null }),
+          update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+        };
+      }
+      return {};
     },
   }),
   createUserScopedSupabaseClient: () => ({
@@ -86,21 +160,43 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
 
   beforeEach(() => {
     vi.clearAllMocks();
+    supabaseMocks.loginChallenges = [];
+    supabaseMocks.authUsers = [];
+    supabaseMocks.sentEmails = [];
     resetEnvCacheForTests();
     process.env.FIREBASE_PROJECT_ID = 'example-firebase-project';
+    process.env.BREVO_API_KEY = 'test-brevo-key';
+    process.env.DEVICE_COMMAND_HMAC_SECRET = 'test-firebase-hmac-secret-123456';
     clearFirebaseCertCacheForTests();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        headers: new Headers({ 'cache-control': 'public, max-age=3600' }),
-        json: async () => ({ 'test-kid-1': certificatePem }),
-      }))
+      vi.fn(async (url: string | URL, init?: { body?: string }) => {
+        const strUrl = String(url);
+        if (strUrl.includes('brevo.com')) {
+          const parsed = init?.body ? JSON.parse(init.body) : {};
+          supabaseMocks.sentEmails.push({
+            to: parsed.to?.[0]?.email ?? '',
+            text: parsed.textContent ?? '',
+          });
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({ messageId: '<brevo-google-otp-1>' }),
+          };
+        }
+        return {
+          ok: true,
+          headers: new Headers({ 'cache-control': 'public, max-age=3600' }),
+          json: async () => ({ 'test-kid-1': certificatePem }),
+        };
+      })
     );
   });
 
   afterEach(() => {
     delete process.env.FIREBASE_PROJECT_ID;
+    delete process.env.BREVO_API_KEY;
+    delete process.env.DEVICE_COMMAND_HMAC_SECRET;
     resetEnvCacheForTests();
   });
 
@@ -161,7 +257,7 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
     await expect(verifyFirebaseIdToken(unverified, 'example-firebase-project', nowSec)).rejects.toThrow(/verified/i);
   });
 
-  it('exchanges verified Firebase Google ID token for Supabase Auth session at POST /api/auth/google-firebase', async () => {
+  it('exchanges verified Firebase Google ID token for mandatory Brevo login OTP before granting session, without duplicating existing Google user', async () => {
     const token = signTestFirebaseJwt({
       iss: 'https://securetoken.google.com/example-firebase-project',
       aud: 'example-firebase-project',
@@ -176,9 +272,29 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
     const res = await request(app).post('/api/auth/google-firebase').send({ idToken: token });
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.accessToken).toBe('sb-jwt-access-1');
-    expect(res.body.data.user.email).toBe('googleuser@example.com');
+    expect(res.body.data.requiresOtp).toBe(true);
+    expect(res.body.data.otpVerified).toBe(false);
+    expect(res.body.data.accessToken).toBeUndefined();
     expect(supabaseMocks.createUser).toHaveBeenCalledTimes(1);
     expect(supabaseMocks.verifyOtp).toHaveBeenCalledTimes(1);
+
+    const otpMatch = supabaseMocks.sentEmails[0]?.text.match(/verification code is:\s*(\d{6})/i);
+    expect(otpMatch?.[1]).toMatch(/^\d{6}$/);
+
+    const verifyRes = await request(app).post('/api/auth/login/verify-otp').send({
+      email: 'googleuser@example.com',
+      challengeToken: res.body.data.challengeToken,
+      otp: otpMatch![1],
+    });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.data.accessToken).toBe('sb-jwt-access-1');
+    expect(verifyRes.body.data.otpVerified).toBe(true);
+    expect(verifyRes.body.data.user.email).toBe('googleuser@example.com');
+
+    // Second Google Sign-In for existing user must NOT call createUser again
+    const res2 = await request(app).post('/api/auth/google-firebase').send({ idToken: token });
+    expect(res2.status).toBe(200);
+    expect(res2.body.data.requiresOtp).toBe(true);
+    expect(supabaseMocks.createUser).toHaveBeenCalledTimes(1);
   });
 });

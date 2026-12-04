@@ -8,21 +8,23 @@ import { ApiError } from '../utils/ApiError.js';
 import { verifyFirebaseIdToken } from '../utils/firebaseTokenVerifier.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
-import { recordUserAuthSession } from '../utils/clientSessionMeta.js';
+import { decodeJwtSessionId, recordUserAuthSession } from '../utils/clientSessionMeta.js';
+import { findAuthUserByEmail } from '../utils/otpHelpers.js';
+import { loginOtpService } from './login-otp.service.js';
 import { registrationOtpService } from './registration-otp.service.js';
 import { passwordResetService } from './password-reset.service.js';
 
 export const authService = {
-  async login(
-    input: { email: string; password: string },
-    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
+  async authenticatePasswordCredentials(
+    input: { email: string; password: string }
   ) {
     if (!isSupabaseConfigured()) {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
     }
+    const normalizedEmail = input.email.trim().toLowerCase();
     const client = createUserScopedSupabaseClient('');
     const { data, error } = await client.auth.signInWithPassword({
-      email: input.email,
+      email: normalizedEmail,
       password: input.password,
     });
 
@@ -38,36 +40,32 @@ export const authService = {
       );
     }
 
+    let profileName: string | null = null;
+    let profileTimezone: string | null = null;
     try {
       const admin = createSupabaseAdminClient();
       const { data: prof } = await admin
         .from('profiles')
-        .select('account_status')
+        .select('account_status, full_name, timezone')
         .eq('id', data.user.id)
         .maybeSingle();
       if (prof?.account_status === 'suspended') {
         throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
       }
+      if (prof?.account_status === 'deleted') {
+        throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
+      }
+      profileName = (prof?.full_name as string | null) ?? null;
+      profileTimezone = (prof?.timezone as string | null) ?? null;
     } catch (err) {
       if (err instanceof ApiError) throw err;
     }
 
-    await recordUserAuthSession({
-      userId: data.user.id,
-      accessToken: data.session.access_token,
-      loginMethod: 'password',
-      userAgent: clientMeta?.userAgent,
-      approximateLocation: clientMeta?.approximateLocation,
-    });
-
-    await notificationDispatcherService
-      .dispatch({
-        userId: data.user.id,
-        eventType: 'new_login_detected',
-        sourceEventId: `login_${data.user.id}_${Date.now()}`,
-        metadata: { clientSummary: 'Email & password sign-in' },
-      })
-      .catch(() => undefined);
+    const fullName =
+      profileName ||
+      String(data.user.user_metadata?.full_name ?? data.user.email ?? 'SMART SWITCH User');
+    const timezone =
+      profileTimezone || String(data.user.user_metadata?.timezone ?? 'UTC');
 
     return {
       accessToken: data.session.access_token,
@@ -75,19 +73,35 @@ export const authService = {
       expiresAt: data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
       user: {
         id: data.user.id,
-        email: data.user.email ?? input.email,
-        fullName: String(data.user.user_metadata?.full_name ?? data.user.email ?? 'SMART SWITCH User'),
-        timezone: String(data.user.user_metadata?.timezone ?? 'UTC'),
-        emailVerified: Boolean(data.user.email_confirmed_at),
+        email: data.user.email ?? normalizedEmail,
+        fullName,
+        timezone,
+        emailVerified: true,
         createdAt: data.user.created_at ?? new Date().toISOString(),
         lastLoginAt: new Date().toISOString(),
       },
     };
   },
 
+  async login(
+    input: { email: string; password: string },
+    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null; requestIp?: string | null }
+  ) {
+    const verifiedSession = await this.authenticatePasswordCredentials(input);
+    return loginOtpService.initiateLoginChallenge({
+      userId: verifiedSession.user.id,
+      email: verifiedSession.user.email,
+      fullName: verifiedSession.user.fullName,
+      timezone: verifiedSession.user.timezone,
+      loginMethod: 'password',
+      requestIp: clientMeta?.requestIp ?? null,
+      session: verifiedSession,
+    });
+  },
+
   async loginWithFirebaseGoogle(
     idToken: string,
-    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
+    clientMeta?: { userAgent?: string | null; approximateLocation?: string | null; requestIp?: string | null }
   ) {
     if (!isSupabaseConfigured()) {
       throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
@@ -103,31 +117,50 @@ export const authService = {
     }
     const claims = await verifyFirebaseIdToken(idToken, env.FIREBASE_PROJECT_ID.trim());
     const admin = createSupabaseAdminClient();
-    const fullName = claims.name || claims.email.split('@')[0] || 'SMART SWITCH User';
+    const normalizedEmail = claims.email.trim().toLowerCase();
+    const fallbackName = claims.name || normalizedEmail.split('@')[0] || 'SMART SWITCH User';
 
-    // Ensure a verified Supabase Auth account exists for this Google user
-    const { error: createErr } = await admin.auth.admin.createUser({
-      email: claims.email,
-      email_confirm: true,
-      user_metadata: {
-        full_name: fullName,
-        avatar_url: claims.picture,
-        firebase_uid: claims.uid,
-        auth_provider: 'firebase_google',
-      },
-    });
+    // Identify existing account by verified email first to preserve profile, history, and device ownership
+    const [{ data: existingProfile }, existingAuthUser] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('id, full_name, timezone, account_status')
+        .eq('email', normalizedEmail)
+        .maybeSingle(),
+      findAuthUserByEmail(normalizedEmail),
+    ]);
 
-    if (
-      createErr &&
-      !createErr.message.toLowerCase().includes('already') &&
-      !createErr.message.toLowerCase().includes('exists')
-    ) {
-      throw new ApiError(500, 'GOOGLE_AUTH_SYNC_FAILED', createErr.message);
+    if (existingProfile?.account_status === 'suspended') {
+      throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
+    }
+    if (existingProfile?.account_status === 'deleted') {
+      throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
+    }
+
+    if (!existingAuthUser && !existingProfile?.id) {
+      const { error: createErr } = await admin.auth.admin.createUser({
+        email: normalizedEmail,
+        email_confirm: true,
+        user_metadata: {
+          full_name: fallbackName,
+          avatar_url: claims.picture,
+          firebase_uid: claims.uid,
+          auth_provider: 'firebase_google',
+        },
+      });
+
+      if (
+        createErr &&
+        !createErr.message.toLowerCase().includes('already') &&
+        !createErr.message.toLowerCase().includes('exists')
+      ) {
+        throw new ApiError(500, 'GOOGLE_AUTH_SYNC_FAILED', createErr.message);
+      }
     }
 
     const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
       type: 'magiclink',
-      email: claims.email,
+      email: normalizedEmail,
     });
 
     const hashedToken = linkData?.properties?.hashed_token;
@@ -145,37 +178,52 @@ export const authService = {
       throw new ApiError(401, 'GOOGLE_SESSION_FAILED', 'Unable to verify Google login session.');
     }
 
-    await recordUserAuthSession({
+    // Double-check profile status by verified UUID (for accounts created previously with a different case/provider)
+    const { data: profileById } = await admin
+      .from('profiles')
+      .select('full_name, timezone, account_status')
+      .eq('id', verified.user.id)
+      .maybeSingle();
+
+    if (profileById?.account_status === 'suspended') {
+      throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
+    }
+    if (profileById?.account_status === 'deleted') {
+      throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
+    }
+
+    const resolvedName =
+      (profileById?.full_name as string | null) ??
+      (existingProfile?.full_name as string | null) ??
+      String(verified.user.user_metadata?.full_name ?? fallbackName);
+    const resolvedTimezone =
+      (profileById?.timezone as string | null) ??
+      (existingProfile?.timezone as string | null) ??
+      String(verified.user.user_metadata?.timezone ?? 'UTC');
+
+    // Enforce mandatory email OTP challenge for Google Sign-In as well
+    return loginOtpService.initiateLoginChallenge({
       userId: verified.user.id,
-      accessToken: verified.session.access_token,
+      email: verified.user.email ?? normalizedEmail,
+      fullName: resolvedName,
+      timezone: resolvedTimezone,
       loginMethod: 'google',
-      userAgent: clientMeta?.userAgent,
-      approximateLocation: clientMeta?.approximateLocation,
-    });
-
-    await notificationDispatcherService
-      .dispatch({
-        userId: verified.user.id,
-        eventType: 'new_login_detected',
-        sourceEventId: `google_login_${verified.user.id}_${Date.now()}`,
-        metadata: { clientSummary: 'Google Sign-In (Firebase OAuth)' },
-      })
-      .catch(() => undefined);
-
-    return {
-      accessToken: verified.session.access_token,
-      refreshToken: verified.session.refresh_token,
-      expiresAt: verified.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
-      user: {
-        id: verified.user.id,
-        email: verified.user.email ?? claims.email,
-        fullName: String(verified.user.user_metadata?.full_name ?? fullName),
-        timezone: String(verified.user.user_metadata?.timezone ?? 'UTC'),
-        emailVerified: true,
-        createdAt: verified.user.created_at ?? new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
+      requestIp: clientMeta?.requestIp ?? null,
+      session: {
+        accessToken: verified.session.access_token,
+        refreshToken: verified.session.refresh_token,
+        expiresAt: verified.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+        user: {
+          id: verified.user.id,
+          email: verified.user.email ?? normalizedEmail,
+          fullName: resolvedName,
+          timezone: resolvedTimezone,
+          emailVerified: true,
+          createdAt: verified.user.created_at ?? new Date().toISOString(),
+          lastLoginAt: new Date().toISOString(),
+        },
       },
-    };
+    });
   },
 
   async register(
@@ -234,6 +282,19 @@ export const authService = {
   },
 
   async logout(auth: AuthenticatedUserContext) {
+    if (auth.jwtSessionId) {
+      try {
+        const admin = createSupabaseAdminClient();
+        await admin
+          .from('user_auth_sessions')
+          .update({ revoked_at: new Date().toISOString() })
+          .eq('user_id', auth.userId)
+          .eq('auth_session_id', auth.jwtSessionId)
+          .is('revoked_at', null);
+      } catch {
+        // Non-blocking on minimal mocks
+      }
+    }
     const { error } = await auth.supabase.auth.signOut();
     if (error) {
       throw new ApiError(400, 'LOGOUT_FAILED', 'Unable to sign out session.');
@@ -256,6 +317,40 @@ export const authService = {
       throw new ApiError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or expired.');
     }
 
+    const admin = createSupabaseAdminClient();
+    const sid = decodeJwtSessionId(data.session.access_token);
+    try {
+      const { data: prof } = await admin
+        .from('profiles')
+        .select('account_status')
+        .eq('id', data.session.user.id)
+        .maybeSingle();
+      if (prof?.account_status === 'suspended') {
+        throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
+      }
+      if (prof?.account_status === 'deleted') {
+        throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
+      }
+
+      if (sid) {
+        const { data: sessionRow } = await admin
+          .from('user_auth_sessions')
+          .select('revoked_at, otp_verified')
+          .eq('user_id', data.session.user.id)
+          .eq('auth_session_id', sid)
+          .maybeSingle();
+
+        if (sessionRow?.revoked_at) {
+          throw new ApiError(401, 'SESSION_REVOKED', 'Session has been revoked. Please sign in again.');
+        }
+        if (sessionRow && sessionRow.otp_verified === false) {
+          throw new ApiError(403, 'OTP_VERIFICATION_REQUIRED', 'Please complete email OTP verification.');
+        }
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+    }
+
     await recordUserAuthSession({
       userId: data.session.user.id,
       accessToken: data.session.access_token,
@@ -268,6 +363,7 @@ export const authService = {
       accessToken: data.session.access_token,
       refreshToken: data.session.refresh_token,
       expiresAt: data.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+      otpVerified: true,
       user: {
         id: data.session.user.id,
         email: data.session.user.email ?? '',

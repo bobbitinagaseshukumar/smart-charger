@@ -37,6 +37,8 @@ import type {
   DashboardOverviewResponse,
   DeleteAccountRequest,
   DeleteAccountResponse,
+  DeleteSelectedDataRequest,
+  DeleteSelectedDataResponse,
   PersonalDataExportResponse,
   DeviceActivityEntry,
   DeviceAnalyticsResponse,
@@ -62,6 +64,7 @@ import type {
   HistoryFilterParams,
   IssueCommandRequest,
   LoginRequest,
+  LoginResponse,
   ManualOverrideRequest,
   NotificationDetailBundle,
   NotificationHistoryItem,
@@ -79,6 +82,7 @@ import type {
   RequestEmailChangeResponse,
   RequestPasswordOtpRequest,
   RequestPasswordOtpResponse,
+  ResendLoginOtpRequest,
   ResendRegistrationOtpRequest,
   ResetPasswordRequest,
   SecurityOverviewResponse,
@@ -102,6 +106,7 @@ import type {
   UpdateRuleRequest,
   UploadAvatarRequest,
   UploadAvatarResponse,
+  VerifyLoginOtpRequest,
   VerifyPasswordOtpRequest,
   VerifyPasswordOtpResponse,
   VerifyRegistrationOtpRequest,
@@ -143,18 +148,40 @@ export function createAuthService(
     isSupabaseConfigured: () =>
       Boolean(supabasePublicConfig?.url && supabasePublicConfig?.anonKey),
 
-    login: (payload: LoginRequest, signal?: AbortSignal): Promise<ApiResult<AuthSession>> =>
-      http.request<AuthSession>('/api/auth/login', {
+    login: (payload: LoginRequest, signal?: AbortSignal): Promise<ApiResult<LoginResponse>> =>
+      http.request<LoginResponse>('/api/auth/login', {
         method: 'POST',
         body: payload,
         signal,
         skipAuth: true,
       }),
 
-    googleFirebaseLogin: (idToken: string, signal?: AbortSignal): Promise<ApiResult<AuthSession>> =>
-      http.request<AuthSession>('/api/auth/google-firebase', {
+    googleFirebaseLogin: (idToken: string, signal?: AbortSignal): Promise<ApiResult<LoginResponse>> =>
+      http.request<LoginResponse>('/api/auth/google-firebase', {
         method: 'POST',
         body: { idToken },
+        signal,
+        skipAuth: true,
+      }),
+
+    verifyLoginOtp: (
+      payload: VerifyLoginOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AuthSession>> =>
+      http.request<AuthSession>('/api/auth/login/verify-otp', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    resendLoginOtp: (
+      payload: ResendLoginOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<LoginResponse>> =>
+      http.request<LoginResponse>('/api/auth/login/resend-otp', {
+        method: 'POST',
+        body: payload,
         signal,
         skipAuth: true,
       }),
@@ -367,6 +394,16 @@ export function createUserService(http: SmartSwitchHttpClient) {
       signal?: AbortSignal
     ): Promise<ApiResult<DeleteAccountResponse>> =>
       http.request<DeleteAccountResponse>('/api/me/delete-account', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    deleteSelectedData: (
+      payload: DeleteSelectedDataRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeleteSelectedDataResponse>> =>
+      http.request<DeleteSelectedDataResponse>('/api/me/delete-selected-data', {
         method: 'POST',
         body: payload,
         signal,
@@ -1117,7 +1154,26 @@ export type WebSocketConnectionState =
   | 'UNCONFIGURED'
   | 'CONNECTING'
   | 'CONNECTED'
-  | 'RECONNECTING';
+  | 'RECONNECTING'
+  | 'FAILED';
+
+export function buildClientWsUrl(wsUrl: string): string {
+  const base = wsUrl.split('?')[0].trim();
+  if (!base) return '';
+  try {
+    const parsed = new URL(base);
+    if (!parsed.pathname || parsed.pathname === '/') {
+      parsed.pathname = '/ws/client';
+    }
+    return parsed.toString();
+  } catch {
+    if (base.endsWith('/ws/client') || base.includes('/ws/')) return base;
+    return `${base.replace(/\/+$/, '')}/ws/client`;
+  }
+}
+
+const MAX_WS_RECONNECT_ATTEMPTS = 4;
+const WS_CONNECT_TIMEOUT_MS = 10_000;
 
 export class SmartSwitchWebSocketService {
   private readonly wsUrl: string;
@@ -1126,8 +1182,11 @@ export class SmartSwitchWebSocketService {
   private stateListeners = new Set<(state: WebSocketConnectionState) => void>();
   private currentState: WebSocketConnectionState = 'DISCONNECTED';
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private authFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private shouldStayConnected = false;
+  private lastFailureReason: string | null = null;
   private getToken: () => Promise<string | null> | string | null;
 
   constructor(wsUrl: string, getToken: () => Promise<string | null> | string | null) {
@@ -1140,6 +1199,10 @@ export class SmartSwitchWebSocketService {
 
   public getState(): WebSocketConnectionState {
     return this.currentState;
+  }
+
+  public getLastFailureReason(): string | null {
+    return this.lastFailureReason;
   }
 
   public onEvent(cb: (event: RealtimeDeviceEvent) => void): () => void {
@@ -1158,6 +1221,27 @@ export class SmartSwitchWebSocketService {
     this.stateListeners.forEach((cb) => cb(next));
   }
 
+  private clearTimers() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.connectTimeoutTimer) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
+    if (this.authFallbackTimer) {
+      clearTimeout(this.authFallbackTimer);
+      this.authFallbackTimer = null;
+    }
+  }
+
+  public retryConnect(): Promise<void> {
+    this.reconnectAttempt = 0;
+    this.lastFailureReason = null;
+    return this.connect();
+  }
+
   public async connect(): Promise<void> {
     if (!this.wsUrl) {
       this.setState('UNCONFIGURED');
@@ -1165,35 +1249,84 @@ export class SmartSwitchWebSocketService {
     }
     this.shouldStayConnected = true;
     if (this.socket && this.socket.readyState === WebSocket.OPEN) return;
+    if (this.socket && this.socket.readyState === WebSocket.CONNECTING) return;
 
+    this.clearTimers();
+    this.lastFailureReason = null;
     this.setState(this.reconnectAttempt > 0 ? 'RECONNECTING' : 'CONNECTING');
     const token = await this.getToken();
     if (!token) {
+      this.shouldStayConnected = false;
       this.setState('DISCONNECTED');
       return;
     }
 
     try {
-      const cleanUrl = this.wsUrl.split('?')[0];
-      this.socket = new WebSocket(cleanUrl);
+      const targetUrl = buildClientWsUrl(this.wsUrl);
+      const sock = new WebSocket(targetUrl);
+      this.socket = sock;
+      let handshakeConfirmed = false;
 
-      this.socket.onopen = () => {
-        this.socket?.send(JSON.stringify({ type: 'AUTH', token }));
+      const markConnected = () => {
+        if (handshakeConfirmed || !this.shouldStayConnected || this.socket !== sock) return;
+        handshakeConfirmed = true;
+        this.clearTimers();
         this.reconnectAttempt = 0;
+        this.lastFailureReason = null;
         this.setState('CONNECTED');
       };
 
-      this.socket.onmessage = (msg) => {
+      this.connectTimeoutTimer = setTimeout(() => {
+        if (this.socket === sock && !handshakeConfirmed) {
+          this.lastFailureReason = 'Realtime gateway connection timed out.';
+          try {
+            sock.close();
+          } catch {
+            // Ignore close failure
+          }
+        }
+      }, WS_CONNECT_TIMEOUT_MS);
+
+      sock.onopen = () => {
+        if (this.socket !== sock) return;
         try {
-          const parsed = JSON.parse(String(msg.data)) as RealtimeDeviceEvent;
-          this.listeners.forEach((cb) => cb(parsed));
+          sock.send(JSON.stringify({ type: 'AUTH', token }));
+        } catch {
+          sock.close();
+          return;
+        }
+        // Fallback mark-connected if server doesn't echo AUTH_OK within 1.2s without closing
+        this.authFallbackTimer = setTimeout(markConnected, 1200);
+      };
+
+      sock.onmessage = (msg) => {
+        try {
+          const parsed = JSON.parse(String(msg.data)) as { type?: string };
+          if (parsed?.type === 'AUTH_OK') {
+            markConnected();
+            return;
+          }
+          if (!handshakeConfirmed) {
+            markConnected();
+          }
+          this.listeners.forEach((cb) => cb(parsed as RealtimeDeviceEvent));
         } catch {
           // Ignore malformed frame
         }
       };
 
-      this.socket.onclose = () => {
-        this.socket = null;
+      sock.onclose = (closeEvent) => {
+        if (this.socket === sock) {
+          this.socket = null;
+        }
+        this.clearTimers();
+        const code = typeof closeEvent?.code === 'number' ? closeEvent.code : 1006;
+        if (code === 4401 || code === 4403 || code === 4409) {
+          this.shouldStayConnected = false;
+          this.lastFailureReason = closeEvent?.reason || 'Realtime session requires re-authentication.';
+          this.setState('FAILED');
+          return;
+        }
         if (this.shouldStayConnected) {
           this.scheduleReconnect();
         } else {
@@ -1201,18 +1334,37 @@ export class SmartSwitchWebSocketService {
         }
       };
 
-      this.socket.onerror = () => {
-        this.socket?.close();
+      sock.onerror = () => {
+        if (!this.lastFailureReason) {
+          this.lastFailureReason = 'Unable to reach realtime WebSocket endpoint.';
+        }
+        try {
+          sock.close();
+        } catch {
+          // Ignore close error
+        }
       };
     } catch {
+      this.lastFailureReason = 'Unable to open realtime WebSocket connection.';
       this.scheduleReconnect();
     }
   }
 
   private scheduleReconnect() {
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.clearTimers();
+    if (!this.shouldStayConnected) {
+      this.setState('DISCONNECTED');
+      return;
+    }
     this.reconnectAttempt += 1;
-    const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)));
+    if (this.reconnectAttempt > MAX_WS_RECONNECT_ATTEMPTS) {
+      this.shouldStayConnected = false;
+      this.lastFailureReason =
+        this.lastFailureReason || 'Realtime connection could not be restored after retries.';
+      this.setState('FAILED');
+      return;
+    }
+    const delayMs = Math.min(16_000, 1000 * Math.pow(2, this.reconnectAttempt));
     this.setState('RECONNECTING');
     this.reconnectTimer = setTimeout(() => {
       if (this.shouldStayConnected) void this.connect();
@@ -1221,10 +1373,9 @@ export class SmartSwitchWebSocketService {
 
   public disconnect() {
     this.shouldStayConnected = false;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.reconnectAttempt = 0;
+    this.lastFailureReason = null;
+    this.clearTimers();
     this.socket?.close();
     this.socket = null;
     this.setState(this.wsUrl ? 'DISCONNECTED' : 'UNCONFIGURED');

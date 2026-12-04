@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   AccountPreferences,
+  DeletableDataCategory,
   SecurityOverviewResponse,
 } from '@smart-switch/shared-types';
 import { evaluatePasswordPolicy } from '@smart-switch/shared-types';
@@ -541,6 +542,16 @@ export const AccountSecurityPage: React.FC = () => {
   // Data export & Account deletion state
   const [exportingData, setExportingData] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [selectedDeleteCategories, setSelectedDeleteCategories] = useState<DeletableDataCategory[]>([
+    'charging_history',
+    'notifications',
+  ]);
+  const [confirmSelectedDeleteOpen, setConfirmSelectedDeleteOpen] = useState(false);
+  const [deletingSelectedData, setDeletingSelectedData] = useState(false);
+  const [selectedDeleteNotice, setSelectedDeleteNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteEmailConfirm, setDeleteEmailConfirm] = useState('');
@@ -689,6 +700,27 @@ export const AccountSecurityPage: React.FC = () => {
     await webServices.user.revokeAllSessions();
     await logout();
     navigate('/login');
+  };
+
+  const handleDeleteSelectedData = async () => {
+    if (deletingSelectedData || selectedDeleteCategories.length === 0) return;
+    setConfirmSelectedDeleteOpen(false);
+    setSelectedDeleteNotice(null);
+    setDeletingSelectedData(true);
+    const res = await webServices.user.deleteSelectedData({
+      categories: selectedDeleteCategories,
+      confirm: true,
+    });
+    setDeletingSelectedData(false);
+    if (res.ok) {
+      setSelectedDeleteNotice({ type: 'success', text: res.data.message });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('smartswitch:refresh-dashboard'));
+      }
+      void loadSecurity();
+    } else {
+      setSelectedDeleteNotice({ type: 'error', text: res.error.message });
+    }
   };
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
@@ -1027,6 +1059,78 @@ export const AccountSecurityPage: React.FC = () => {
           </AppButton>
         </div>
         {exportNotice && <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '10px 0 0' }}>{exportNotice}</p>}
+      </div>
+
+      {/* Delete Selected Personal Data (Account Stays Active) */}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
+          <div>
+            <h2 className="card-title" style={{ marginBottom: 4 }}>Delete Selected Personal Data</h2>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 740, margin: 0 }}>
+              Permanently remove chosen personal history and automation records from your own account while keeping your SMART SWITCH login and device registrations intact. Security audit logs and shared platform settings are never modified.
+            </p>
+          </div>
+          <AppButton
+            variant="outline"
+            loading={deletingSelectedData}
+            disabled={deletingSelectedData || selectedDeleteCategories.length === 0}
+            onClick={() => setConfirmSelectedDeleteOpen(true)}
+          >
+            <Trash2 size={14} />
+            <span>Delete Selected Data</span>
+          </AppButton>
+        </div>
+
+        <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+          {(
+            [
+              { id: 'charging_history', label: 'Charging History (completed & past charging session logs)' },
+              { id: 'notifications', label: 'Notifications (in-app alert & notification feed entries)' },
+              { id: 'device_events', label: 'Device Activity History (connection & state transition logs)' },
+              { id: 'automation_schedules', label: 'Saved Charging Schedules (all time-window schedules)' },
+              { id: 'automation_rules', label: 'Automation Rules (custom battery threshold rule entries)' },
+            ] as Array<{ id: DeletableDataCategory; label: string }>
+          ).map((opt) => {
+            const checked = selectedDeleteCategories.includes(opt.id);
+            return (
+              <label key={opt.id} className="auth-checkbox" style={{ fontSize: 13.5 }}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    setSelectedDeleteCategories((prev) =>
+                      checked ? prev.filter((c) => c !== opt.id) : [...prev, opt.id]
+                    )
+                  }
+                />
+                <span>{opt.label}</span>
+              </label>
+            );
+          })}
+        </div>
+
+        {selectedDeleteNotice && (
+          <p
+            role={selectedDeleteNotice.type === 'error' ? 'alert' : 'status'}
+            style={{
+              fontSize: 13,
+              color: selectedDeleteNotice.type === 'error' ? 'var(--danger)' : 'var(--success)',
+              margin: '8px 0 0',
+            }}
+          >
+            {selectedDeleteNotice.text}
+          </p>
+        )}
+
+        <ConfirmationDialog
+          open={confirmSelectedDeleteOpen}
+          title="Confirm Selected Data Deletion"
+          message={`Permanently delete ${selectedDeleteCategories.length} selected personal data category(ies) (${selectedDeleteCategories.join(', ').replace(/_/g, ' ')})? Your account and registered hardware remain active, and this cannot be undone.`}
+          confirmLabel="Yes, Delete Selected Data"
+          variant="danger"
+          onConfirm={() => void handleDeleteSelectedData()}
+          onCancel={() => setConfirmSelectedDeleteOpen(false)}
+        />
       </div>
 
       {/* Delete Account Workflow */}

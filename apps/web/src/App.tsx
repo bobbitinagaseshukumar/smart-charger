@@ -68,9 +68,39 @@ import { AdminFirmwarePage } from './pages/admin/AdminFirmwarePage';
 import { AdminSimulatorPage } from './pages/admin/AdminSimulatorPage';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated } = useAuth();
-  if (!isAuthenticated) {
+  const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  if (isRestoringSession) {
+    return (
+      <div style={{ padding: 48 }}>
+        <AppLoader label="Restoring verified session..." />
+      </div>
+    );
+  }
+  if (!isAuthenticated || !otpVerified) {
     return <Navigate to="/login" replace />;
+  }
+  return <>{children}</>;
+};
+
+const PublicHomeRoute: React.FC = () => {
+  const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  if (isRestoringSession) {
+    return (
+      <div style={{ padding: 48 }}>
+        <AppLoader label="Checking session..." />
+      </div>
+    );
+  }
+  if (isAuthenticated && otpVerified) {
+    return <Navigate to="/app" replace />;
+  }
+  return <HomePage />;
+};
+
+const GuestAuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  if (!isRestoringSession && isAuthenticated && otpVerified) {
+    return <Navigate to="/app" replace />;
   }
   return <>{children}</>;
 };
@@ -114,7 +144,7 @@ const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 export const AppRoutes: React.FC = () => (
   <Routes>
     <Route element={<PublicLayout />}>
-      <Route path="/" element={<HomePage />} />
+      <Route path="/" element={<PublicHomeRoute />} />
       <Route path="/product" element={<ProductPage />} />
       <Route path="/how-it-works" element={<HowItWorksPage />} />
       <Route path="/features" element={<FeaturesPage />} />
@@ -124,8 +154,22 @@ export const AppRoutes: React.FC = () => (
       <Route path="/help/articles/:slug" element={<HelpArticleDetailPage />} />
       <Route path="/faq" element={<FaqPage />} />
       <Route path="/support" element={<SupportPage />} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
+      <Route
+        path="/login"
+        element={
+          <GuestAuthRoute>
+            <LoginPage />
+          </GuestAuthRoute>
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <GuestAuthRoute>
+            <RegisterPage />
+          </GuestAuthRoute>
+        }
+      />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/terms" element={<TermsPage />} />

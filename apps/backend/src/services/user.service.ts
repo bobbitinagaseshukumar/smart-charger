@@ -897,6 +897,97 @@ export const userService = {
    * 4. Removes user's private Storage avatar and records immutable security audit log.
    * 5. Deletes Supabase Auth account and dispatches confirmation email via Brevo.
    */
+  async deleteSelectedData(
+    auth: AuthenticatedUserContext,
+    input: {
+      categories: Array<
+        | 'charging_history'
+        | 'notifications'
+        | 'device_events'
+        | 'automation_schedules'
+        | 'automation_rules'
+      >;
+      confirm: boolean;
+    }
+  ) {
+    if (!input.confirm || !Array.isArray(input.categories) || input.categories.length === 0) {
+      throw new ApiError(400, 'CONFIRMATION_REQUIRED', 'Please select at least one category and confirm deletion.');
+    }
+
+    const admin = createSupabaseAdminClient();
+    const deletedCounts: Record<string, number> = {
+      charging_history: 0,
+      notifications: 0,
+      device_events: 0,
+      automation_schedules: 0,
+      automation_rules: 0,
+    };
+
+    const categories = Array.from(new Set(input.categories));
+    let ownedDeviceIds: string[] = [];
+    if (categories.includes('device_events')) {
+      const { data: devs } = await admin
+        .from('devices')
+        .select('id')
+        .eq('owner_id', auth.userId)
+        .is('deleted_at', null);
+      ownedDeviceIds = (devs ?? []).map((d) => String(d.id));
+    }
+
+    await Promise.all(
+      categories.map(async (cat) => {
+        if (cat === 'charging_history') {
+          const { data } = await admin
+            .from('charging_sessions')
+            .delete()
+            .eq('owner_id', auth.userId)
+            .select('id');
+          deletedCounts.charging_history = data?.length ?? 0;
+        } else if (cat === 'notifications') {
+          const { data } = await admin
+            .from('notifications')
+            .delete()
+            .eq('user_id', auth.userId)
+            .select('id');
+          deletedCounts.notifications = data?.length ?? 0;
+        } else if (cat === 'device_events' && ownedDeviceIds.length > 0) {
+          const { data } = await admin
+            .from('device_events')
+            .delete()
+            .in('device_id', ownedDeviceIds)
+            .select('id');
+          deletedCounts.device_events = data?.length ?? 0;
+        } else if (cat === 'automation_schedules') {
+          const { data } = await admin
+            .from('charging_schedules')
+            .delete()
+            .eq('owner_id', auth.userId)
+            .select('id');
+          deletedCounts.automation_schedules = data?.length ?? 0;
+        } else if (cat === 'automation_rules') {
+          const { data } = await admin
+            .from('automation_rules')
+            .delete()
+            .eq('owner_id', auth.userId)
+            .select('id');
+          deletedCounts.automation_rules = data?.length ?? 0;
+        }
+      })
+    );
+
+    const totalDeleted = Object.values(deletedCounts).reduce((acc, n) => acc + n, 0);
+    await safeAuditLog(auth.userId, 'PERSONAL_DATA_SELECTED_DELETED', 'profile', auth.userId, 'success', {
+      categories,
+      totalDeleted,
+    });
+
+    return {
+      deletedCounts,
+      totalDeleted,
+      message: `Removed ${totalDeleted} selected record(s) from your SMART SWITCH account.`,
+    };
+  },
+
   async deleteAccount(
     auth: AuthenticatedUserContext,
     input: { currentPassword?: string; confirmEmail?: string; confirmationText?: string }
@@ -925,6 +1016,31 @@ export const userService = {
 
     // Revoke active sessions globally before deletion
     await admin.auth.admin.signOut(auth.accessToken, 'global').catch(() => undefined);
+
+    // Clear user-scoped OTP challenges & auth sessions cleanly before unbinding hardware
+    const normalizedEmail = ((profile?.email as string | null) ?? auth.email ?? '').trim().toLowerCase();
+    const runSafe = async (fn: () => unknown) => {
+      try {
+        await fn();
+      } catch {
+        // Non-blocking on minimal mocks without secondary tables
+      }
+    };
+    await Promise.all([
+      runSafe(() => admin.from('login_otp_challenges').delete().eq('user_id', auth.userId)),
+      runSafe(() => admin.from('user_auth_sessions').delete().eq('user_id', auth.userId)),
+      runSafe(() => admin.from('charging_schedules').delete().eq('owner_id', auth.userId)),
+      runSafe(() => admin.from('automation_rules').delete().eq('owner_id', auth.userId)),
+      runSafe(() => admin.from('notifications').delete().eq('user_id', auth.userId)),
+      runSafe(() => admin.from('push_device_tokens').delete().eq('user_id', auth.userId)),
+      runSafe(() => admin.from('notification_preferences').delete().eq('user_id', auth.userId)),
+      normalizedEmail
+        ? runSafe(() => admin.from('registration_otp_challenges').delete().eq('email', normalizedEmail))
+        : Promise.resolve(),
+      normalizedEmail
+        ? runSafe(() => admin.from('password_reset_challenges').delete().eq('email', normalizedEmail))
+        : Promise.resolve(),
+    ]);
 
     // Safely unbind hardware controllers (preserve physical device rows, telemetry safety, never delete devices)
     const { data: unboundDevices } = await admin

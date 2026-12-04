@@ -59,6 +59,34 @@ export interface AuthSession {
   refreshToken: string;
   expiresAt: number;
   user: AuthUser;
+  otpVerified?: boolean;
+}
+
+export interface LoginOtpChallengeResponse {
+  requiresOtp: true;
+  otpVerified: false;
+  challengeToken: string;
+  email: string;
+  maskedEmail: string;
+  loginMethod: 'password' | 'google';
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+  message: string;
+}
+
+export type LoginResponse =
+  | (AuthSession & { requiresOtp?: false; otpVerified?: true })
+  | LoginOtpChallengeResponse;
+
+export interface VerifyLoginOtpRequest {
+  email: string;
+  challengeToken: string;
+  otp: string;
+}
+
+export interface ResendLoginOtpRequest {
+  email: string;
+  challengeToken: string;
 }
 
 export interface LoginRequest {
@@ -238,6 +266,24 @@ export interface DeleteAccountRequest {
 export interface DeleteAccountResponse {
   deleted: boolean;
   unboundDevicesCount: number;
+  message: string;
+}
+
+export type DeletableDataCategory =
+  | 'charging_history'
+  | 'notifications'
+  | 'device_events'
+  | 'automation_schedules'
+  | 'automation_rules';
+
+export interface DeleteSelectedDataRequest {
+  categories: DeletableDataCategory[];
+  confirm: boolean;
+}
+
+export interface DeleteSelectedDataResponse {
+  deletedCounts: Record<DeletableDataCategory, number>;
+  totalDeleted: number;
   message: string;
 }
 

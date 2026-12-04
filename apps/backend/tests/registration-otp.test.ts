@@ -155,7 +155,7 @@ vi.mock('../src/config/supabase.js', () => ({
         };
       }
 
-      if (table === 'registration_otp_challenges') {
+      if (table === 'registration_otp_challenges' || table === 'login_otp_challenges') {
         const filterRows = (filters: Array<{ op: string; col: string; val: unknown }>) =>
           state.regChallenges.filter((row) =>
             filters.every((f) => {
@@ -388,13 +388,24 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     });
     expect(reuseRes.status).toBe(409);
 
-    // Verified user can immediately log in
+    // Verified user can sign in and complete mandatory login OTP challenge
     const loginRes = await post('/api/auth/login', {
       email: 'new.user@example.com',
       password: 'abc123',
     });
     expect(loginRes.status).toBe(200);
-    expect(loginRes.body.data.accessToken).toBe('jwt-ok');
+    expect(loginRes.body.data.requiresOtp).toBe(true);
+    expect(loginRes.body.data.accessToken).toBeUndefined();
+
+    const loginOtp = extractLastOtp();
+    const verifyLoginRes = await post('/api/auth/login/verify-otp', {
+      email: 'new.user@example.com',
+      challengeToken: loginRes.body.data.challengeToken,
+      otp: loginOtp,
+    });
+    expect(verifyLoginRes.status).toBe(200);
+    expect(verifyLoginRes.body.data.accessToken).toBe('jwt-ok');
+    expect(verifyLoginRes.body.data.otpVerified).toBe(true);
 
     // Duplicate registration with existing email rejected with 409
     const dupRes = await post('/api/auth/register', {

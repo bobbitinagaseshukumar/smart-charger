@@ -33,6 +33,20 @@ export const resendRegistrationOtpSchema = z.object({
   challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
 });
 
+export const verifyLoginOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Verification code must be 6 numeric digits.'),
+});
+
+export const resendLoginOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+});
+
 export const resendVerificationSchema = z.object({
   email: z.string().trim().email('Valid email address is required.'),
   challengeToken: z.string().trim().min(32).optional(),
@@ -184,4 +198,22 @@ export const deleteAccountSchema = z.object({
     .refine((val) => val === 'DELETE' || val === 'DELETE MY ACCOUNT', {
       message: 'Please type DELETE to confirm permanent account deletion.',
     }),
+});
+
+export const deleteSelectedDataSchema = z.object({
+  categories: z
+    .array(
+      z.enum([
+        'charging_history',
+        'notifications',
+        'device_events',
+        'automation_schedules',
+        'automation_rules',
+      ])
+    )
+    .min(1, 'Select at least one personal data category to delete.')
+    .max(5),
+  confirm: z.literal(true, {
+    errorMap: () => ({ message: 'Confirmation is required before deleting personal data.' }),
+  }),
 });

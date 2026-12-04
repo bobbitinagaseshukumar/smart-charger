@@ -169,20 +169,53 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
 };
 
 export const LoginPage: React.FC = () => {
-  const { login, loginWithGoogle, isLoading } = useAuth();
+  const {
+    login,
+    loginWithGoogle,
+    verifyLoginOtp,
+    resendLoginOtp,
+    clearPendingLoginChallenge,
+    pendingLoginChallenge,
+    isLoading,
+  } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
+  const [otp, setOtp] = useState('');
+  const [expirySec, setExpirySec] = useState(300);
+  const [resendCooldown, setResendCooldown] = useState(30);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pendingLoginChallenge) return;
+    setExpirySec(pendingLoginChallenge.expiresInSeconds ?? 300);
+    setResendCooldown(pendingLoginChallenge.resendCooldownSeconds ?? 30);
+    setOtp('');
+    setSuccessMsg(pendingLoginChallenge.message);
+    setErrorMsg(null);
+  }, [pendingLoginChallenge]);
+
+  useEffect(() => {
+    if (!pendingLoginChallenge) return;
+    const timer = window.setInterval(() => {
+      setExpirySec((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pendingLoginChallenge]);
 
   const handleGoogleSignIn = async () => {
     if (submitting || isLoading) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
     const res = await loginWithGoogle();
     if (res.ok) {
-      navigate('/app');
+      if (!('requiresOtp' in res.data && res.data.requiresOtp)) {
+        navigate('/app', { replace: true });
+      }
     } else {
       setErrorMsg(res.error.message);
     }
@@ -192,6 +225,7 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     if (submitting || isLoading) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
@@ -208,8 +242,57 @@ export const LoginPage: React.FC = () => {
     setSubmitting(false);
 
     if (res.ok) {
-      navigate('/app');
+      if (!('requiresOtp' in res.data && res.data.requiresOtp)) {
+        navigate('/app', { replace: true });
+      }
     } else {
+      setErrorMsg(res.error.message);
+    }
+  };
+
+  const handleVerifyLoginOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || isLoading || !pendingLoginChallenge) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setErrorMsg('Please enter the 6-digit numeric verification code.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await verifyLoginOtp(
+      {
+        email: pendingLoginChallenge.email,
+        challengeToken: pendingLoginChallenge.challengeToken,
+        otp: cleanOtp,
+      },
+      { rememberMe }
+    );
+    setSubmitting(false);
+
+    if (res.ok) {
+      navigate('/app', { replace: true });
+    } else {
+      setErrorMsg(res.error.message);
+    }
+  };
+
+  const handleResendLoginOtp = async () => {
+    if (submitting || isLoading || resendCooldown > 0 || !pendingLoginChallenge) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
+    const res = await resendLoginOtp();
+    setSubmitting(false);
+    if (res && res.ok && 'requiresOtp' in res.data && res.data.requiresOtp) {
+      setOtp('');
+      setExpirySec(res.data.expiresInSeconds ?? 300);
+      setResendCooldown(res.data.resendCooldownSeconds ?? 30);
+      setSuccessMsg(res.data.message);
+    } else if (res && !res.ok) {
       setErrorMsg(res.error.message);
     }
   };
@@ -222,74 +305,171 @@ export const LoginPage: React.FC = () => {
         <AuthSidePanel />
         <div className="auth-form-panel">
           <AuthBrandHeader />
-          <h1 className="auth-title">Welcome Back</h1>
-          <p className="auth-subtitle">Sign in to manage your smart charging devices.</p>
 
-          <form onSubmit={handleSubmit} noValidate>
-            <AppInput
-              label="Email Address"
-              type="email"
-              autoComplete="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <AppInput
-              label="Password"
-              type="password"
-              showPasswordToggle
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+          {!pendingLoginChallenge ? (
+            <>
+              <h1 className="auth-title">Welcome Back</h1>
+              <p className="auth-subtitle">Sign in to manage your smart charging devices.</p>
 
-            <div className="auth-row-between">
-              <label className="auth-checkbox">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
+              <form onSubmit={handleSubmit} noValidate>
+                <AppInput
+                  label="Email Address"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
                 />
-                <span>Remember me</span>
-              </label>
-              <Link to="/forgot-password" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                Forgot password?
-              </Link>
-            </div>
+                <AppInput
+                  label="Password"
+                  type="password"
+                  showPasswordToggle
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
 
-            {errorMsg && (
-              <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
-                {errorMsg}
+                <div className="auth-row-between">
+                  <label className="auth-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                    />
+                    <span>Remember me</span>
+                  </label>
+                  <Link to="/forgot-password" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                    Forgot password?
+                  </Link>
+                </div>
+
+                {errorMsg && (
+                  <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
+                    {errorMsg}
+                  </div>
+                )}
+
+                <AppButton type="submit" loading={busy} disabled={busy} style={{ width: '100%' }}>
+                  Sign In
+                </AppButton>
+              </form>
+
+              <div className="auth-divider">OR</div>
+
+              <AppButton
+                type="button"
+                variant="outline"
+                loading={busy}
+                disabled={busy}
+                onClick={() => void handleGoogleSignIn()}
+                style={{ width: '100%' }}
+              >
+                Continue with Google
+              </AppButton>
+
+              <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                Don&apos;t have an account?{' '}
+                <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                  Create account
+                </Link>
+              </p>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)', marginBottom: 8 }}>
+                <KeyRound size={18} />
+                <span style={{ fontSize: 12.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  {pendingLoginChallenge.loginMethod === 'google' ? 'Google Sign-In Verification' : 'Two-Step Email Verification'}
+                </span>
               </div>
-            )}
+              <h1 className="auth-title">Verify Your Sign-In</h1>
+              <p className="auth-subtitle">
+                Enter the 6-digit numeric verification code sent to{' '}
+                <strong>{pendingLoginChallenge.maskedEmail}</strong> to open your charging dashboard.
+              </p>
 
-            <AppButton type="submit" loading={busy} disabled={busy} style={{ width: '100%' }}>
-              Sign In
-            </AppButton>
-          </form>
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  background: 'var(--accent-soft)',
+                  fontSize: 12.5,
+                  color: 'var(--text-secondary)',
+                  marginBottom: 16,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <span>
+                  Expires in:{' '}
+                  <strong style={{ color: expirySec === 0 ? 'var(--danger)' : 'var(--accent)' }}>
+                    {expirySec > 0 ? formatCountdown(expirySec) : 'Expired'}
+                  </strong>
+                </span>
+                <span>One-time numeric OTP</span>
+              </div>
 
-          <div className="auth-divider">OR</div>
+              <form onSubmit={handleVerifyLoginOtp} noValidate>
+                <OtpInputGroup
+                  value={otp}
+                  onChange={setOtp}
+                  disabled={busy}
+                />
 
-          <AppButton
-            type="button"
-            variant="outline"
-            loading={busy}
-            disabled={busy}
-            onClick={() => void handleGoogleSignIn()}
-            style={{ width: '100%' }}
-          >
-            Continue with Google
-          </AppButton>
+                {errorMsg && (
+                  <div role="alert" className="field-error" style={{ marginBottom: 12 }}>
+                    {errorMsg}
+                  </div>
+                )}
+                {successMsg && (
+                  <div role="status" style={{ fontSize: 13, color: 'var(--success)', marginBottom: 12 }}>
+                    {successMsg}
+                  </div>
+                )}
 
-          <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
-            Don&apos;t have an account?{' '}
-            <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-              Create account
-            </Link>
-          </p>
+                <AppButton
+                  type="submit"
+                  loading={busy}
+                  disabled={busy || expirySec === 0 || otp.length < 6}
+                  style={{ width: '100%' }}
+                >
+                  Verify OTP &amp; Open Dashboard
+                </AppButton>
+              </form>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 16 }}>
+                <AppButton
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    clearPendingLoginChallenge();
+                    setOtp('');
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                  }}
+                >
+                  Use another account
+                </AppButton>
+                <AppButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || resendCooldown > 0}
+                  onClick={() => void handleResendLoginOtp()}
+                >
+                  {resendCooldown > 0 ? `Resend OTP (${resendCooldown}s)` : 'Resend OTP'}
+                </AppButton>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </section>
@@ -532,8 +712,15 @@ export const RegisterPage: React.FC = () => {
                   if (busy) return;
                   setErrorMsg(null);
                   const res = await loginWithGoogle();
-                  if (res.ok) navigate('/app');
-                  else setErrorMsg(res.error.message);
+                  if (res.ok) {
+                    if ('requiresOtp' in res.data && res.data.requiresOtp) {
+                      navigate('/login');
+                    } else {
+                      navigate('/app', { replace: true });
+                    }
+                  } else {
+                    setErrorMsg(res.error.message);
+                  }
                 }}
                 style={{ width: '100%' }}
               >

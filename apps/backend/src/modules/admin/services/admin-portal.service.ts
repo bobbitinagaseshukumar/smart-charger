@@ -21,9 +21,9 @@ export const adminPortalService = {
     input: { email: string; password: string },
     clientMeta?: { userAgent?: string | null; approximateLocation?: string | null }
   ) {
-    let session;
+    let session: Awaited<ReturnType<typeof authService.authenticatePasswordCredentials>>;
     try {
-      session = await authService.login(input, clientMeta);
+      session = await authService.authenticatePasswordCredentials(input);
     } catch (err) {
       await recordAdminAudit({
         actorUserId: null,

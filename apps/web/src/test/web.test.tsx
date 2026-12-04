@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
+  buildClientWsUrl,
   parsePairingQrPayload,
   validateDurationMinutes,
   validateScheduleInput,
@@ -875,5 +876,218 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Complete Registration/i }));
     expect(await screen.findByRole('heading', { name: /Registration Complete/i })).toBeInTheDocument();
+  });
+
+  it('normalizes WebSocket client URLs and enforces mandatory 6-digit Login OTP before opening Direct Charging Control Dashboard', async () => {
+    expect(buildClientWsUrl('wss://smart-charger.onrender.com')).toBe('wss://smart-charger.onrender.com/ws/client');
+    expect(buildClientWsUrl('wss://smart-charger.onrender.com/')).toBe('wss://smart-charger.onrender.com/ws/client');
+    expect(buildClientWsUrl('wss://smart-charger.onrender.com/ws/client')).toBe('wss://smart-charger.onrender.com/ws/client');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/login')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                requiresOtp: true,
+                otpVerified: false,
+                challengeToken: 'login-ch-12345678901234567890123456',
+                email: 'operator@example.com',
+                maskedEmail: 'op***@example.com',
+                loginMethod: 'password',
+                expiresInSeconds: 300,
+                resendCooldownSeconds: 30,
+                message: 'A 6-digit verification code was sent to op***@example.com.',
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/auth/login/verify-otp')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                accessToken: 'verified-jwt-123',
+                refreshToken: 'verified-ref-123',
+                expiresAt: 2000000000,
+                otpVerified: true,
+                user: {
+                  id: 'u-op-1',
+                  email: 'operator@example.com',
+                  fullName: 'Operator One',
+                  timezone: 'UTC',
+                  emailVerified: true,
+                  createdAt: '2026-12-01T00:00:00Z',
+                },
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/dashboard/overview')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                totalDevices: 1,
+                connectedDevices: 0,
+                disconnectedDevices: 1,
+                activeChargingDevices: 0,
+                unreadNotifications: 0,
+                recentActivity: [],
+                devices: [
+                  {
+                    id: 'dev-op-1',
+                    publicDeviceId: 'SW-OP-001',
+                    name: 'Office Switch',
+                    model: 'SMART-SWITCH-GEN1',
+                    firmwareVersion: '1.2.0',
+                    relayState: 'OFF',
+                    activeMode: 'AUTO_SOC',
+                    isOnline: false,
+                    transport: 'DISCONNECTED',
+                    lastSeenAt: null,
+                    lastSynchronizedAt: null,
+                    lastStateSeq: 1,
+                    pairedAt: '2026-12-01T00:00:00Z',
+                    remainingDurationSec: null,
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/devices/dev-op-1/automation/status')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                deviceId: 'dev-op-1',
+                mode: 'AUTO_SOC',
+                machineState: 'IDLE',
+                safetyLocked: false,
+                safetyLockReason: null,
+                remainingDurationSec: null,
+                telemetry: { percentage: null, freshness: 'UNAVAILABLE', reportedAt: null },
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/devices/dev-op-1/automation')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                deviceId: 'dev-op-1',
+                mode: 'AUTO_SOC',
+                startPercent: 20,
+                stopPercent: 80,
+                durationMinutes: 60,
+                autoRevertToAuto: true,
+                maxContinuousOnSec: 14400,
+                staleTelemetryTimeoutSec: 900,
+                ruleVersion: 1,
+                updatedAt: '2026-12-01T00:00:00Z',
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/devices/dev-op-1/schedules')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
+        if (url.includes('/api/analytics/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                overview: { totalChargingSessions: 0, totalDurationSeconds: 0, averageDurationSeconds: 0 },
+                series: [],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/notifications/critical-alerts')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
+        if (url.includes('/api/admin/session')) {
+          return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
+        }
+        if (url.includes('/api/notifications')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }) };
+        }
+        return { ok: false, status: 401, json: async () => ({}) };
+      })
+    );
+
+    renderAt('/login');
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'operator@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pass12' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+    expect(await screen.findByRole('heading', { name: /Verify Your Sign-In/i })).toBeInTheDocument();
+    const digit0 = screen.getByLabelText('Verification digit 1 of 6');
+    fireEvent.paste(digit0, {
+      clipboardData: { getData: () => '554433' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Open Dashboard/i }));
+
+    expect(await screen.findByRole('heading', { name: /Charging Control Dashboard/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Direct Charging Control/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hardware Offline:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Not reported/i)).toBeInTheDocument();
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it('renders Delete Selected Personal Data separately from Delete Account on AccountSecurityPage', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
+            emailVerified: true,
+            lastPasswordChangeAt: null,
+            lastSuccessfulLoginAt: null,
+            activeSessionCount: 1,
+            authProviders: ['email'],
+            requiresPasswordForSensitiveActions: true,
+            sessions: [],
+            passwordResetHistory: [],
+            recentActivity: [],
+          },
+        }),
+      }))
+    );
+
+    render(
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/app/security']}>
+            <AccountSecurityPage />
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByRole('heading', { name: /Delete Selected Personal Data/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Delete Account/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Delete Selected Data/i })).toBeInTheDocument();
   });
 });
