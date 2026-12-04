@@ -18,8 +18,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ title, subtitle, actions }
         marginBottom: 24,
       }}
     >
-      <div>
-        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>
+      <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+        <h1 style={{ margin: 0, fontSize: 'clamp(20px, 3.8vw, 24px)', fontWeight: 700, letterSpacing: '-0.02em', overflowWrap: 'break-word' }}>
           {title}
         </h1>
         {subtitle && (

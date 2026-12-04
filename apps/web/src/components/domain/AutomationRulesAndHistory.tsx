@@ -334,7 +334,7 @@ export const AutomationHistorySection: React.FC<{ deviceId: string }> = ({ devic
                   {entry.detail}
                 </div>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 {new Date(entry.createdAt).toLocaleString()}
               </div>
             </div>

@@ -9,6 +9,8 @@ import { verifyFirebaseIdToken } from '../utils/firebaseTokenVerifier.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 import { recordUserAuthSession } from '../utils/clientSessionMeta.js';
+import { registrationOtpService } from './registration-otp.service.js';
+import { passwordResetService } from './password-reset.service.js';
 
 export const authService = {
   async login(
@@ -26,6 +28,14 @@ export const authService = {
 
     if (error || !data.session || !data.user) {
       throw new ApiError(401, 'UNAUTHORIZED', error?.message ?? 'Invalid email or password.');
+    }
+
+    if (!data.user.email_confirmed_at) {
+      throw new ApiError(
+        403,
+        'EMAIL_NOT_VERIFIED',
+        'Please complete your 6-digit email OTP verification before signing in.'
+      );
     }
 
     try {
@@ -168,55 +178,30 @@ export const authService = {
     };
   },
 
-  async register(input: { fullName: string; email: string; password: string; timezone?: string }) {
-    if (!isSupabaseConfigured()) {
-      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
-    }
-    const client = createUserScopedSupabaseClient('');
-    const { data, error } = await client.auth.signUp({
+  async register(
+    input: { fullName: string; email: string; password: string; timezone?: string },
+    requestIp?: string
+  ) {
+    return registrationOtpService.requestRegistrationOtp({
+      fullName: input.fullName,
       email: input.email,
       password: input.password,
-      options: {
-        data: {
-          full_name: input.fullName,
-          timezone: input.timezone ?? 'UTC',
-        },
-      },
+      timezone: input.timezone,
+      requestIp,
     });
-
-    if (error) {
-      throw new ApiError(400, 'REGISTRATION_FAILED', error.message);
-    }
-
-    const requiresEmailVerification = !data.session;
-    if (data.user?.id) {
-      await notificationDispatcherService
-        .dispatch({
-          userId: data.user.id,
-          eventType: requiresEmailVerification ? 'email_verification' : 'welcome_email',
-          sourceEventId: `register_${data.user.id}`,
-          metadata: { reason: 'New Smart Switch account registration.' },
-        })
-        .catch(() => undefined);
-    }
-    return {
-      message: requiresEmailVerification
-        ? 'Account created. Please check your email to verify your address.'
-        : 'Account created and active.',
-      requiresEmailVerification,
-    };
   },
 
-  async resendVerification(email: string) {
-    if (!isSupabaseConfigured()) {
-      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
+  async resendVerification(email: string, challengeToken?: string, requestIp?: string) {
+    if (!challengeToken) {
+      return {
+        message: 'Submit your registration form to receive a fresh 6-digit numeric verification code via email.',
+      };
     }
-    const client = createUserScopedSupabaseClient('');
-    const { error } = await client.auth.resend({ type: 'signup', email });
-    if (error) {
-      throw new ApiError(400, 'RESEND_FAILED', error.message);
-    }
-    return { message: 'Verification email sent if account is pending confirmation.' };
+    return registrationOtpService.resendRegistrationOtp({
+      email,
+      challengeToken,
+      requestIp,
+    });
   },
 
   async resetPassword(auth: AuthenticatedUserContext, newPassword: string) {
@@ -291,34 +276,10 @@ export const authService = {
     };
   },
 
-  async requestPasswordRecovery(email: string) {
-    if (!isSupabaseConfigured()) {
-      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Supabase Auth is not configured.');
-    }
-    const client = createUserScopedSupabaseClient('');
-    const { error } = await client.auth.resetPasswordForEmail(email);
-    if (error) {
-      throw new ApiError(400, 'PASSWORD_RECOVERY_FAILED', 'Unable to initiate password recovery.');
-    }
-    try {
-      const admin = createSupabaseAdminClient();
-      const { data: profile } = await admin
-        .from('profiles')
-        .select('id')
-        .eq('email', email.trim())
-        .maybeSingle();
-      if (profile?.id) {
-        await notificationDispatcherService.dispatch({
-          userId: profile.id as string,
-          eventType: 'password_reset_requested',
-          sourceEventId: `pw_req_${profile.id}_${Date.now()}`,
-        });
-      }
-    } catch {
-      // Never disclose whether account exists on password recovery errors
-    }
-    return {
-      message: 'If an account matches that email address, recovery instructions have been sent.',
-    };
+  async requestPasswordRecovery(email: string, requestIp?: string) {
+    return passwordResetService.requestOtp({
+      email,
+      requestIp,
+    });
   },
 };

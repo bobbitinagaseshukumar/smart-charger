@@ -10,10 +10,32 @@ export const firebaseGoogleLoginSchema = z.object({
 });
 
 export const registerSchema = z.object({
-  fullName: z.string().trim().min(1).max(120),
-  email: z.string().email('Valid email address is required.'),
-  password: z.string().min(8, 'Password must be at least 8 characters.'),
+  fullName: z.string().trim().min(1, 'Full name is required.').max(120),
+  email: z.string().trim().email('Valid email address is required.'),
+  password: z
+    .string()
+    .min(6, 'Password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.'),
   timezone: z.string().trim().min(1).max(64).optional(),
+});
+
+export const verifyRegistrationOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Verification code must be 6 numeric digits.'),
+});
+
+export const resendRegistrationOtpSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32, 'Valid challenge token is required.'),
+});
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email('Valid email address is required.'),
+  challengeToken: z.string().trim().min(32).optional(),
 });
 
 export const refreshTokenSchema = z.object({
@@ -21,17 +43,27 @@ export const refreshTokenSchema = z.object({
 });
 
 export const passwordRecoverySchema = z.object({
-  email: z.string().email('Valid email address is required.'),
+  email: z.string().trim().email('Valid email address is required.'),
 });
 
 export const resetPasswordSchema = z.object({
-  newPassword: z.string().min(8, 'New password must be at least 8 characters.'),
+  newPassword: z
+    .string()
+    .min(6, 'New password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.'),
 });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required.'),
-  newPassword: z.string().min(12, 'New password must be at least 12 characters.'),
-  confirmPassword: z.string().min(12, 'Confirmation password is required.').optional(),
+  newPassword: z
+    .string()
+    .min(6, 'New password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.'),
+  confirmPassword: z
+    .string()
+    .min(6, 'Confirmation password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.')
+    .optional(),
 });
 
 export const requestPasswordOtpSchema = z.object({
@@ -54,8 +86,14 @@ export const verifyPasswordOtpSchema = z.object({
 
 export const completePasswordResetSchema = z.object({
   resetToken: z.string().trim().min(32, 'Valid reset token is required.'),
-  newPassword: z.string().min(12, 'Password must be at least 12 characters.'),
-  confirmPassword: z.string().min(12, 'Confirmation password must match.'),
+  newPassword: z
+    .string()
+    .min(6, 'Password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.'),
+  confirmPassword: z
+    .string()
+    .min(6, 'Confirmation password must be at least 6 characters.')
+    .max(128, 'Password cannot exceed 128 characters.'),
 });
 
 export const SUPPORTED_LANGUAGES = ['en', 'es', 'hi', 'fr', 'de'] as const;

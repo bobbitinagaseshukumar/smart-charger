@@ -6,6 +6,7 @@ import type {
   AuthUser,
   LoginRequest,
   RegisterRequest,
+  RegisterResponse,
 } from '@smart-switch/shared-types';
 import {
   registerUnauthorizedHandler,
@@ -62,7 +63,7 @@ interface AuthContextValue {
   login: (payload: LoginRequest, options?: { rememberMe?: boolean }) => Promise<ApiResult<AuthSession>>;
   loginWithGoogle: () => Promise<ApiResult<AuthSession>>;
   applyAuthSession: (session: AuthSession, rememberMe?: boolean) => void;
-  register: (payload: RegisterRequest) => Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>>;
+  register: (payload: RegisterRequest) => Promise<ApiResult<RegisterResponse>>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   clearError: () => void;

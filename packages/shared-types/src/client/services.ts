@@ -73,11 +73,13 @@ import type {
   PairingConfirmRequest,
   RealtimeDeviceEvent,
   RegisterRequest,
+  RegisterResponse,
   ReportSettingsDto,
   RequestEmailChangeRequest,
   RequestEmailChangeResponse,
   RequestPasswordOtpRequest,
   RequestPasswordOtpResponse,
+  ResendRegistrationOtpRequest,
   ResetPasswordRequest,
   SecurityOverviewResponse,
   SecuritySessionInfo,
@@ -102,6 +104,8 @@ import type {
   UploadAvatarResponse,
   VerifyPasswordOtpRequest,
   VerifyPasswordOtpResponse,
+  VerifyRegistrationOtpRequest,
+  VerifyRegistrationOtpResponse,
 } from '../api/contracts';
 import type {
   AdminPermission,
@@ -155,8 +159,30 @@ export function createAuthService(
         skipAuth: true,
       }),
 
-    register: (payload: RegisterRequest, signal?: AbortSignal): Promise<ApiResult<{ message: string; requiresEmailVerification: boolean }>> =>
-      http.request('/api/auth/register', {
+    register: (payload: RegisterRequest, signal?: AbortSignal): Promise<ApiResult<RegisterResponse>> =>
+      http.request<RegisterResponse>('/api/auth/register', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    verifyRegistrationOtp: (
+      payload: VerifyRegistrationOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<VerifyRegistrationOtpResponse>> =>
+      http.request<VerifyRegistrationOtpResponse>('/api/auth/register/verify-otp', {
+        method: 'POST',
+        body: payload,
+        signal,
+        skipAuth: true,
+      }),
+
+    resendRegistrationOtp: (
+      payload: ResendRegistrationOtpRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<RegisterResponse>> =>
+      http.request<RegisterResponse>('/api/auth/register/resend-otp', {
         method: 'POST',
         body: payload,
         signal,

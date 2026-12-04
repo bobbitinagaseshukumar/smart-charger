@@ -56,7 +56,7 @@ export const HomePage: React.FC = () => {
           </div>
 
           {/* Interactive Conceptual Charging Threshold Walkthrough */}
-          <div className="card" style={{ padding: 24 }}>
+          <div className="card" style={{ padding: 'clamp(16px, 3.5vw, 24px)' }}>
             <div className="card-header">
               <div>
                 <h2 className="card-title">Interactive Automation Logic Walkthrough</h2>
@@ -119,9 +119,10 @@ export const HomePage: React.FC = () => {
                 borderRadius: 10,
                 background: 'var(--surface-muted)',
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 12,
+                gap: 8,
               }}
             >
               <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>

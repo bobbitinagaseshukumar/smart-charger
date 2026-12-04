@@ -53,7 +53,7 @@ export const PublicLayout: React.FC = () => {
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
 
-            <div className="desktop-only" style={{ display: 'flex', gap: 8 }}>
+            <div className="desktop-only">
               {isAuthenticated ? (
                 <Link to="/app" className="btn btn-primary btn-sm">
                   Open Dashboard
@@ -83,16 +83,7 @@ export const PublicLayout: React.FC = () => {
         </div>
 
         {mobileOpen && (
-          <div
-            style={{
-              borderTop: '1px solid var(--border)',
-              background: 'var(--surface)',
-              padding: '16px 24px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
+          <div className="mobile-nav-drawer">
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -103,17 +94,17 @@ export const PublicLayout: React.FC = () => {
                 {item.label}
               </NavLink>
             ))}
-            <div style={{ display: 'flex', gap: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               {isAuthenticated ? (
-                <Link to="/app" className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
-                  Dashboard
+                <Link to="/app" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => setMobileOpen(false)}>
+                  Open Dashboard
                 </Link>
               ) : (
                 <>
-                  <Link to="/login" className="btn btn-outline btn-sm" onClick={() => setMobileOpen(false)}>
+                  <Link to="/login" className="btn btn-outline btn-sm" style={{ flex: '1 1 120px' }} onClick={() => setMobileOpen(false)}>
                     Login
                   </Link>
-                  <Link to="/register" className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
+                  <Link to="/register" className="btn btn-primary btn-sm" style={{ flex: '1 1 120px' }} onClick={() => setMobileOpen(false)}>
                     Register
                   </Link>
                 </>
@@ -123,7 +114,7 @@ export const PublicLayout: React.FC = () => {
         )}
       </header>
 
-      <main style={{ flex: 1 }}>
+      <main style={{ flex: 1, minWidth: 0 }}>
         <Outlet />
       </main>
 

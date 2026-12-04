@@ -70,7 +70,7 @@ vi.mock('../src/config/supabase.js', () => ({
           return {
             data: {
               session: { access_token: 'supabase-session-jwt', refresh_token: 'ref-1', expires_at: 9999999999 },
-              user: { id: state.authUserId, email: state.authEmail },
+              user: { id: state.authUserId, email: state.authEmail, email_confirmed_at: '2026-12-01T00:00:00Z' },
             },
             error: null,
           };

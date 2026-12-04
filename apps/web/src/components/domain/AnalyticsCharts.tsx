@@ -50,7 +50,7 @@ export const InteractiveBarChart: React.FC<{
           </div>
           <svg
             viewBox={`0 0 ${Math.max(320, sliced.length * 46 + 24)} 155`}
-            style={{ width: '100%', height: 155 }}
+            style={{ width: '100%', height: 'auto', minHeight: 120, maxHeight: 190, display: 'block' }}
             role="img"
             aria-label={title}
           >
@@ -132,7 +132,7 @@ export const HorizontalBreakdownCard: React.FC<{
         <div style={{ display: 'grid', gap: 10 }}>
           {items.map((item) => (
             <div key={item.label}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, fontSize: 12, marginBottom: 4 }}>
                 <strong>{item.label}</strong>
                 <span>
                   {item.value} {item.unit} ({Math.round((item.value / total) * 100)}%)

@@ -805,4 +805,75 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByText('Platform Charging Activity')).toBeInTheDocument();
     expect(await screen.findByText('emergency_off_enabled')).toBeInTheDocument();
   });
+
+  it('enforces 6-char password minimum and renders responsive 6-box OTP verification for Registration', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/register')) {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({
+              success: true,
+              data: {
+                accepted: true,
+                requiresEmailVerification: true,
+                requiresOtp: true,
+                challengeToken: 'ch-token-12345678901234567890123456',
+                maskedEmail: 'se***@example.com',
+                expiresInSeconds: 300,
+                resendCooldownSeconds: 30,
+                message: 'A 6-digit verification code was sent to se***@example.com.',
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/auth/register/verify-otp')) {
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({
+              success: true,
+              data: {
+                verified: true,
+                registrationCompleted: true,
+                message: 'Email verified and account created! You can now sign in.',
+              },
+            }),
+          };
+        }
+        return { ok: false, status: 401, json: async () => ({}) };
+      })
+    );
+
+    renderAt('/register');
+    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Seshu Kumar' } });
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'seshu@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: '12345' } });
+    expect(screen.getByText(/Minimum 6 characters/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Minimum 12 characters/i)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: '12345' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Minimum 6 characters/i);
+
+    // Accept exact 6-character password
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc123' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+
+    expect(await screen.findByRole('heading', { name: /Enter 6-Digit OTP/i })).toBeInTheDocument();
+    const digit0 = screen.getByLabelText('Verification digit 1 of 6');
+    fireEvent.paste(digit0, {
+      clipboardData: { getData: () => '048291' },
+    });
+    expect((screen.getByLabelText('Verification digit 1 of 6') as HTMLInputElement).value).toBe('0');
+    expect((screen.getByLabelText('Verification digit 6 of 6') as HTMLInputElement).value).toBe('1');
+
+    fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Complete Registration/i }));
+    expect(await screen.findByRole('heading', { name: /Registration Complete/i })).toBeInTheDocument();
+  });
 });

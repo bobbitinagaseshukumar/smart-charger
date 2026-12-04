@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { authService } from '../services/auth.service.js';
 import { passwordResetService } from '../services/password-reset.service.js';
+import { registrationOtpService } from '../services/registration-otp.service.js';
 import { moduleNotificationService } from '../modules/notifications/services/notification.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -25,12 +26,30 @@ export const authController = {
   }),
 
   register: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.register(req.body);
-    sendSuccess(res, data, 'Registration processed.', 201);
+    const data = await authService.register(req.body, req.ip);
+    sendSuccess(res, data, 'Verification code sent.', 201);
+  }),
+
+  verifyRegistrationOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await registrationOtpService.verifyRegistrationOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      otp: req.body.otp,
+    });
+    sendSuccess(res, data, 'Registration verified and completed.', 201);
+  }),
+
+  resendRegistrationOtp: asyncHandler(async (req: Request, res: Response) => {
+    const data = await registrationOtpService.resendRegistrationOtp({
+      email: req.body.email,
+      challengeToken: req.body.challengeToken,
+      requestIp: req.ip,
+    });
+    sendSuccess(res, data, 'Verification code resent.');
   }),
 
   resendVerification: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.resendVerification(req.body.email);
+    const data = await authService.resendVerification(req.body.email, req.body.challengeToken, req.ip);
     sendSuccess(res, data, 'Verification check processed.');
   }),
 
@@ -56,7 +75,7 @@ export const authController = {
   }),
 
   passwordRecovery: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.requestPasswordRecovery(req.body.email);
+    const data = await authService.requestPasswordRecovery(req.body.email, req.ip);
     sendSuccess(res, data, 'Password recovery processed.');
   }),
 

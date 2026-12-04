@@ -1,57 +1,22 @@
-import crypto from 'node:crypto';
 import { createSupabaseAdminClient, createUserScopedSupabaseClient } from '../config/supabase.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { timingSafeCompareHex } from '../utils/commandId.js';
-import { evaluatePasswordPolicy, maskEmailAddress } from '../utils/passwordPolicy.js';
+import { maskEmailAddress } from '../utils/passwordPolicy.js';
+import {
+  assertValidPassword as assertStrongPassword,
+  generateNumericOtp,
+  generateOpaqueToken,
+  hashOtpForChallenge,
+  hashToken,
+  MAX_ATTEMPTS_PER_CHALLENGE,
+  MAX_RESENDS_PER_CHALLENGE,
+  OTP_EXPIRY_SECONDS,
+  RESEND_COOLDOWN_SECONDS,
+} from '../utils/otpHelpers.js';
 import { brevoEmailService } from '../modules/notifications/services/brevo-email.service.js';
 import { emailChannel } from '../modules/notifications/channels/email.channel.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
-
-const OTP_EXPIRY_SECONDS = 5 * 60; // 5 minutes
-const RESEND_COOLDOWN_SECONDS = 30;
-const MAX_ATTEMPTS_PER_CHALLENGE = 5;
-const MAX_RESENDS_PER_CHALLENGE = 3;
-
-function getOtpSigningKey(): string {
-  const env = getEnv();
-  const key = env.DEVICE_COMMAND_HMAC_SECRET?.trim() || env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (key) return key;
-  if (env.NODE_ENV === 'production') {
-    throw new ApiError(503, 'SECURITY_MISCONFIGURATION', 'OTP signing secret is not configured.');
-  }
-  return 'smart-switch-otp-dev-key';
-}
-
-function hashToken(rawToken: string): string {
-  return crypto.createHash('sha256').update(rawToken).digest('hex');
-}
-
-function hashOtpForChallenge(challengeTokenHash: string, otp: string): string {
-  return crypto
-    .createHmac('sha256', getOtpSigningKey())
-    .update(`${challengeTokenHash}:${otp}`)
-    .digest('hex');
-}
-
-function generateNumericOtp(): string {
-  return crypto.randomInt(100_000, 1_000_000).toString();
-}
-
-function generateOpaqueToken(): string {
-  return crypto.randomBytes(32).toString('hex');
-}
-
-function assertStrongPassword(password: string): void {
-  const policy = evaluatePasswordPolicy(password);
-  if (!policy.valid) {
-    throw new ApiError(
-      400,
-      'WEAK_PASSWORD',
-      `Password does not meet security requirements: ${policy.errors.join(', ')}.`
-    );
-  }
-}
 
 export const passwordResetService = {
   async requestOtp(input: { email: string; requestIp?: string }) {

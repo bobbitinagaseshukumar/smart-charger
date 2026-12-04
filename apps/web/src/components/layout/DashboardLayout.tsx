@@ -79,6 +79,13 @@ export const DashboardLayout: React.FC = () => {
 
   return (
     <div className="dash-shell">
+      {sidebarOpen && (
+        <div
+          className="drawer-backdrop"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
       <aside className={`dash-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Dashboard Navigation">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
           <Link to="/" className="brand-mark">
@@ -175,8 +182,9 @@ export const DashboardLayout: React.FC = () => {
                   position: 'absolute',
                   top: 44,
                   right: 0,
-                  width: 340,
-                  maxWidth: '92vw',
+                  width: 'min(340px, calc(100vw - 24px))',
+                  maxHeight: '72dvh',
+                  overflowY: 'auto',
                   zIndex: 50,
                   padding: 14,
                   boxShadow: '0 12px 32px rgba(15, 23, 42, 0.18)',
@@ -270,7 +278,7 @@ export const DashboardLayout: React.FC = () => {
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
             {user && (
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>
+              <span className="topbar-user-label">
                 {user.fullName || user.email}
               </span>
             )}

@@ -13,8 +13,11 @@ import {
   registerSchema,
   requestPasswordOtpSchema,
   resendPasswordOtpSchema,
+  resendRegistrationOtpSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   verifyPasswordOtpSchema,
+  verifyRegistrationOtpSchema,
 } from '../schemas/auth.schema.js';
 
 const router = Router();
@@ -26,10 +29,22 @@ router.post(
   validateBody(firebaseGoogleLoginSchema),
   authController.firebaseGoogleLogin
 );
-router.post('/register', authRateLimiter, validateBody(registerSchema), authController.register);
-router.post('/forgot-password', authRateLimiter, validateBody(passwordRecoverySchema), authController.passwordRecovery);
+router.post('/register', otpRateLimiter, validateBody(registerSchema), authController.register);
+router.post(
+  '/register/verify-otp',
+  otpRateLimiter,
+  validateBody(verifyRegistrationOtpSchema),
+  authController.verifyRegistrationOtp
+);
+router.post(
+  '/register/resend-otp',
+  otpRateLimiter,
+  validateBody(resendRegistrationOtpSchema),
+  authController.resendRegistrationOtp
+);
+router.post('/forgot-password', otpRateLimiter, validateBody(passwordRecoverySchema), authController.passwordRecovery);
 router.post('/reset-password', authenticateUser, validateBody(resetPasswordSchema), authController.resetPassword);
-router.post('/resend-verification', authRateLimiter, validateBody(passwordRecoverySchema), authController.resendVerification);
+router.post('/resend-verification', otpRateLimiter, validateBody(resendVerificationSchema), authController.resendVerification);
 router.get('/me', authenticateUser, authController.me);
 router.post('/logout', authenticateUser, authController.logout);
 router.post('/refresh', authRateLimiter, validateBody(refreshTokenSchema), authController.refresh);

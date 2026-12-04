@@ -83,6 +83,13 @@ export const AdminLayout: React.FC = () => {
 
   return (
     <div className="dash-shell">
+      {sidebarOpen && (
+        <div
+          className="drawer-backdrop"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
       <aside className={`dash-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Admin Navigation">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
           <Link to="/admin/dashboard" className="brand-mark">
@@ -156,7 +163,7 @@ export const AdminLayout: React.FC = () => {
             >
               <Menu size={18} />
             </button>
-            <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13 }}>
               <Link to="/admin/dashboard" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
                 Admin
               </Link>
@@ -165,9 +172,9 @@ export const AdminLayout: React.FC = () => {
             </nav>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <form onSubmit={handleQuickSearch} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', maxWidth: '100%' }}>
+            <form onSubmit={handleQuickSearch} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 160px', maxWidth: '100%' }}>
+              <div style={{ position: 'relative', width: '100%', maxWidth: 220 }}>
                 <input
                   type="search"
                   className="input"
@@ -175,7 +182,7 @@ export const AdminLayout: React.FC = () => {
                   aria-label="Admin quick search"
                   value={quickQuery}
                   onChange={(e) => setQuickQuery(e.target.value)}
-                  style={{ height: 34, paddingLeft: 28, width: 220, fontSize: 12 }}
+                  style={{ height: 34, minHeight: 34, paddingLeft: 28, width: '100%', fontSize: 12 }}
                 />
                 <Search
                   size={14}

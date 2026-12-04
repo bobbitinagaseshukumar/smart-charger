@@ -105,7 +105,7 @@ export const NotificationItem: React.FC<{
         flexWrap: 'wrap',
       }}
     >
-      <div style={{ display: 'flex', gap: 12, flex: 1, minWidth: 240 }}>
+      <div style={{ display: 'flex', gap: 12, flex: '1 1 220px', minWidth: 0 }}>
         {onToggleSelect && (
           <input
             type="checkbox"
@@ -130,7 +130,7 @@ export const NotificationItem: React.FC<{
         >
           {visual.icon}
         </div>
-        <div style={{ flex: 1 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong style={{ fontSize: 15 }}>{item.title}</strong>
             <span className={`badge ${visual.badgeClass}`}>{visual.label}</span>

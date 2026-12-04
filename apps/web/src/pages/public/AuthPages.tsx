@@ -12,7 +12,7 @@ import {
   evaluatePasswordPolicy,
   maskEmailAddress,
 } from '@smart-switch/shared-types';
-import { AppButton, AppInput } from '../../components';
+import { AppButton, AppInput, OtpInputGroup } from '../../components';
 import { useAuth } from '../../context/AuthContext';
 import { webServices } from '../../services/webServices';
 
@@ -106,10 +106,22 @@ const AuthBrandHeader: React.FC = () => (
   </div>
 );
 
+export function formatCountdown(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
 export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password }) => {
   const policy = evaluatePasswordPolicy(password);
   const segColor =
-    policy.score <= 2 ? '#dc2626' : policy.score === 3 ? '#d97706' : policy.score === 4 ? '#0284c7' : '#059669';
+    !policy.checks.minLength
+      ? '#dc2626'
+      : policy.score <= 2
+      ? '#d97706'
+      : policy.score <= 4
+      ? '#0284c7'
+      : '#059669';
 
   return (
     <div style={{ marginBottom: 14 }}>
@@ -131,20 +143,20 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
         ))}
       </div>
       <ul className="pw-req-list">
-        <li style={{ color: policy.checks.minLength ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.minLength ? '✓' : '○'} Minimum 12 characters
+        <li style={{ color: policy.checks.minLength ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
+          {policy.checks.minLength ? '✓' : '○'} Minimum 6 characters (longer passwords allowed)
         </li>
         <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasUppercase ? '✓' : '○'} At least one uppercase letter (A-Z)
+          {policy.checks.hasUppercase ? '✓' : '○'} Uppercase letter (recommended)
         </li>
         <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasLowercase ? '✓' : '○'} At least one lowercase letter (a-z)
+          {policy.checks.hasLowercase ? '✓' : '○'} Lowercase letter (recommended)
         </li>
         <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasNumber ? '✓' : '○'} At least one number (0-9)
+          {policy.checks.hasNumber ? '✓' : '○'} Number 0-9 (recommended)
         </li>
         <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasSpecial ? '✓' : '○'} At least one special character (!@#$...)
+          {policy.checks.hasSpecial ? '✓' : '○'} Special character (recommended)
         </li>
       </ul>
     </div>
@@ -182,7 +194,7 @@ export const LoginPage: React.FC = () => {
       return;
     }
     if (password.length < 6) {
-      setErrorMsg('Please enter your password.');
+      setErrorMsg('Password must be at least 6 characters.');
       return;
     }
 
@@ -279,17 +291,34 @@ export const LoginPage: React.FC = () => {
   );
 };
 
+type RegisterStage = 'form' | 'verify' | 'completed';
+
 export const RegisterPage: React.FC = () => {
   const { register, loginWithGoogle, isLoading } = useAuth();
   const navigate = useNavigate();
+  const [stage, setStage] = useState<RegisterStage>('form');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [challengeToken, setChallengeToken] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
+  const [otp, setOtp] = useState('');
+  const [expirySec, setExpirySec] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (stage !== 'verify') return;
+    const timer = window.setInterval(() => {
+      setExpirySec((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [stage]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -329,6 +358,72 @@ export const RegisterPage: React.FC = () => {
     setSubmitting(false);
 
     if (res.ok) {
+      if (res.data.challengeToken) {
+        setChallengeToken(res.data.challengeToken);
+        setMaskedEmail(res.data.maskedEmail || maskEmailAddress(email.trim()));
+        setExpirySec(res.data.expiresInSeconds ?? 300);
+        setResendCooldown(res.data.resendCooldownSeconds ?? 30);
+        setOtp('');
+        setSuccessMsg(res.data.message);
+        setStage('verify');
+      } else {
+        setSuccessMsg(res.data.message);
+        setStage('completed');
+      }
+    } else {
+      setErrorMsg(res.error.message);
+    }
+  };
+
+  const handleVerifyRegistrationOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || isLoading) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setErrorMsg('Please enter the 6-digit numeric verification code.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await webServices.auth.verifyRegistrationOtp({
+      email: email.trim(),
+      challengeToken,
+      otp: cleanOtp,
+    });
+    setSubmitting(false);
+
+    if (res.ok && res.data.registrationCompleted) {
+      setChallengeToken('');
+      setOtp('');
+      setPassword('');
+      setConfirmPassword('');
+      setSuccessMsg(res.data.message);
+      setStage('completed');
+    } else if (!res.ok) {
+      setErrorMsg(res.error.message);
+    }
+  };
+
+  const handleResendRegistrationOtp = async () => {
+    if (submitting || resendCooldown > 0 || !challengeToken) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
+    const res = await webServices.auth.resendRegistrationOtp({
+      email: email.trim(),
+      challengeToken,
+    });
+    setSubmitting(false);
+
+    if (res.ok) {
+      if (res.data.challengeToken) setChallengeToken(res.data.challengeToken);
+      setMaskedEmail(res.data.maskedEmail || maskEmailAddress(email.trim()));
+      setExpirySec(res.data.expiresInSeconds ?? 300);
+      setResendCooldown(res.data.resendCooldownSeconds ?? 30);
+      setOtp('');
       setSuccessMsg(res.data.message);
     } else {
       setErrorMsg(res.error.message);
@@ -343,111 +438,209 @@ export const RegisterPage: React.FC = () => {
         <AuthSidePanel />
         <div className="auth-form-panel">
           <AuthBrandHeader />
-          <h1 className="auth-title">Create your account</h1>
-          <p className="auth-subtitle">Start automating safe charging across your Smart Switch devices.</p>
 
-          <form onSubmit={handleSubmit} noValidate>
-            <AppInput
-              label="Full Name"
-              autoComplete="name"
-              placeholder="Seshu Kumar"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              required
-            />
-            <AppInput
-              label="Email Address"
-              type="email"
-              autoComplete="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <AppInput
-              label="Password"
-              type="password"
-              showPasswordToggle
-              autoComplete="new-password"
-              placeholder="Create a strong password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+          {stage === 'form' && (
+            <>
+              <h1 className="auth-title">Create your account</h1>
+              <p className="auth-subtitle">Start automating safe charging across your Smart Switch devices.</p>
 
-            {password.length > 0 && <PasswordStrengthMeter password={password} />}
+              <form onSubmit={handleSubmit} noValidate>
+                <AppInput
+                  label="Full Name"
+                  autoComplete="name"
+                  placeholder="Seshu Kumar"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                />
+                <AppInput
+                  label="Email Address"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+                <AppInput
+                  label="Password"
+                  type="password"
+                  showPasswordToggle
+                  autoComplete="new-password"
+                  placeholder="Minimum 6 characters"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
 
-            <AppInput
-              label="Confirm Password"
-              type="password"
-              showPasswordToggle
-              autoComplete="new-password"
-              placeholder="Re-enter your password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-            />
+                {password.length > 0 && <PasswordStrengthMeter password={password} />}
 
-            <label className="auth-checkbox" style={{ marginBottom: 16 }}>
-              <input
-                type="checkbox"
-                checked={acceptedTerms}
-                onChange={(e) => setAcceptedTerms(e.target.checked)}
-              />
-              <span>
-                I accept the{' '}
-                <Link to="/terms" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                  Terms &amp; Conditions
-                </Link>{' '}
-                and{' '}
-                <Link to="/privacy" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                  Privacy Policy
+                <AppInput
+                  label="Confirm Password"
+                  type="password"
+                  showPasswordToggle
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                />
+
+                <label className="auth-checkbox" style={{ marginBottom: 16 }}>
+                  <input
+                    type="checkbox"
+                    checked={acceptedTerms}
+                    onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  />
+                  <span>
+                    I accept the{' '}
+                    <Link to="/terms" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                      Terms &amp; Conditions
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/privacy" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                      Privacy Policy
+                    </Link>
+                    .
+                  </span>
+                </label>
+
+                {errorMsg && (
+                  <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
+                    {errorMsg}
+                  </div>
+                )}
+
+                <AppButton type="submit" loading={busy} disabled={busy} style={{ width: '100%' }}>
+                  Create Account
+                </AppButton>
+              </form>
+
+              <div className="auth-divider">OR</div>
+
+              <AppButton
+                type="button"
+                variant="outline"
+                loading={busy}
+                disabled={busy}
+                onClick={async () => {
+                  if (busy) return;
+                  setErrorMsg(null);
+                  const res = await loginWithGoogle();
+                  if (res.ok) navigate('/app');
+                  else setErrorMsg(res.error.message);
+                }}
+                style={{ width: '100%' }}
+              >
+                Continue with Google
+              </AppButton>
+
+              <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                Already have an account?{' '}
+                <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                  Sign in
                 </Link>
-                .
-              </span>
-            </label>
+              </p>
+            </>
+          )}
 
-            {errorMsg && (
-              <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
-                {errorMsg}
+          {stage === 'verify' && (
+            <>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--accent)', marginBottom: 8 }}>
+                <KeyRound size={18} />
+                <span style={{ fontSize: 12.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  Email Verification
+                </span>
               </div>
-            )}
-            {successMsg && (
-              <div role="status" style={{ fontSize: 13.5, color: 'var(--success)', marginBottom: 14, fontWeight: 500 }}>
-                {successMsg}
+              <h1 className="auth-title">Enter 6-Digit OTP</h1>
+              <p className="auth-subtitle">
+                Enter the 6-digit verification code sent to <strong>{maskedEmail || maskEmailAddress(email)}</strong> to complete your registration.
+              </p>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'var(--surface-muted)',
+                  fontSize: 13,
+                  marginBottom: 16,
+                }}
+              >
+                <span>Code expires in:</span>
+                <strong style={{ color: expirySec > 0 ? 'var(--text-primary)' : 'var(--danger)' }}>
+                  {expirySec > 0 ? formatCountdown(expirySec) : 'Expired'}
+                </strong>
               </div>
-            )}
 
-            <AppButton type="submit" loading={busy} disabled={busy} style={{ width: '100%' }}>
-              Create Account
-            </AppButton>
-          </form>
+              <form onSubmit={handleVerifyRegistrationOtp} noValidate>
+                <OtpInputGroup
+                  value={otp}
+                  onChange={setOtp}
+                  disabled={busy}
+                  idPrefix="reg-otp"
+                />
 
-          <div className="auth-divider">OR</div>
+                {errorMsg && (
+                  <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
+                    {errorMsg}
+                  </div>
+                )}
+                {successMsg && (
+                  <div role="status" style={{ fontSize: 13.5, color: 'var(--success)', marginBottom: 14, fontWeight: 500 }}>
+                    {successMsg}
+                  </div>
+                )}
 
-          <AppButton
-            type="button"
-            variant="outline"
-            loading={busy}
-            disabled={busy}
-            onClick={async () => {
-              if (busy) return;
-              setErrorMsg(null);
-              const res = await loginWithGoogle();
-              if (res.ok) navigate('/app');
-              else setErrorMsg(res.error.message);
-            }}
-            style={{ width: '100%' }}
-          >
-            Continue with Google
-          </AppButton>
+                <AppButton type="submit" loading={busy} disabled={busy} style={{ width: '100%' }}>
+                  Verify OTP &amp; Complete Registration
+                </AppButton>
+              </form>
 
-          <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
-            Already have an account?{' '}
-            <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 600 }}>
-              Sign in
-            </Link>
-          </p>
+              <div className="auth-row-between" style={{ marginTop: 18, marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy || resendCooldown > 0}
+                  onClick={() => void handleResendRegistrationOtp()}
+                >
+                  {resendCooldown > 0 ? `Resend OTP (${resendCooldown}s)` : 'Resend OTP'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setStage('form');
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setOtp('');
+                  }}
+                >
+                  Change Email
+                </button>
+              </div>
+            </>
+          )}
+
+          {stage === 'completed' && (
+            <div style={{ textAlign: 'center', padding: '12px 0' }}>
+              <div style={{ color: 'var(--success)', marginBottom: 12 }}>
+                <CheckCircle2 size={44} />
+              </div>
+              <h1 className="auth-title">Registration Complete</h1>
+              <p className="auth-subtitle" style={{ marginBottom: 22 }}>
+                {successMsg ?? 'Your email is verified and your SMART SWITCH account is active.'}
+              </p>
+              <AppButton style={{ width: '100%' }} onClick={() => navigate('/login')}>
+                Sign In to Your Account
+              </AppButton>
+            </div>
+          )}
         </div>
       </div>
     </section>
@@ -479,12 +672,6 @@ export const ForgotPasswordPage: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [stage]);
-
-  const formatCountdown = (sec: number) => {
-    const mins = Math.floor(sec / 60);
-    const rem = sec % 60;
-    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  };
 
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -678,17 +865,11 @@ export const ForgotPasswordPage: React.FC = () => {
               </div>
 
               <form onSubmit={handleVerifyOtp} noValidate>
-                <AppInput
-                  label="6-Digit Verification Code"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  placeholder="000000"
-                  className="otp-input"
+                <OtpInputGroup
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  required
+                  onChange={setOtp}
+                  disabled={loading}
+                  idPrefix="reset-otp"
                 />
 
                 {feedback && (

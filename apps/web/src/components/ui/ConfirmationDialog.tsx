@@ -30,7 +30,7 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({
       <p style={{ margin: '0 0 20px', fontSize: 14, color: 'var(--text-secondary)' }}>
         {message}
       </p>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
         <AppButton variant="secondary" onClick={onCancel} disabled={loading}>
           {cancelLabel}
         </AppButton>

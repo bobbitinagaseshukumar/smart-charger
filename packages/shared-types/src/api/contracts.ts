@@ -73,6 +73,40 @@ export interface RegisterRequest {
   timezone?: string;
 }
 
+export interface RegisterResponse {
+  accepted?: boolean;
+  requiresEmailVerification: boolean;
+  requiresOtp?: boolean;
+  challengeToken?: string;
+  maskedEmail?: string;
+  expiresInSeconds?: number;
+  resendCooldownSeconds?: number;
+  message: string;
+}
+
+export interface VerifyRegistrationOtpRequest {
+  email: string;
+  challengeToken: string;
+  otp: string;
+}
+
+export interface VerifyRegistrationOtpResponse {
+  verified: boolean;
+  registrationCompleted: boolean;
+  message: string;
+  user?: {
+    id: string;
+    email: string;
+    fullName: string;
+    emailVerified: boolean;
+  };
+}
+
+export interface ResendRegistrationOtpRequest {
+  email: string;
+  challengeToken: string;
+}
+
 export interface ForgotPasswordRequest {
   email: string;
 }

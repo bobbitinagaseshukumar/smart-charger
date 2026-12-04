@@ -110,7 +110,7 @@ export const HelpCenterPage: React.FC = () => {
             void loadHelp(query, selectedCategory);
           }}
         >
-          <div style={{ flex: 1, minWidth: 240 }}>
+          <div style={{ flex: '1 1 200px', minWidth: 0 }}>
             <AppInput
               label="Search Help Articles & FAQs"
               placeholder="e.g. Bluetooth, offline, OTP, safety fault, battery SoC..."

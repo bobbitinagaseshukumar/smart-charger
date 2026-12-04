@@ -211,8 +211,11 @@ export const emailLayoutService = {
         ? 'No — condition remains active until cleared or restored.'
         : null;
 
+    const isOtpEmail =
+      ctx.eventType === 'password_reset_otp' || ctx.eventType === 'registration_otp';
+
     const otpCode =
-      ctx.eventType === 'password_reset_otp' &&
+      isOtpEmail &&
       typeof ctx.metadata?.otpCode === 'string' &&
       /^\d{6}$/.test(ctx.metadata.otpCode)
         ? ctx.metadata.otpCode
@@ -221,11 +224,11 @@ export const emailLayoutService = {
     const otpHtml = otpCode
       ? `
         <div style="margin:20px 0;padding:20px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;text-align:center;">
-          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#475569;margin-bottom:8px;">Your Verification Code</div>
-          <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.28em;color:#0b192e;background:#ffffff;display:inline-block;padding:12px 22px;border-radius:8px;border:1px solid #cbd5e1;">${escapeHtml(
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#475569;margin-bottom:8px;">Your 6-Digit Verification Code</div>
+          <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.28em;color:#0b192e;background:#ffffff;display:inline-block;padding:12px 22px;border-radius:8px;border:1px solid #cbd5e1;max-width:100%;box-sizing:border-box;">${escapeHtml(
             otpCode
           )}</div>
-          <div style="margin-top:10px;font-size:13px;font-weight:600;color:#b45309;">This code expires in 5 minutes.</div>
+          <div style="margin-top:10px;font-size:13px;font-weight:600;color:#b45309;">Enter this code on the SMART SWITCH website. Expires in 5 minutes.</div>
           <div style="margin-top:6px;font-size:12px;color:#64748b;">Smart Switch Security Team</div>
         </div>`
       : '';
@@ -334,7 +337,10 @@ export const emailLayoutService = {
                 )}</div>
               </div>
 
-              <!-- CTA Button -->
+              ${
+                isOtpEmail
+                  ? ''
+                  : `<!-- CTA Button -->
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 8px 0;">
                 <tr>
                   <td align="center" bgcolor="${palette.ctaBg}" style="border-radius:8px;">
@@ -345,7 +351,8 @@ export const emailLayoutService = {
                     )}</a>
                   </td>
                 </tr>
-              </table>
+              </table>`
+              }
             </td>
           </tr>
 
@@ -394,8 +401,7 @@ export const emailLayoutService = {
       ...(resolvedAutoMsg ? [`Auto-Resolution: ${resolvedAutoMsg}`] : []),
       '',
       `Recommended Action: ${spec.recommendedAction}`,
-      '',
-      `${spec.ctaLabel}: ${ctaUrl}`,
+      ...(isOtpEmail ? [] : ['', `${spec.ctaLabel}: ${ctaUrl}`]),
       '',
       `Support: ${supportEmail}`,
       `Manage Email Preferences: ${prefsUrl}`,

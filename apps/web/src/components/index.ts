@@ -6,6 +6,7 @@ export * from './ui/AppModal';
 export * from './ui/ConfirmationDialog';
 export * from './ui/EmptyState';
 export * from './ui/ErrorState';
+export * from './ui/OtpInputGroup';
 export * from './domain/DeviceStatusBadge';
 export * from './domain/ConnectionIndicator';
 export * from './domain/DeviceCard';
