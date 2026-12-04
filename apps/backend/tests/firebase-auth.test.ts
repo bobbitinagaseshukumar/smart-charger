@@ -166,7 +166,10 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
     resetEnvCacheForTests();
     process.env.FIREBASE_PROJECT_ID = 'example-firebase-project';
     process.env.BREVO_API_KEY = 'test-brevo-key';
+    process.env.BREVO_SENDER_EMAIL = 'security@smartswitch.example.com';
+    process.env.BREVO_SENDER_NAME = 'SMART SWITCH';
     process.env.DEVICE_COMMAND_HMAC_SECRET = 'test-firebase-hmac-secret-123456';
+    process.env.LOGIN_OTP_REQUIRED = 'true';
     clearFirebaseCertCacheForTests();
     vi.stubGlobal(
       'fetch',
@@ -196,7 +199,10 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
   afterEach(() => {
     delete process.env.FIREBASE_PROJECT_ID;
     delete process.env.BREVO_API_KEY;
+    delete process.env.BREVO_SENDER_EMAIL;
+    delete process.env.BREVO_SENDER_NAME;
     delete process.env.DEVICE_COMMAND_HMAC_SECRET;
+    delete process.env.LOGIN_OTP_REQUIRED;
     resetEnvCacheForTests();
   });
 
