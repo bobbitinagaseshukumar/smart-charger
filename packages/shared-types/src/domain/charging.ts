@@ -355,7 +355,7 @@ export interface PasswordStrengthResult {
 
 export function evaluatePasswordPolicy(password: string): PasswordStrengthResult {
   const checks: PasswordPolicyChecks = {
-    minLength: password.length >= 12,
+    minLength: password.length >= 6,
     hasUppercase: /[A-Z]/.test(password),
     hasLowercase: /[a-z]/.test(password),
     hasNumber: /[0-9]/.test(password),
@@ -363,15 +363,11 @@ export function evaluatePasswordPolicy(password: string): PasswordStrengthResult
   };
 
   const errors: string[] = [];
-  if (!checks.minLength) errors.push('Minimum 12 characters');
-  if (!checks.hasUppercase) errors.push('At least one uppercase letter');
-  if (!checks.hasLowercase) errors.push('At least one lowercase letter');
-  if (!checks.hasNumber) errors.push('At least one number');
-  if (!checks.hasSpecial) errors.push('At least one special character');
+  if (!checks.minLength) errors.push('Minimum 6 characters');
 
   const score = Object.values(checks).filter(Boolean).length;
   const label: PasswordStrengthResult['label'] =
-    score <= 1 ? 'Weak' : score <= 3 ? 'Fair' : score === 4 ? 'Good' : 'Strong';
+    !checks.minLength ? 'Weak' : score <= 2 ? 'Fair' : score <= 4 ? 'Good' : 'Strong';
 
   return {
     valid: errors.length === 0,

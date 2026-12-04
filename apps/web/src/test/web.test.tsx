@@ -809,7 +809,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByText('emergency_off_enabled')).toBeInTheDocument();
   });
 
-  it('enforces 12-char strong password policy, verifies registration OTP, and redirects directly to SMART SWITCH Home without a second login', async () => {
+  it('shows strong password requirements while typing with 6-char minimum, shows wrong email errors, verifies registration OTP, and redirects directly to SMART SWITCH Home', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -892,18 +892,22 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
     renderAt('/register');
     fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Seshu Kumar' } });
-    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'seshu@example.com' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc123' } });
-    expect(screen.getByText(/Minimum 12 characters/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'wrong-email' } });
+    fireEvent.blur(screen.getByLabelText('Email Address'));
+    expect(screen.getByText(/Entered email address is wrong or invalid/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc123' } });
+    fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'seshu@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc12' } });
+    expect(screen.getByText(/Minimum 6 characters/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc12' } });
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/Minimum 12 characters/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Minimum 6 characters/i);
 
-    // Accept strong 12+ character password matching all requirements
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Smart@Switch2026' } });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'Smart@Switch2026' } });
+    // Accept 6-character password directly
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc123' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc123' } });
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
 
     expect(await screen.findByRole('heading', { name: /Enter 6-Digit OTP/i })).toBeInTheDocument();

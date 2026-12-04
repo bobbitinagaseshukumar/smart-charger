@@ -5,7 +5,7 @@ import {
 } from '../config/supabase.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
-import { decodeJwtSessionId, recordUserAuthSession } from '../utils/clientSessionMeta.js';
+import { recordUserAuthSession } from '../utils/clientSessionMeta.js';
 import { timingSafeCompareHex } from '../utils/commandId.js';
 import { maskEmailAddress } from '../utils/passwordPolicy.js';
 import {
@@ -429,8 +429,34 @@ export const registrationOtpService = {
       throw new ApiError(500, 'REGISTRATION_FAILED', 'Unable to activate verified account.');
     }
 
-    try {
-      await admin.from('profiles').upsert(
+    // Immediately establish authenticated Supabase session in parallel with profile sync & challenge completion
+    let accessToken: string | undefined;
+    let refreshToken: string | undefined;
+    let expiresAt: number | undefined;
+    let createdAt = nowIso;
+
+    const signInPromise = (async () => {
+      try {
+        const authClient = createUserScopedSupabaseClient('');
+        if (typeof authClient.auth?.signInWithPassword === 'function') {
+          const { data: signedIn } = await authClient.auth.signInWithPassword({
+            email: normalizedEmail,
+            password: plainPassword,
+          });
+          if (signedIn?.session?.access_token && signedIn?.session?.refresh_token) {
+            accessToken = signedIn.session.access_token;
+            refreshToken = signedIn.session.refresh_token;
+            expiresAt = signedIn.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600;
+            createdAt = signedIn.user?.created_at ?? nowIso;
+          }
+        }
+      } catch {
+        // Session tokens omitted cleanly if auth client unavailable
+      }
+    })();
+
+    const profileUpsertPromise = Promise.resolve(
+      admin.from('profiles').upsert(
         {
           id: createdUserId,
           email: normalizedEmail,
@@ -440,33 +466,31 @@ export const registrationOtpService = {
           updated_at: nowIso,
         },
         { onConflict: 'id' }
-      );
-    } catch {
-      // Trigger or profile row already synced
-    }
+      )
+    ).catch(() => {});
 
-    await admin
-      .from('registration_otp_challenges')
-      .update({
-        status: 'completed',
-        consumed_at: nowIso,
-        created_user_id: createdUserId,
-        encrypted_password_payload: null,
-      })
-      .eq('id', claimed.id);
+    const completeChallengePromise = Promise.resolve(
+      admin
+        .from('registration_otp_challenges')
+        .update({
+          status: 'completed',
+          consumed_at: nowIso,
+          created_user_id: createdUserId,
+          encrypted_password_payload: null,
+        })
+        .eq('id', claimed.id)
+    ).catch(() => {});
 
-    try {
-      await admin.from('security_audit_logs').insert({
+    void Promise.resolve(
+      admin.from('security_audit_logs').insert({
         user_id: createdUserId,
         action: 'REGISTRATION_OTP_VERIFIED',
         resource_type: 'auth_user',
         resource_id: createdUserId,
         result: 'success',
         metadata: { verificationMethod: 'brevo_numeric_otp' },
-      });
-    } catch {
-      // Non-blocking audit log insert
-    }
+      })
+    ).catch(() => {});
 
     void emailChannel
       .sendDirectTransactional({
@@ -483,47 +507,17 @@ export const registrationOtpService = {
       })
       .catch(() => undefined);
 
-    // Immediately establish authenticated Supabase session so the user enters the dashboard without a second login
-    let accessToken: string | undefined;
-    let refreshToken: string | undefined;
-    let expiresAt: number | undefined;
-    let createdAt = nowIso;
+    await Promise.all([signInPromise, profileUpsertPromise, completeChallengePromise]);
 
-    try {
-      const authClient = createUserScopedSupabaseClient('');
-      if (typeof authClient.auth?.signInWithPassword === 'function') {
-        const { data: signedIn } = await authClient.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: plainPassword,
-        });
-        if (signedIn?.session?.access_token && signedIn?.session?.refresh_token) {
-          accessToken = signedIn.session.access_token;
-          refreshToken = signedIn.session.refresh_token;
-          expiresAt = signedIn.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600;
-          createdAt = signedIn.user?.created_at ?? nowIso;
-
-          await recordUserAuthSession({
-            userId: createdUserId,
-            accessToken,
-            loginMethod: 'password',
-            userAgent: input.userAgent,
-            approximateLocation: input.approximateLocation,
-          });
-
-          const sid = decodeJwtSessionId(accessToken);
-          if (sid) {
-            void Promise.resolve(
-              admin
-                .from('user_auth_sessions')
-                .update({ otp_verified: true, otp_verified_at: nowIso })
-                .eq('user_id', createdUserId)
-                .eq('auth_session_id', sid)
-            ).catch(() => {});
-          }
-        }
-      }
-    } catch {
-      // Session tokens omitted cleanly if auth client unavailable
+    if (accessToken) {
+      await recordUserAuthSession({
+        userId: createdUserId,
+        accessToken,
+        loginMethod: 'password',
+        userAgent: input.userAgent,
+        approximateLocation: input.approximateLocation,
+        otpVerified: true,
+      });
     }
 
     return {

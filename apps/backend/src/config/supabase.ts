@@ -15,6 +15,11 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+let cachedAdminKey = '';
+let cachedAdminClient: SupabaseClient | null = null;
+let cachedAnonKey = '';
+let cachedAnonClient: SupabaseClient | null = null;
+
 /**
  * Trusted server-only Supabase client (bypasses RLS strictly for pairing,
  * device gateway ingestion, and admin user deletion workflows).
@@ -30,12 +35,18 @@ export function createSupabaseAdminClient(): SupabaseClient {
       'Supabase server configuration is incomplete.'
     );
   }
-  return createClient(baseUrl, env.SUPABASE_SERVICE_ROLE_KEY, {
+  const cacheKey = `${baseUrl}|${env.SUPABASE_SERVICE_ROLE_KEY}`;
+  if (cachedAdminClient && cachedAdminKey === cacheKey) {
+    return cachedAdminClient;
+  }
+  cachedAdminKey = cacheKey;
+  cachedAdminClient = createClient(baseUrl, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
     },
   });
+  return cachedAdminClient;
 }
 
 /**
@@ -52,16 +63,26 @@ export function createUserScopedSupabaseClient(userAccessToken: string): Supabas
       'Supabase authentication configuration is incomplete.'
     );
   }
+  if (!userAccessToken) {
+    const cacheKey = `${baseUrl}|${env.SUPABASE_ANON_KEY}`;
+    if (cachedAnonClient && cachedAnonKey === cacheKey) {
+      return cachedAnonClient;
+    }
+    cachedAnonKey = cacheKey;
+    cachedAnonClient = createClient(baseUrl, env.SUPABASE_ANON_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+    return cachedAnonClient;
+  }
   return createClient(baseUrl, env.SUPABASE_ANON_KEY, {
-    ...(userAccessToken
-      ? {
-          global: {
-            headers: {
-              Authorization: `Bearer ${userAccessToken}`,
-            },
-          },
-        }
-      : {}),
+    global: {
+      headers: {
+        Authorization: `Bearer ${userAccessToken}`,
+      },
+    },
     auth: {
       persistSession: false,
       autoRefreshToken: false,

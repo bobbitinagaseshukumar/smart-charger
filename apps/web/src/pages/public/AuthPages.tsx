@@ -15,6 +15,22 @@ import {
 import { AppButton, AppInput, OtpInputGroup } from '../../components';
 import { useAuth } from '../../context/AuthContext';
 import { warmBackendServer, webServices } from '../../services/webServices';
+import { warmFirebaseAuth } from '../../services/firebaseAuth';
+
+function validateEnteredEmail(
+  rawEmail: string,
+  requireNonEmpty = false,
+  emptyMessage = 'Please enter a valid email address.'
+): string | undefined {
+  const trimmed = rawEmail.trim();
+  if (!trimmed) {
+    return requireNonEmpty ? emptyMessage : undefined;
+  }
+  if (/\s/.test(rawEmail) || trimmed.includes('..') || !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(trimmed)) {
+    return 'Entered email address is wrong or invalid. Enter a valid email (example: name@gmail.com).';
+  }
+  return undefined;
+}
 
 const AuthSidePanel: React.FC = () => {
   useEffect(() => {
@@ -149,19 +165,19 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
       </div>
       <ul className="pw-req-list">
         <li style={{ color: policy.checks.minLength ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.minLength ? '✓' : '○'} Minimum 12 characters
+          {policy.checks.minLength ? '✓' : '○'} Minimum 6 characters (6 characters is enough)
         </li>
-        <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.hasUppercase ? '✓' : '○'} At least one uppercase letter (A–Z)
+        <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)' }}>
+          {policy.checks.hasUppercase ? '✓' : '○'} Uppercase letter A–Z (recommended)
         </li>
-        <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.hasLowercase ? '✓' : '○'} At least one lowercase letter (a–z)
+        <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)' }}>
+          {policy.checks.hasLowercase ? '✓' : '○'} Lowercase letter a–z (recommended)
         </li>
-        <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.hasNumber ? '✓' : '○'} At least one number (0–9)
+        <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)' }}>
+          {policy.checks.hasNumber ? '✓' : '○'} Number 0–9 (recommended)
         </li>
-        <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.hasSpecial ? '✓' : '○'} At least one special character (!@#$...)
+        <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)' }}>
+          {policy.checks.hasSpecial ? '✓' : '○'} Special character !@#$... (recommended)
         </li>
       </ul>
     </div>
@@ -180,6 +196,8 @@ export const LoginPage: React.FC = () => {
   } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
+  const [emailApiError, setEmailApiError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [otp, setOtp] = useState('');
@@ -188,6 +206,14 @@ export const LoginPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    warmFirebaseAuth();
+  }, []);
+
+  const liveEmailError =
+    emailApiError ??
+    (emailTouched || /\s/.test(email) ? validateEnteredEmail(email, emailTouched) : undefined);
 
   useEffect(() => {
     if (!pendingLoginChallenge) return;
@@ -226,10 +252,13 @@ export const LoginPage: React.FC = () => {
     if (submitting || isLoading) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    setEmailTouched(true);
+    setEmailApiError(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setErrorMsg('Please enter a valid email address.');
+    const emailValidationErr = validateEnteredEmail(email, true);
+    if (emailValidationErr) {
+      setErrorMsg(emailValidationErr);
       return;
     }
     if (!password) {
@@ -246,6 +275,13 @@ export const LoginPage: React.FC = () => {
         navigate('/app', { replace: true });
       }
     } else {
+      if (
+        res.error.message.toLowerCase().includes('email address you entered') ||
+        res.error.message.toLowerCase().includes('not registered') ||
+        res.error.message.toLowerCase().includes('valid email')
+      ) {
+        setEmailApiError(res.error.message);
+      }
       setErrorMsg(res.error.message);
     }
   };
@@ -323,7 +359,12 @@ export const LoginPage: React.FC = () => {
                   autoComplete="email"
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  error={liveEmailError}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setEmailApiError(null);
+                  }}
+                  onBlur={() => setEmailTouched(true)}
                   required
                 />
                 <AppInput
@@ -351,7 +392,7 @@ export const LoginPage: React.FC = () => {
                   </Link>
                 </div>
 
-                {errorMsg && (
+                {errorMsg && errorMsg !== liveEmailError && (
                   <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
                     {errorMsg}
                   </div>
@@ -489,7 +530,10 @@ export const RegisterPage: React.FC = () => {
   const [stage, setStage] = useState<RegisterStage>('form');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
+  const [emailApiError, setEmailApiError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  const [passwordFocused, setPasswordFocused] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [challengeToken, setChallengeToken] = useState('');
@@ -500,6 +544,14 @@ export const RegisterPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    warmFirebaseAuth();
+  }, []);
+
+  const liveEmailError =
+    emailApiError ??
+    (emailTouched || /\s/.test(email) ? validateEnteredEmail(email, emailTouched) : undefined);
 
   useEffect(() => {
     if (stage !== 'verify') return;
@@ -515,13 +567,16 @@ export const RegisterPage: React.FC = () => {
     if (submitting || isLoading) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    setEmailTouched(true);
+    setEmailApiError(null);
 
     if (fullName.trim().length < 2) {
       setErrorMsg('Please enter your full name.');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setErrorMsg('Please enter a valid email address.');
+    const emailValidationErr = validateEnteredEmail(email, true);
+    if (emailValidationErr) {
+      setErrorMsg(emailValidationErr);
       return;
     }
     const policy = evaluatePasswordPolicy(password);
@@ -561,6 +616,13 @@ export const RegisterPage: React.FC = () => {
         setStage('completed');
       }
     } else {
+      if (
+        res.error.code === 'ALREADY_REGISTERED' ||
+        res.error.code === 'CONFLICT' ||
+        res.error.message.toLowerCase().includes('email')
+      ) {
+        setEmailApiError(res.error.message);
+      }
       setErrorMsg(res.error.message);
     }
   };
@@ -668,7 +730,12 @@ export const RegisterPage: React.FC = () => {
                   autoComplete="email"
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  error={liveEmailError}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setEmailApiError(null);
+                  }}
+                  onBlur={() => setEmailTouched(true)}
                   required
                 />
                 <AppInput
@@ -676,13 +743,16 @@ export const RegisterPage: React.FC = () => {
                   type="password"
                   showPasswordToggle
                   autoComplete="new-password"
-                  placeholder="Min 12 chars (A-Z, a-z, 0-9, symbol)"
+                  placeholder="Minimum 6 characters"
                   value={password}
+                  onFocus={() => setPasswordFocused(true)}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
 
-                <PasswordStrengthMeter password={password} />
+                {(passwordFocused || password.length > 0) && (
+                  <PasswordStrengthMeter password={password} />
+                )}
 
                 <AppInput
                   label="Confirm Password"
@@ -720,7 +790,7 @@ export const RegisterPage: React.FC = () => {
                   </span>
                 </label>
 
-                {errorMsg && (
+                {errorMsg && errorMsg !== liveEmailError && (
                   <div role="alert" className="field-error" style={{ marginBottom: 14 }}>
                     {errorMsg}
                   </div>
@@ -875,16 +945,27 @@ export const ForgotPasswordPage: React.FC = () => {
   const navigate = useNavigate();
   const [stage, setStage] = useState<RecoveryStage>('request');
   const [email, setEmail] = useState('');
+  const [emailTouched, setEmailTouched] = useState(false);
   const [maskedEmail, setMaskedEmail] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [otp, setOtp] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [newPasswordFocused, setNewPasswordFocused] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [expirySec, setExpirySec] = useState(0);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  useEffect(() => {
+    warmBackendServer();
+  }, []);
+
+  const liveEmailError =
+    emailTouched || /\s/.test(email)
+      ? validateEnteredEmail(email, emailTouched, 'Please enter a valid registered email address.')
+      : undefined;
 
   useEffect(() => {
     if (stage !== 'verify') return;
@@ -899,10 +980,16 @@ export const ForgotPasswordPage: React.FC = () => {
     e.preventDefault();
     if (loading) return;
     setFeedback(null);
+    setEmailTouched(true);
 
     const trimmed = email.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setFeedback({ type: 'error', text: 'Please enter a valid registered email address.' });
+    const emailValidationErr = validateEnteredEmail(
+      email,
+      true,
+      'Please enter a valid registered email address.'
+    );
+    if (emailValidationErr) {
+      setFeedback({ type: 'error', text: emailValidationErr });
       return;
     }
 
@@ -1033,10 +1120,12 @@ export const ForgotPasswordPage: React.FC = () => {
                   autoComplete="email"
                   placeholder="name@example.com"
                   value={email}
+                  error={liveEmailError}
                   onChange={(e) => setEmail(e.target.value)}
+                  onBlur={() => setEmailTouched(true)}
                   required
                 />
-                {feedback && (
+                {feedback && feedback.text !== liveEmailError && (
                   <p
                     role={feedback.type === 'error' ? 'alert' : 'status'}
                     style={{
@@ -1161,13 +1250,16 @@ export const ForgotPasswordPage: React.FC = () => {
                   type="password"
                   showPasswordToggle
                   autoComplete="new-password"
-                  placeholder="Enter new password"
+                  placeholder="Minimum 6 characters"
                   value={newPassword}
+                  onFocus={() => setNewPasswordFocused(true)}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required
                 />
 
-                <PasswordStrengthMeter password={newPassword} />
+                {(newPasswordFocused || newPassword.length > 0) && (
+                  <PasswordStrengthMeter password={newPassword} />
+                )}
 
                 <AppInput
                   label="Confirm New Password"

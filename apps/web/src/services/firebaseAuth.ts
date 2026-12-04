@@ -23,6 +23,15 @@ export function isFirebaseConfigured(): boolean {
   return Boolean(firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId && firebaseConfig.appId);
 }
 
+export function warmFirebaseAuth(): void {
+  if (!isFirebaseConfigured() || typeof window === 'undefined') return;
+  try {
+    getAuth(getOrInitFirebaseApp());
+  } catch {
+    // Non-blocking warmup
+  }
+}
+
 let analyticsInitialized = false;
 
 function getOrInitFirebaseApp(): FirebaseApp {

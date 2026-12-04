@@ -14,6 +14,7 @@ import type {
 import {
   registerUnauthorizedHandler,
   setWebAccessToken,
+  warmBackendServer,
   webServices,
 } from '../services/webServices';
 import {
@@ -120,6 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
+    warmBackendServer();
     registerUnauthorizedHandler(handleForceLogout);
 
     let cancelled = false;

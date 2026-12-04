@@ -25,7 +25,7 @@ export function getPostgresPool(): Pool | null {
     connectionString: env.DATABASE_URL,
     max: 10,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 3_000,
     ssl: isLocalhost
       ? false
       : {

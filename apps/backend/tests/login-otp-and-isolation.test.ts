@@ -415,6 +415,15 @@ describe('Mandatory Login OTP, Multi-User Data Isolation, Selected Deletion & Ac
 
   it('enforces mandatory Brevo numeric OTP on every login when LOGIN_OTP_REQUIRED=true, rejects wrong/reused/unverified sessions, and blocks unverified JWT dashboard access', async () => {
     mockState.loginOtpRequired = 'true';
+
+    // Wrong / unregistered email explicitly reports EMAIL_NOT_FOUND
+    const unknownEmailRes = await request(app)
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', nextIp())
+      .send({ email: 'wrong.email@example.com', password: 'userA123' });
+    expect(unknownEmailRes.status).toBe(401);
+    expect(unknownEmailRes.body.code).toBe('EMAIL_NOT_FOUND');
+
     const loginRes = await request(app)
       .post('/api/auth/login')
       .set('X-Forwarded-For', nextIp())

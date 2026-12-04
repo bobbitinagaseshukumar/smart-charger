@@ -80,6 +80,7 @@ export const brevoEmailService = {
     try {
       const response = await fetch(BREVO_SEND_EMAIL_URL, {
         method: 'POST',
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(8000) : undefined,
         headers: {
           'api-key': apiKey,
           'Content-Type': 'application/json',

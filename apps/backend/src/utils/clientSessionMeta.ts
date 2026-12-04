@@ -89,6 +89,8 @@ export async function recordUserAuthSession(input: {
   loginMethod: 'password' | 'google' | 'refresh' | 'api';
   userAgent?: string | null;
   approximateLocation?: string | null;
+  otpVerified?: boolean;
+  otpChallengeId?: string | null;
 }): Promise<void> {
   try {
     const admin = createSupabaseAdminClient();
@@ -96,42 +98,59 @@ export async function recordUserAuthSession(input: {
     const parsed = parseUserAgentSummary(input.userAgent);
     const nowIso = new Date().toISOString();
 
-    await admin
-      .from('profiles')
-      .update({ last_login_at: nowIso })
-      .eq('id', input.userId);
+    const ops: Array<Promise<unknown>> = [
+      Promise.resolve(
+        admin
+          .from('profiles')
+          .update({ last_login_at: nowIso })
+          .eq('id', input.userId)
+      ),
+    ];
 
     if (sessionId) {
-      await admin.from('user_auth_sessions').upsert(
-        {
-          user_id: input.userId,
-          auth_session_id: sessionId,
-          device_type: parsed.deviceType,
-          browser_or_platform: parsed.browserOrPlatform,
-          login_method: input.loginMethod,
-          approximate_location: input.approximateLocation ?? null,
-          user_agent: input.userAgent ? input.userAgent.slice(0, 240) : null,
-          last_active_at: nowIso,
-          revoked_at: null,
-        },
-        { onConflict: 'user_id,auth_session_id' }
+      ops.push(
+        Promise.resolve(
+          admin.from('user_auth_sessions').upsert(
+            {
+              user_id: input.userId,
+              auth_session_id: sessionId,
+              device_type: parsed.deviceType,
+              browser_or_platform: parsed.browserOrPlatform,
+              login_method: input.loginMethod,
+              approximate_location: input.approximateLocation ?? null,
+              user_agent: input.userAgent ? input.userAgent.slice(0, 240) : null,
+              last_active_at: nowIso,
+              revoked_at: null,
+              ...(input.otpVerified !== undefined ? { otp_verified: input.otpVerified } : {}),
+              ...(input.otpVerified ? { otp_verified_at: nowIso } : {}),
+              ...(input.otpChallengeId ? { otp_challenge_id: input.otpChallengeId } : {}),
+            },
+            { onConflict: 'user_id,auth_session_id' }
+          )
+        )
       );
     }
 
     if (input.loginMethod === 'password' || input.loginMethod === 'google') {
-      await admin.from('security_audit_logs').insert({
-        user_id: input.userId,
-        action: 'LOGIN_SUCCEEDED',
-        resource_type: 'auth_session',
-        resource_id: sessionId ?? input.userId,
-        result: 'success',
-        metadata: {
-          loginMethod: input.loginMethod,
-          deviceType: parsed.deviceType,
-          browserOrPlatform: parsed.browserOrPlatform,
-        },
-      });
+      ops.push(
+        Promise.resolve(
+          admin.from('security_audit_logs').insert({
+            user_id: input.userId,
+            action: 'LOGIN_SUCCEEDED',
+            resource_type: 'auth_session',
+            resource_id: sessionId ?? input.userId,
+            result: 'success',
+            metadata: {
+              loginMethod: input.loginMethod,
+              deviceType: parsed.deviceType,
+              browserOrPlatform: parsed.browserOrPlatform,
+            },
+          })
+        )
+      );
     }
+
+    await Promise.all(ops);
   } catch {
     // Non-blocking audit/session tracking on minimal mocked test contexts
   }

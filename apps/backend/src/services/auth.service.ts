@@ -23,13 +23,49 @@ export const authService = {
     }
     const normalizedEmail = input.email.trim().toLowerCase();
     const client = createUserScopedSupabaseClient('');
-    const { data, error } = await client.auth.signInWithPassword({
-      email: normalizedEmail,
-      password: input.password,
-    });
+    const admin = createSupabaseAdminClient();
+
+    const [{ data, error }, profResult] = await Promise.all([
+      client.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: input.password,
+      }),
+      Promise.resolve(
+        admin
+          .from('profiles')
+          .select('id, account_status, full_name, timezone')
+          .eq('email', normalizedEmail)
+          .maybeSingle()
+      ).catch(() => ({ data: null })),
+    ]);
+
+    const prof = (profResult as { data?: { id?: string; account_status?: string; full_name?: string; timezone?: string } | null })?.data ?? null;
 
     if (error || !data.session || !data.user) {
-      throw new ApiError(401, 'UNAUTHORIZED', error?.message ?? 'Invalid email or password.');
+      if (!prof) {
+        const existingAuth = await findAuthUserByEmail(normalizedEmail);
+        if (!existingAuth) {
+          throw new ApiError(
+            401,
+            'EMAIL_NOT_FOUND',
+            'The email address you entered is wrong or not registered. Please check your email or create an account.'
+          );
+        }
+        if (!existingAuth.email_confirmed_at) {
+          throw new ApiError(
+            403,
+            'EMAIL_NOT_VERIFIED',
+            'Please complete your 6-digit email OTP verification before signing in.'
+          );
+        }
+      }
+      throw new ApiError(
+        401,
+        'UNAUTHORIZED',
+        error?.message && error.message !== 'Invalid login credentials'
+          ? error.message
+          : 'Incorrect password for this email address. Please try again.'
+      );
     }
 
     if (!data.user.email_confirmed_at) {
@@ -40,32 +76,18 @@ export const authService = {
       );
     }
 
-    let profileName: string | null = null;
-    let profileTimezone: string | null = null;
-    try {
-      const admin = createSupabaseAdminClient();
-      const { data: prof } = await admin
-        .from('profiles')
-        .select('account_status, full_name, timezone')
-        .eq('id', data.user.id)
-        .maybeSingle();
-      if (prof?.account_status === 'suspended') {
-        throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
-      }
-      if (prof?.account_status === 'deleted') {
-        throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
-      }
-      profileName = (prof?.full_name as string | null) ?? null;
-      profileTimezone = (prof?.timezone as string | null) ?? null;
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
+    if (prof?.account_status === 'suspended') {
+      throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
+    }
+    if (prof?.account_status === 'deleted') {
+      throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
     }
 
     const fullName =
-      profileName ||
+      prof?.full_name ||
       String(data.user.user_metadata?.full_name ?? data.user.email ?? 'SMART SWITCH User');
     const timezone =
-      profileTimezone || String(data.user.user_metadata?.timezone ?? 'UTC');
+      prof?.timezone || String(data.user.user_metadata?.timezone ?? 'UTC');
 
     return {
       accessToken: data.session.access_token,
@@ -100,25 +122,14 @@ export const authService = {
       });
     }
 
-    const nowIso = new Date().toISOString();
     await recordUserAuthSession({
       userId: verifiedSession.user.id,
       accessToken: verifiedSession.accessToken,
       loginMethod: 'password',
       userAgent: clientMeta?.userAgent,
       approximateLocation: clientMeta?.approximateLocation,
+      otpVerified: true,
     });
-    const sid = decodeJwtSessionId(verifiedSession.accessToken);
-    if (sid) {
-      const admin = createSupabaseAdminClient();
-      void Promise.resolve(
-        admin
-          .from('user_auth_sessions')
-          .update({ otp_verified: true, otp_verified_at: nowIso })
-          .eq('user_id', verifiedSession.user.id)
-          .eq('auth_session_id', sid)
-      ).catch(() => {});
-    }
 
     return {
       ...verifiedSession,
@@ -216,12 +227,19 @@ export const authService = {
       throw new ApiError(401, 'GOOGLE_SESSION_FAILED', 'Unable to verify Google login session.');
     }
 
-    // Double-check profile status by verified UUID (for accounts created previously with a different case/provider)
-    const { data: profileById } = await admin
-      .from('profiles')
-      .select('full_name, timezone, account_status')
-      .eq('id', verified.user.id)
-      .maybeSingle();
+    // Double-check profile status by verified UUID only if not already matched by email lookup
+    const profileById =
+      existingProfile && existingProfile.id === verified.user.id
+        ? existingProfile
+        : isNewGoogleAccount
+        ? null
+        : (
+            await admin
+              .from('profiles')
+              .select('full_name, timezone, account_status')
+              .eq('id', verified.user.id)
+              .maybeSingle()
+          ).data;
 
     if (profileById?.account_status === 'suspended') {
       throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
@@ -291,17 +309,8 @@ export const authService = {
       loginMethod: 'google',
       userAgent: clientMeta?.userAgent,
       approximateLocation: clientMeta?.approximateLocation,
+      otpVerified: true,
     });
-    const sid = decodeJwtSessionId(sessionPayload.accessToken);
-    if (sid) {
-      void Promise.resolve(
-        admin
-          .from('user_auth_sessions')
-          .update({ otp_verified: true, otp_verified_at: nowIso })
-          .eq('user_id', verified.user.id)
-          .eq('auth_session_id', sid)
-      ).catch(() => {});
-    }
     try {
       await Promise.resolve(
         admin.from('security_audit_logs').insert({

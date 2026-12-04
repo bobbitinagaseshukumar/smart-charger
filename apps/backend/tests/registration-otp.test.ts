@@ -294,26 +294,28 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     );
   });
 
-  it('enforces 12-character strong password policy across all character classes', () => {
-    expect(evaluatePasswordPolicy('abc123').valid).toBe(false);
-    expect(evaluatePasswordPolicy('nouppercase12!').valid).toBe(false);
-    expect(evaluatePasswordPolicy('NOLOWERCASE12!').valid).toBe(false);
-    expect(evaluatePasswordPolicy('NoNumbersHere!').valid).toBe(false);
-    expect(evaluatePasswordPolicy('NoSpecialChar123').valid).toBe(false);
+  it('enforces 6-character minimum password policy while scoring stronger passwords', () => {
+    expect(evaluatePasswordPolicy('abc12').valid).toBe(false);
+    expect(evaluatePasswordPolicy('abc123').valid).toBe(true);
+    expect(evaluatePasswordPolicy('nouppercase12!').valid).toBe(true);
+    expect(evaluatePasswordPolicy('NOLOWERCASE12!').valid).toBe(true);
+    expect(evaluatePasswordPolicy('NoNumbersHere!').valid).toBe(true);
+    expect(evaluatePasswordPolicy('NoSpecialChar123').valid).toBe(true);
     expect(evaluatePasswordPolicy('Smart@Switch2026').valid).toBe(true);
+    expect(evaluatePasswordPolicy('Smart@Switch2026').label).toBe('Strong');
     expect(evaluatePasswordPolicy('VeryLongPasswordExample2026!').valid).toBe(true);
   });
 
   it('completes Brevo numeric OTP registration, automatically establishes authenticated session without a second login, and enforces OTP security rules', async () => {
-    // Rejects weak password
+    // Rejects weak password (<6 characters)
     const shortPw = await post('/api/auth/register', {
       fullName: 'Seshu Kumar',
       email: 'new.user@example.com',
-      password: 'weak123',
+      password: '12345',
     });
     expect(shortPw.status).toBe(400);
 
-    // Accepts strong 12+ character password and sends numeric OTP via Brevo (never calls auth.signUp)
+    // Accepts 6+ character password and sends numeric OTP via Brevo (never calls auth.signUp)
     const regRes = await post('/api/auth/register', {
       fullName: 'Seshu Kumar',
       email: 'new.user@example.com',

@@ -395,23 +395,9 @@ export const loginOtpService = {
       loginMethod,
       userAgent: input.userAgent,
       approximateLocation: input.approximateLocation,
+      otpVerified: true,
+      otpChallengeId: String(consumed.id),
     });
-
-    // Stamp OTP verification metadata on user_auth_sessions (safe best-effort on older schemas)
-    const sid = decodeJwtSessionId(sealed.accessToken);
-    if (sid) {
-      void Promise.resolve(
-        admin
-          .from('user_auth_sessions')
-          .update({
-            otp_verified: true,
-            otp_verified_at: nowIso,
-            otp_challenge_id: consumed.id,
-          })
-          .eq('user_id', userId)
-          .eq('auth_session_id', sid)
-      ).catch(() => {});
-    }
 
     void notificationDispatcherService
       .dispatch({
