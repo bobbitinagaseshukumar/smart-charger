@@ -36,11 +36,13 @@ export const passwordResetService = {
     const challengeTokenHash = hashToken(challengeToken);
     const expiresAtIso = new Date(Date.now() + OTP_EXPIRY_SECONDS * 1000).toISOString();
 
-    // Opportunistic cleanup of stale expired challenges older than 24h
-    await admin
-      .from('password_reset_challenges')
-      .delete()
-      .lt('expires_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+    // Background garbage-collection of stale expired challenges older than 24h
+    void Promise.resolve(
+      admin
+        .from('password_reset_challenges')
+        .delete()
+        .lt('expires_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+    ).catch(() => {});
 
     const { data: profile } = await admin
       .from('profiles')
@@ -99,6 +101,7 @@ export const passwordResetService = {
       timezone: (profile.timezone as string | null) ?? 'UTC',
       eventType: 'password_reset_otp',
       sourceEventId: `pw_otp_${inserted.id}`,
+      deferDeliveryLog: true,
       metadata: {
         otpCode: otp,
         maskedEmail,
@@ -118,14 +121,16 @@ export const passwordResetService = {
       );
     }
 
-    await admin.from('security_audit_logs').insert({
-      user_id: profile.id,
-      action: 'PASSWORD_RESET_OTP_ISSUED',
-      resource_type: 'password_reset_challenge',
-      resource_id: inserted.id,
-      result: 'success',
-      metadata: { expires_in_sec: OTP_EXPIRY_SECONDS },
-    });
+    void Promise.resolve(
+      admin.from('security_audit_logs').insert({
+        user_id: profile.id,
+        action: 'PASSWORD_RESET_OTP_ISSUED',
+        resource_type: 'password_reset_challenge',
+        resource_id: inserted.id,
+        result: 'success',
+        metadata: { expires_in_sec: OTP_EXPIRY_SECONDS },
+      })
+    ).catch(() => {});
 
     return {
       accepted: true,

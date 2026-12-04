@@ -1,4 +1,5 @@
 import { createSupabaseAdminClient, isSupabaseConfigured } from '../config/supabase.js';
+import * as postgresConfig from '../config/postgres.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { timingSafeCompareHex } from '../utils/commandId.js';
@@ -19,7 +20,27 @@ import {
 import { brevoEmailService } from '../modules/notifications/services/brevo-email.service.js';
 import { emailChannel } from '../modules/notifications/channels/email.channel.js';
 
-async function findAuthUserByEmail(email: string) {
+async function findAuthUserByEmail(
+  email: string
+): Promise<{ id: string; email_confirmed_at?: string | null } | null> {
+  try {
+    const mod = postgresConfig as Record<string, unknown>;
+    const poolFn = Object.prototype.hasOwnProperty.call(mod, 'getPostgresPool') ? mod.getPostgresPool : null;
+    const pool =
+      typeof poolFn === 'function'
+        ? (poolFn as () => { query: <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }> } | null)()
+        : null;
+    if (pool) {
+      const { rows } = await pool.query<{ id: string; email_confirmed_at: string | null }>(
+        'SELECT id, email_confirmed_at FROM auth.users WHERE lower(email) = $1 LIMIT 1',
+        [email]
+      );
+      return rows[0] ?? null;
+    }
+  } catch {
+    // Fall back to Supabase Admin API if auth.users direct query or pool helper is unavailable
+  }
+
   const admin = createSupabaseAdminClient();
   const listFn = admin.auth?.admin?.listUsers;
   if (typeof listFn !== 'function') return null;
@@ -70,12 +91,21 @@ export const registrationOtpService = {
     }
 
     const admin = createSupabaseAdminClient();
-    const { data: existingProfile } = await admin
-      .from('profiles')
-      .select('id, account_status')
-      .eq('email', normalizedEmail)
-      .maybeSingle();
+    const [profileResult, existingAuthUser] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('id, account_status')
+        .eq('email', normalizedEmail)
+        .maybeSingle(),
+      findAuthUserByEmail(normalizedEmail),
+      admin
+        .from('registration_otp_challenges')
+        .update({ status: 'superseded', encrypted_password_payload: null })
+        .eq('email', normalizedEmail)
+        .eq('status', 'pending'),
+    ]);
 
+    const existingProfile = profileResult.data;
     if (existingProfile?.id && existingProfile.account_status !== 'pending_verification') {
       throw new ApiError(
         409,
@@ -84,7 +114,6 @@ export const registrationOtpService = {
       );
     }
 
-    const existingAuthUser = await findAuthUserByEmail(normalizedEmail);
     if (existingAuthUser?.email_confirmed_at) {
       throw new ApiError(
         409,
@@ -93,17 +122,13 @@ export const registrationOtpService = {
       );
     }
 
-    // Clean up expired challenges older than 24h and supersede pending challenges for this email
-    await admin
-      .from('registration_otp_challenges')
-      .delete()
-      .lt('expires_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-
-    await admin
-      .from('registration_otp_challenges')
-      .update({ status: 'superseded', encrypted_password_payload: null })
-      .eq('email', normalizedEmail)
-      .eq('status', 'pending');
+    // Background garbage-collection for expired challenges >24h old
+    void Promise.resolve(
+      admin
+        .from('registration_otp_challenges')
+        .delete()
+        .lt('expires_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+    ).catch(() => {});
 
     const challengeToken = generateOpaqueToken();
     const challengeTokenHash = hashToken(challengeToken);
@@ -142,6 +167,7 @@ export const registrationOtpService = {
       timezone,
       eventType: 'registration_otp',
       sourceEventId: `reg_otp_${inserted.id}`,
+      deferDeliveryLog: true,
       metadata: {
         otpCode: otp,
         maskedEmail,
@@ -262,6 +288,7 @@ export const registrationOtpService = {
       timezone: String(existing.timezone ?? 'UTC'),
       eventType: 'registration_otp',
       sourceEventId: `reg_otp_${inserted.id}`,
+      deferDeliveryLog: true,
       metadata: {
         otpCode: otp,
         maskedEmail,

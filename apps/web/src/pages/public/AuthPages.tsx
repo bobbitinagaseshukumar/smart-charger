@@ -14,9 +14,13 @@ import {
 } from '@smart-switch/shared-types';
 import { AppButton, AppInput, OtpInputGroup } from '../../components';
 import { useAuth } from '../../context/AuthContext';
-import { webServices } from '../../services/webServices';
+import { warmBackendServer, webServices } from '../../services/webServices';
 
-const AuthSidePanel: React.FC = () => (
+const AuthSidePanel: React.FC = () => {
+  useEffect(() => {
+    warmBackendServer();
+  }, []);
+  return (
   <aside className="auth-brand-panel" aria-label="Smart Switch platform highlights">
     <div>
       <div
@@ -93,7 +97,8 @@ const AuthSidePanel: React.FC = () => (
       </div>
     </div>
   </aside>
-);
+  );
+};
 
 const AuthBrandHeader: React.FC = () => (
   <div className="auth-header-row">

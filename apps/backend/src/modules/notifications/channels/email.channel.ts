@@ -116,6 +116,7 @@ export const emailChannel = {
     customMessage?: string;
     metadata?: Record<string, unknown>;
     persistAttempt?: boolean;
+    deferDeliveryLog?: boolean;
   }): Promise<ChannelDispatchResult> {
     const nowIso = new Date().toISOString();
     const rendered = emailLayoutService.renderEmail({
@@ -144,36 +145,44 @@ export const emailChannel = {
     });
 
     if (input.persistAttempt !== false) {
-      try {
-        const safeMetadata = { ...(input.metadata ?? {}) };
-        delete safeMetadata.otpCode;
-        const admin = createSupabaseAdminClient();
-        await admin.from('notification_delivery_attempts').insert({
-          notification_id: null,
-          user_id: input.userId ?? null,
-          channel: 'email',
-          status: outcome.status,
-          attempt_count: 1,
-          max_attempts: 3,
-          next_retry_at:
-            outcome.status === 'FAILED' && outcome.retryable
-              ? new Date(Date.now() + 60_000).toISOString()
-              : null,
-          provider_message_id: outcome.providerMessageId ?? null,
-          provider_name: 'brevo',
-          provider_status: outcome.providerStatus,
-          recipient_email: input.recipientEmail,
-          subject: rendered.subject,
-          template_id: rendered.templateId,
-          template_version: rendered.templateVersion,
-          priority: rendered.priority,
-          idempotency_key: idempotencyKey,
-          accepted_at: outcome.status === 'ACCEPTED_BY_BREVO' ? nowIso : null,
-          error_message: outcome.errorMessage ?? null,
-          metadata: safeMetadata,
-        });
-      } catch {
-        // Non-blocking audit insert failure
+      const writeDeliveryAttempt = async () => {
+        try {
+          const safeMetadata = { ...(input.metadata ?? {}) };
+          delete safeMetadata.otpCode;
+          const admin = createSupabaseAdminClient();
+          await admin.from('notification_delivery_attempts').insert({
+            notification_id: null,
+            user_id: input.userId ?? null,
+            channel: 'email',
+            status: outcome.status,
+            attempt_count: 1,
+            max_attempts: 3,
+            next_retry_at:
+              outcome.status === 'FAILED' && outcome.retryable
+                ? new Date(Date.now() + 60_000).toISOString()
+                : null,
+            provider_message_id: outcome.providerMessageId ?? null,
+            provider_name: 'brevo',
+            provider_status: outcome.providerStatus,
+            recipient_email: input.recipientEmail,
+            subject: rendered.subject,
+            template_id: rendered.templateId,
+            template_version: rendered.templateVersion,
+            priority: rendered.priority,
+            idempotency_key: idempotencyKey,
+            accepted_at: outcome.status === 'ACCEPTED_BY_BREVO' ? nowIso : null,
+            error_message: outcome.errorMessage ?? null,
+            metadata: safeMetadata,
+          });
+        } catch {
+          // Non-blocking audit insert failure
+        }
+      };
+
+      if (input.deferDeliveryLog) {
+        void writeDeliveryAttempt();
+      } else {
+        await writeDeliveryAttempt();
       }
     }
 

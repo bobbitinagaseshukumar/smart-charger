@@ -1,13 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { warmBackendServer } from '../../services/webServices';
 
 export const PublicLayout: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const { isAuthenticated } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    warmBackendServer();
+  }, []);
 
   const navItems = [
     { to: '/product', label: 'Product' },

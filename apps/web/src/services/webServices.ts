@@ -45,3 +45,20 @@ export const webEnvConfig = {
   hasWsUrl: Boolean(wsUrl),
   hasSupabaseConfig: Boolean(supabaseUrl && supabaseAnonKey),
 };
+
+let lastWarmupAtMs = 0;
+
+/**
+ * Triggers a non-blocking, throttled health ping so cloud backends wake from
+ * idle sleep while visitors navigate or type auth credentials.
+ */
+export function warmBackendServer(): void {
+  if (isVitest || !apiBaseUrl || typeof fetch !== 'function') return;
+  const now = Date.now();
+  if (now - lastWarmupAtMs < 120_000) return;
+  lastWarmupAtMs = now;
+  const url = `${apiBaseUrl.replace(/\/+$/, '')}/api/health`;
+  void fetch(url, { method: 'GET', keepalive: true }).catch(() => {
+    // Silent background pre-warm
+  });
+}
