@@ -9,11 +9,11 @@ export const ConnectionIndicator: React.FC<{
 }> = ({ transport, wsState, onRetry }) => {
   if (wsState) {
     const map: Record<WebSocketConnectionState, { label: string; cls: string }> = {
-      CONNECTED: { label: 'Realtime Connected', cls: 'badge-success' },
-      CONNECTING: { label: 'Connecting...', cls: 'badge-info' },
-      RECONNECTING: { label: 'Reconnecting...', cls: 'badge-warning' },
-      FAILED: { label: 'Connection Failed', cls: 'badge-danger' },
-      DISCONNECTED: { label: 'Realtime Offline', cls: 'badge-neutral' },
+      CONNECTED: { label: 'Live Sync Active', cls: 'badge-success' },
+      CONNECTING: { label: 'Connecting Sync...', cls: 'badge-info' },
+      RECONNECTING: { label: 'Syncing...', cls: 'badge-warning' },
+      FAILED: { label: 'Sync Paused', cls: 'badge-warning' },
+      DISCONNECTED: { label: 'Sync Offline', cls: 'badge-neutral' },
       UNCONFIGURED: { label: 'Backend Not Configured', cls: 'badge-warning' },
     };
     const item = map[wsState];

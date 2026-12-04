@@ -1,8 +1,22 @@
 import { z } from 'zod';
+import { evaluatePasswordPolicy } from '../utils/passwordPolicy.js';
+
+const strongPasswordField = z
+  .string()
+  .max(128, 'Password cannot exceed 128 characters.')
+  .superRefine((val, ctx) => {
+    const policy = evaluatePasswordPolicy(val);
+    if (!policy.valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Password requirements: ${policy.errors.join(', ')}.`,
+      });
+    }
+  });
 
 export const loginSchema = z.object({
   email: z.string().email('Valid email address is required.'),
-  password: z.string().min(6, 'Password is required.'),
+  password: z.string().min(1, 'Password is required.'),
 });
 
 export const firebaseGoogleLoginSchema = z.object({
@@ -12,10 +26,7 @@ export const firebaseGoogleLoginSchema = z.object({
 export const registerSchema = z.object({
   fullName: z.string().trim().min(1, 'Full name is required.').max(120),
   email: z.string().trim().email('Valid email address is required.'),
-  password: z
-    .string()
-    .min(6, 'Password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.'),
+  password: strongPasswordField,
   timezone: z.string().trim().min(1).max(64).optional(),
 });
 
@@ -61,23 +72,13 @@ export const passwordRecoverySchema = z.object({
 });
 
 export const resetPasswordSchema = z.object({
-  newPassword: z
-    .string()
-    .min(6, 'New password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.'),
+  newPassword: strongPasswordField,
 });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Current password is required.'),
-  newPassword: z
-    .string()
-    .min(6, 'New password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.'),
-  confirmPassword: z
-    .string()
-    .min(6, 'Confirmation password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.')
-    .optional(),
+  newPassword: strongPasswordField,
+  confirmPassword: z.string().min(1, 'Confirmation password is required.').max(128).optional(),
 });
 
 export const requestPasswordOtpSchema = z.object({
@@ -100,14 +101,8 @@ export const verifyPasswordOtpSchema = z.object({
 
 export const completePasswordResetSchema = z.object({
   resetToken: z.string().trim().min(32, 'Valid reset token is required.'),
-  newPassword: z
-    .string()
-    .min(6, 'Password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.'),
-  confirmPassword: z
-    .string()
-    .min(6, 'Confirmation password must be at least 6 characters.')
-    .max(128, 'Password cannot exceed 128 characters.'),
+  newPassword: strongPasswordField,
+  confirmPassword: z.string().min(1, 'Confirmation password is required.').max(128),
 });
 
 export const SUPPORTED_LANGUAGES = ['en', 'es', 'hi', 'fr', 'de'] as const;

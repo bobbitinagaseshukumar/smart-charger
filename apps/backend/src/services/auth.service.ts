@@ -88,15 +88,43 @@ export const authService = {
     clientMeta?: { userAgent?: string | null; approximateLocation?: string | null; requestIp?: string | null }
   ) {
     const verifiedSession = await this.authenticatePasswordCredentials(input);
-    return loginOtpService.initiateLoginChallenge({
+    if (getEnv().LOGIN_OTP_REQUIRED !== 'false') {
+      return loginOtpService.initiateLoginChallenge({
+        userId: verifiedSession.user.id,
+        email: verifiedSession.user.email,
+        fullName: verifiedSession.user.fullName,
+        timezone: verifiedSession.user.timezone,
+        loginMethod: 'password',
+        requestIp: clientMeta?.requestIp ?? null,
+        session: verifiedSession,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    await recordUserAuthSession({
       userId: verifiedSession.user.id,
-      email: verifiedSession.user.email,
-      fullName: verifiedSession.user.fullName,
-      timezone: verifiedSession.user.timezone,
+      accessToken: verifiedSession.accessToken,
       loginMethod: 'password',
-      requestIp: clientMeta?.requestIp ?? null,
-      session: verifiedSession,
+      userAgent: clientMeta?.userAgent,
+      approximateLocation: clientMeta?.approximateLocation,
     });
+    const sid = decodeJwtSessionId(verifiedSession.accessToken);
+    if (sid) {
+      const admin = createSupabaseAdminClient();
+      void Promise.resolve(
+        admin
+          .from('user_auth_sessions')
+          .update({ otp_verified: true, otp_verified_at: nowIso })
+          .eq('user_id', verifiedSession.user.id)
+          .eq('auth_session_id', sid)
+      ).catch(() => {});
+    }
+
+    return {
+      ...verifiedSession,
+      requiresOtp: false as const,
+      otpVerified: true as const,
+    };
   },
 
   async loginWithFirebaseGoogle(
@@ -137,7 +165,17 @@ export const authService = {
       throw new ApiError(401, 'ACCOUNT_DELETED', 'This account has been deleted.');
     }
 
-    if (!existingAuthUser && !existingProfile?.id) {
+    // Security policy: never auto-link Google to an unverified password account
+    if (existingAuthUser && !existingAuthUser.email_confirmed_at) {
+      throw new ApiError(
+        409,
+        'ACCOUNT_LINK_VERIFICATION_REQUIRED',
+        'An unverified email/password registration already exists for this email. Complete email OTP verification first before linking Google Sign-In.'
+      );
+    }
+
+    const isNewGoogleAccount = !existingAuthUser && !existingProfile?.id;
+    if (isNewGoogleAccount) {
       const { error: createErr } = await admin.auth.admin.createUser({
         email: normalizedEmail,
         email_confirm: true,
@@ -201,29 +239,89 @@ export const authService = {
       (existingProfile?.timezone as string | null) ??
       String(verified.user.user_metadata?.timezone ?? 'UTC');
 
-    // Enforce mandatory email OTP challenge for Google Sign-In as well
-    return loginOtpService.initiateLoginChallenge({
-      userId: verified.user.id,
-      email: verified.user.email ?? normalizedEmail,
-      fullName: resolvedName,
-      timezone: resolvedTimezone,
-      loginMethod: 'google',
-      requestIp: clientMeta?.requestIp ?? null,
-      session: {
-        accessToken: verified.session.access_token,
-        refreshToken: verified.session.refresh_token,
-        expiresAt: verified.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
-        user: {
-          id: verified.user.id,
-          email: verified.user.email ?? normalizedEmail,
-          fullName: resolvedName,
-          timezone: resolvedTimezone,
-          emailVerified: true,
-          createdAt: verified.user.created_at ?? new Date().toISOString(),
-          lastLoginAt: new Date().toISOString(),
-        },
+    const nowIso = new Date().toISOString();
+    if (isNewGoogleAccount || !profileById) {
+      try {
+        await admin.from('profiles').upsert(
+          {
+            id: verified.user.id,
+            email: normalizedEmail,
+            full_name: resolvedName,
+            timezone: resolvedTimezone,
+            account_status: 'active',
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+      } catch {
+        // Trigger already synced profile
+      }
+    }
+
+    const sessionPayload = {
+      accessToken: verified.session.access_token,
+      refreshToken: verified.session.refresh_token,
+      expiresAt: verified.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+      user: {
+        id: verified.user.id,
+        email: verified.user.email ?? normalizedEmail,
+        fullName: resolvedName,
+        timezone: resolvedTimezone,
+        emailVerified: true,
+        createdAt: verified.user.created_at ?? nowIso,
+        lastLoginAt: nowIso,
       },
+    };
+
+    if (env.LOGIN_OTP_REQUIRED !== 'false') {
+      return loginOtpService.initiateLoginChallenge({
+        userId: verified.user.id,
+        email: verified.user.email ?? normalizedEmail,
+        fullName: resolvedName,
+        timezone: resolvedTimezone,
+        loginMethod: 'google',
+        requestIp: clientMeta?.requestIp ?? null,
+        session: sessionPayload,
+      });
+    }
+
+    await recordUserAuthSession({
+      userId: verified.user.id,
+      accessToken: sessionPayload.accessToken,
+      loginMethod: 'google',
+      userAgent: clientMeta?.userAgent,
+      approximateLocation: clientMeta?.approximateLocation,
     });
+    const sid = decodeJwtSessionId(sessionPayload.accessToken);
+    if (sid) {
+      void Promise.resolve(
+        admin
+          .from('user_auth_sessions')
+          .update({ otp_verified: true, otp_verified_at: nowIso })
+          .eq('user_id', verified.user.id)
+          .eq('auth_session_id', sid)
+      ).catch(() => {});
+    }
+    try {
+      await Promise.resolve(
+        admin.from('security_audit_logs').insert({
+          user_id: verified.user.id,
+          action: isNewGoogleAccount ? 'GOOGLE_ACCOUNT_CREATED' : 'GOOGLE_SIGN_IN',
+          resource_type: 'auth_user',
+          resource_id: verified.user.id,
+          result: 'success',
+          metadata: { verified_email: true },
+        })
+      );
+    } catch {
+      // Non-blocking on minimal mocks
+    }
+
+    return {
+      ...sessionPayload,
+      requiresOtp: false as const,
+      otpVerified: true as const,
+    };
   },
 
   async register(
@@ -319,12 +417,14 @@ export const authService = {
 
     const admin = createSupabaseAdminClient();
     const sid = decodeJwtSessionId(data.session.access_token);
+    let profileRow: Record<string, unknown> | null = null;
     try {
       const { data: prof } = await admin
         .from('profiles')
-        .select('account_status')
+        .select('id, full_name, email, phone_number, avatar_url, timezone, account_status, created_at, updated_at')
         .eq('id', data.session.user.id)
         .maybeSingle();
+      profileRow = (prof as Record<string, unknown> | null) ?? null;
       if (prof?.account_status === 'suspended') {
         throw new ApiError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator.');
       }
@@ -359,6 +459,7 @@ export const authService = {
       approximateLocation: clientMeta?.approximateLocation,
     });
 
+    const userEmail = (profileRow?.email as string | null) ?? data.session.user.email ?? '';
     return {
       accessToken: data.session.access_token,
       refreshToken: data.session.refresh_token,
@@ -366,7 +467,21 @@ export const authService = {
       otpVerified: true,
       user: {
         id: data.session.user.id,
-        email: data.session.user.email ?? '',
+        email: userEmail,
+        fullName:
+          (profileRow?.full_name as string | null) ??
+          String(data.session.user.user_metadata?.full_name ?? userEmail ?? 'SMART SWITCH User'),
+        timezone:
+          (profileRow?.timezone as string | null) ??
+          String(data.session.user.user_metadata?.timezone ?? 'UTC'),
+        emailVerified: Boolean(data.session.user.email_confirmed_at ?? true),
+        phoneNumber: (profileRow?.phone_number as string | null) ?? null,
+        avatarUrl: (profileRow?.avatar_url as string | null) ?? null,
+        accountStatus: (profileRow?.account_status as string | null) ?? 'active',
+        createdAt:
+          (profileRow?.created_at as string | null) ??
+          data.session.user.created_at ??
+          new Date().toISOString(),
         environment: env.NODE_ENV,
       },
     };

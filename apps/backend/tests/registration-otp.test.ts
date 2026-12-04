@@ -294,28 +294,30 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     );
   });
 
-  it('enforces 6-character minimum password policy without rejecting longer passwords', () => {
-    expect(evaluatePasswordPolicy('12345').valid).toBe(false);
-    expect(evaluatePasswordPolicy('123456').valid).toBe(true);
-    expect(evaluatePasswordPolicy('secret7').valid).toBe(true);
-    expect(evaluatePasswordPolicy('TwelveChars!').valid).toBe(true);
+  it('enforces 12-character strong password policy across all character classes', () => {
+    expect(evaluatePasswordPolicy('abc123').valid).toBe(false);
+    expect(evaluatePasswordPolicy('nouppercase12!').valid).toBe(false);
+    expect(evaluatePasswordPolicy('NOLOWERCASE12!').valid).toBe(false);
+    expect(evaluatePasswordPolicy('NoNumbersHere!').valid).toBe(false);
+    expect(evaluatePasswordPolicy('NoSpecialChar123').valid).toBe(false);
+    expect(evaluatePasswordPolicy('Smart@Switch2026').valid).toBe(true);
     expect(evaluatePasswordPolicy('VeryLongPasswordExample2026!').valid).toBe(true);
   });
 
-  it('completes Brevo numeric OTP registration without calling Supabase confirmation-link signup and enforces OTP security rules', async () => {
-    // Rejects 5-character password
+  it('completes Brevo numeric OTP registration, automatically establishes authenticated session without a second login, and enforces OTP security rules', async () => {
+    // Rejects weak password
     const shortPw = await post('/api/auth/register', {
       fullName: 'Seshu Kumar',
       email: 'new.user@example.com',
-      password: '12345',
+      password: 'weak123',
     });
     expect(shortPw.status).toBe(400);
 
-    // Accepts 6-character password and sends numeric OTP via Brevo (never calls auth.signUp)
+    // Accepts strong 12+ character password and sends numeric OTP via Brevo (never calls auth.signUp)
     const regRes = await post('/api/auth/register', {
       fullName: 'Seshu Kumar',
       email: 'new.user@example.com',
-      password: 'abc123',
+      password: 'Smart@Switch2026',
       timezone: 'Asia/Kolkata',
     });
     expect(regRes.status).toBe(201);
@@ -331,7 +333,7 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     expect(sentEmail.subject).toContain('Registration Code');
     // OTP must NOT be stored plaintext and OTP email must NOT contain clickable auth links
     expect(challengeRow.otp_hash).not.toBe(otp1);
-    expect(challengeRow.encrypted_password_payload).not.toBe('abc123');
+    expect(challengeRow.encrypted_password_payload).not.toBe('Smart@Switch2026');
     expect(sentEmail.html).not.toContain('<a href="https://smart-charger.vercel.app/register"');
     expect(JSON.stringify(regRes.body)).not.toContain(otp1);
 
@@ -368,7 +370,7 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     });
     expect(badOtpRes.status).toBe(400);
 
-    // Valid OTP creates verified Supabase account and scrubs transient payload
+    // Valid OTP creates verified Supabase account, establishes session immediately, and scrubs transient payload
     const verifyRes = await post('/api/auth/register/verify-otp', {
       email: 'new.user@example.com',
       challengeToken: token2,
@@ -376,6 +378,10 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     });
     expect(verifyRes.status).toBe(201);
     expect(verifyRes.body.data.registrationCompleted).toBe(true);
+    expect(verifyRes.body.data.otpVerified).toBe(true);
+    expect(verifyRes.body.data.accessToken).toBe('jwt-ok');
+    expect(verifyRes.body.data.refreshToken).toBe('ref-ok');
+    expect(verifyRes.body.data.user.fullName).toBe('Seshu Kumar');
     expect(state.authUsers).toHaveLength(1);
     expect(state.authUsers[0].email_confirmed_at).toBeTruthy();
     expect(state.regChallenges[1].encrypted_password_payload).toBeNull();
@@ -388,13 +394,14 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     });
     expect(reuseRes.status).toBe(409);
 
-    // Verified user can sign in and complete mandatory login OTP challenge
+    // Signing out and logging back in enforces mandatory Login OTP on subsequent sign-ins
     const loginRes = await post('/api/auth/login', {
       email: 'new.user@example.com',
-      password: 'abc123',
+      password: 'Smart@Switch2026',
     });
     expect(loginRes.status).toBe(200);
     expect(loginRes.body.data.requiresOtp).toBe(true);
+    expect(loginRes.body.data.otpVerified).toBe(false);
     expect(loginRes.body.data.accessToken).toBeUndefined();
 
     const loginOtp = extractLastOtp();
@@ -411,7 +418,7 @@ describe('Registration Numeric OTP, No Supabase Links & 6-Char Password Policy',
     const dupRes = await post('/api/auth/register', {
       fullName: 'Duplicate User',
       email: 'new.user@example.com',
-      password: 'another6',
+      password: 'Another@Pass2026!',
     });
     expect(dupRes.status).toBe(409);
   });

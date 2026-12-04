@@ -16,7 +16,12 @@ import {
   setWebAccessToken,
   webServices,
 } from '../services/webServices';
-import { consumeGoogleRedirectSignIn, signInWithGooglePopup, signOutFirebase } from '../services/firebaseAuth';
+import {
+  consumeGoogleRedirectSignIn,
+  hasPendingGoogleRedirect,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from '../services/firebaseAuth';
 
 const REFRESH_TOKEN_KEY = 'smart_switch_refresh_token';
 
@@ -88,7 +93,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<AuthUser | null>(null);
   const [otpVerified, setOtpVerified] = useState(false);
   const [pendingLoginChallenge, setPendingLoginChallenge] = useState<LoginOtpChallengeResponse | null>(null);
-  const [isRestoringSession, setIsRestoringSession] = useState(() => Boolean(readStoredRefreshToken()));
+  const [isRestoringSession, setIsRestoringSession] = useState(
+    () => Boolean(readStoredRefreshToken()) || hasPendingGoogleRedirect()
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [authError, setAuthError] = useState<ApiError | null>(null);
 
@@ -118,22 +125,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let cancelled = false;
     void (async () => {
       try {
-        // 1. Complete any Google Sign-In redirect fallback if user returned from Google OAuth
-        const redirectResult = await consumeGoogleRedirectSignIn();
-        if (!cancelled && redirectResult?.idToken) {
-          const res = await webServices.auth.googleFirebaseLogin(redirectResult.idToken);
-          if (!cancelled && res.ok) {
-            if (isOtpChallengePayload(res.data)) {
-              setPendingLoginChallenge(res.data);
-            } else {
-              applyVerifiedSession(res.data, true);
+        // 1. Complete Google Sign-In redirect only if a redirect was actually initiated
+        if (hasPendingGoogleRedirect()) {
+          const redirectResult = await consumeGoogleRedirectSignIn();
+          if (!cancelled && redirectResult?.idToken) {
+            const res = await webServices.auth.googleFirebaseLogin(redirectResult.idToken);
+            if (!cancelled && res.ok) {
+              if (isOtpChallengePayload(res.data)) {
+                setPendingLoginChallenge(res.data);
+              } else {
+                applyVerifiedSession(res.data, true);
+              }
+            } else if (!cancelled && !res.ok) {
+              setAuthError(res.error);
             }
+            if (!cancelled) setIsRestoringSession(false);
+            return;
           }
-          setIsRestoringSession(false);
-          return;
         }
 
-        // 2. Restore active session transparently when refresh token is present
+        // 2. Restore active session in a single roundtrip when refresh token is present
         const stored = readStoredRefreshToken();
         if (!stored) {
           if (!cancelled) setIsRestoringSession(false);
@@ -144,16 +155,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!cancelled && refreshed.ok && refreshed.data.otpVerified !== false) {
           setWebAccessToken(refreshed.data.accessToken);
           persistSessionRefreshToken(refreshed.data.refreshToken, stored.remembered);
-          const prof = await webServices.user.getProfile();
-          if (!cancelled && prof.ok) {
-            setUser(prof.data);
+          if (refreshed.data.user?.fullName) {
+            setUser(refreshed.data.user);
             setOtpVerified(true);
             void webServices.websocket.connect();
-          } else if (!cancelled && !prof.ok && prof.error.code === 'UNAUTHORIZED') {
-            clearStoredRefreshTokens();
-            setWebAccessToken(null);
+          } else {
+            const prof = await webServices.user.getProfile();
+            if (!cancelled && prof.ok) {
+              setUser(prof.data);
+              setOtpVerified(true);
+              void webServices.websocket.connect();
+            } else if (!cancelled && !prof.ok && prof.error.code === 'UNAUTHORIZED') {
+              clearStoredRefreshTokens();
+              setWebAccessToken(null);
+            }
           }
-        } else if (!cancelled && !refreshed.ok) {
+        } else if (
+          !cancelled &&
+          !refreshed.ok &&
+          (refreshed.error.code === 'UNAUTHORIZED' || refreshed.error.code === 'FORBIDDEN')
+        ) {
           clearStoredRefreshTokens();
           setWebAccessToken(null);
         }
@@ -213,8 +234,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const code =
         typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
       const message =
-        code === 'auth/popup-closed-by-user'
-          ? 'Google sign-in popup was closed before completing authentication.'
+        code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
+          ? 'Google sign-in was cancelled. No changes were made.'
           : code === 'auth/unauthorized-domain'
           ? 'This domain is not authorized in Firebase OAuth settings. Please contact the administrator.'
           : code === 'auth/network-request-failed'

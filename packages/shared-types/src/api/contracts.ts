@@ -121,13 +121,12 @@ export interface VerifyRegistrationOtpRequest {
 export interface VerifyRegistrationOtpResponse {
   verified: boolean;
   registrationCompleted: boolean;
+  otpVerified?: boolean;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
   message: string;
-  user?: {
-    id: string;
-    email: string;
-    fullName: string;
-    emailVerified: boolean;
-  };
+  user?: AuthUser;
 }
 
 export interface ResendRegistrationOtpRequest {

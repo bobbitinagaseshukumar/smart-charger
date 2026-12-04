@@ -19,12 +19,20 @@ function readClientMeta(req: Request) {
 export const authController = {
   login: asyncHandler(async (req: Request, res: Response) => {
     const data = await authService.login(req.body, readClientMeta(req));
-    sendSuccess(res, data, 'Verification code sent to your email.');
+    const msg =
+      'requiresOtp' in data && data.requiresOtp
+        ? 'Verification code sent to your email.'
+        : 'Signed in successfully.';
+    sendSuccess(res, data, msg);
   }),
 
   firebaseGoogleLogin: asyncHandler(async (req: Request, res: Response) => {
     const data = await authService.loginWithFirebaseGoogle(req.body.idToken, readClientMeta(req));
-    sendSuccess(res, data, 'Google sign-in verified; email OTP sent.');
+    const msg =
+      'requiresOtp' in data && data.requiresOtp
+        ? 'Google sign-in verified; email OTP sent.'
+        : 'Google sign-in verified.';
+    sendSuccess(res, data, msg);
   }),
 
   verifyLoginOtp: asyncHandler(async (req: Request, res: Response) => {
@@ -54,12 +62,15 @@ export const authController = {
   }),
 
   verifyRegistrationOtp: asyncHandler(async (req: Request, res: Response) => {
+    const meta = readClientMeta(req);
     const data = await registrationOtpService.verifyRegistrationOtp({
       email: req.body.email,
       challengeToken: req.body.challengeToken,
       otp: req.body.otp,
+      userAgent: meta.userAgent,
+      approximateLocation: meta.approximateLocation,
     });
-    sendSuccess(res, data, 'Registration verified and completed.', 201);
+    sendSuccess(res, data, 'Registration verified and signed in.', 201);
   }),
 
   resendRegistrationOtp: asyncHandler(async (req: Request, res: Response) => {

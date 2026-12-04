@@ -25,6 +25,7 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
   EXPO_PUSH_ENABLED: z.enum(['true', 'false']).default('false'),
   EXPO_ACCESS_TOKEN: z.string().default(''),
+  LOGIN_OTP_REQUIRED: z.enum(['true', 'false']).default('true'),
   FIREBASE_PROJECT_ID: z.string().default(''),
   BREVO_API_KEY: z.string().default(''),
   BREVO_SENDER_EMAIL: z.string().default(''),

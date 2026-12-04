@@ -120,11 +120,11 @@ export function formatCountdown(sec: number): string {
 export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password }) => {
   const policy = evaluatePasswordPolicy(password);
   const segColor =
-    !policy.checks.minLength
+    policy.score <= 1
       ? '#dc2626'
-      : policy.score <= 2
+      : policy.score <= 3
       ? '#d97706'
-      : policy.score <= 4
+      : policy.score === 4
       ? '#0284c7'
       : '#059669';
 
@@ -133,7 +133,7 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)' }}>
         <span>Password strength</span>
         <strong style={{ color: password ? segColor : 'var(--text-muted)' }}>
-          {password ? policy.label : 'Enter password'}
+          {password ? policy.label : 'Enter strong password'}
         </strong>
       </div>
       <div className="pw-strength-bar" aria-hidden="true">
@@ -149,19 +149,19 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
       </div>
       <ul className="pw-req-list">
         <li style={{ color: policy.checks.minLength ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.minLength ? '✓' : '○'} Minimum 6 characters (longer passwords allowed)
+          {policy.checks.minLength ? '✓' : '○'} Minimum 12 characters
         </li>
-        <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasUppercase ? '✓' : '○'} Uppercase letter (recommended)
+        <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
+          {policy.checks.hasUppercase ? '✓' : '○'} At least one uppercase letter (A–Z)
         </li>
-        <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasLowercase ? '✓' : '○'} Lowercase letter (recommended)
+        <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
+          {policy.checks.hasLowercase ? '✓' : '○'} At least one lowercase letter (a–z)
         </li>
-        <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasNumber ? '✓' : '○'} Number 0-9 (recommended)
+        <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
+          {policy.checks.hasNumber ? '✓' : '○'} At least one number (0–9)
         </li>
-        <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasSpecial ? '✓' : '○'} Special character (recommended)
+        <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
+          {policy.checks.hasSpecial ? '✓' : '○'} At least one special character (!@#$...)
         </li>
       </ul>
     </div>
@@ -232,8 +232,8 @@ export const LoginPage: React.FC = () => {
       setErrorMsg('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      setErrorMsg('Password must be at least 6 characters.');
+    if (!password) {
+      setErrorMsg('Please enter your password.');
       return;
     }
 
@@ -255,6 +255,11 @@ export const LoginPage: React.FC = () => {
     if (submitting || isLoading || !pendingLoginChallenge) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+
+    if (expirySec <= 0) {
+      setErrorMsg('This verification code has expired. Tap Resend OTP to receive a new code.');
+      return;
+    }
 
     const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
     if (!/^\d{6}$/.test(cleanOtp)) {
@@ -479,7 +484,7 @@ export const LoginPage: React.FC = () => {
 type RegisterStage = 'form' | 'verify' | 'completed';
 
 export const RegisterPage: React.FC = () => {
-  const { register, loginWithGoogle, isLoading } = useAuth();
+  const { register, applyAuthSession, loginWithGoogle, isLoading } = useAuth();
   const navigate = useNavigate();
   const [stage, setStage] = useState<RegisterStage>('form');
   const [fullName, setFullName] = useState('');
@@ -566,6 +571,11 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
+    if (expirySec <= 0) {
+      setErrorMsg('This verification code has expired. Tap Resend OTP to receive a new code.');
+      return;
+    }
+
     const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
     if (!/^\d{6}$/.test(cleanOtp)) {
       setErrorMsg('Please enter the 6-digit numeric verification code.');
@@ -585,6 +595,20 @@ export const RegisterPage: React.FC = () => {
       setOtp('');
       setPassword('');
       setConfirmPassword('');
+      if (res.data.accessToken && res.data.refreshToken && res.data.user) {
+        applyAuthSession(
+          {
+            accessToken: res.data.accessToken,
+            refreshToken: res.data.refreshToken,
+            expiresAt: res.data.expiresAt ?? Math.floor(Date.now() / 1000) + 3600,
+            user: res.data.user,
+            otpVerified: true,
+          },
+          true
+        );
+        navigate('/app', { replace: true });
+        return;
+      }
       setSuccessMsg(res.data.message);
       setStage('completed');
     } else if (!res.ok) {
@@ -652,13 +676,13 @@ export const RegisterPage: React.FC = () => {
                   type="password"
                   showPasswordToggle
                   autoComplete="new-password"
-                  placeholder="Minimum 6 characters"
+                  placeholder="Min 12 chars (A-Z, a-z, 0-9, symbol)"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
 
-                {password.length > 0 && <PasswordStrengthMeter password={password} />}
+                <PasswordStrengthMeter password={password} />
 
                 <AppInput
                   label="Confirm Password"
@@ -670,6 +694,12 @@ export const RegisterPage: React.FC = () => {
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                 />
+
+                {confirmPassword.length > 0 && password !== confirmPassword && (
+                  <div role="alert" className="field-error" style={{ marginBottom: 12 }}>
+                    Passwords do not match.
+                  </div>
+                )}
 
                 <label className="auth-checkbox" style={{ marginBottom: 16 }}>
                   <input
@@ -897,6 +927,11 @@ export const ForgotPasswordPage: React.FC = () => {
     e.preventDefault();
     if (loading) return;
     setFeedback(null);
+
+    if (expirySec <= 0) {
+      setFeedback({ type: 'error', text: 'This verification code has expired. Tap Resend OTP to receive a new code.' });
+      return;
+    }
 
     const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
     if (!/^\d{6}$/.test(cleanOtp)) {

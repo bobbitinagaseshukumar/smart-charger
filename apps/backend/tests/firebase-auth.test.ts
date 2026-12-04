@@ -257,7 +257,7 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
     await expect(verifyFirebaseIdToken(unverified, 'example-firebase-project', nowSec)).rejects.toThrow(/verified/i);
   });
 
-  it('exchanges verified Firebase Google ID token for mandatory Brevo login OTP before granting session, without duplicating existing Google user', async () => {
+  it('exchanges verified Firebase Google ID token for mandatory Brevo login OTP without duplicating existing users and blocks unverified linking', async () => {
     const token = signTestFirebaseJwt({
       iss: 'https://securetoken.google.com/example-firebase-project',
       aud: 'example-firebase-project',
@@ -291,10 +291,30 @@ describe('Firebase Google Sign-In RS256 Verification & Supabase Session Exchange
     expect(verifyRes.body.data.otpVerified).toBe(true);
     expect(verifyRes.body.data.user.email).toBe('googleuser@example.com');
 
-    // Second Google Sign-In for existing user must NOT call createUser again
+    // Second Google Sign-In for existing verified user must NOT call createUser again
     const res2 = await request(app).post('/api/auth/google-firebase').send({ idToken: token });
     expect(res2.status).toBe(200);
     expect(res2.body.data.requiresOtp).toBe(true);
     expect(supabaseMocks.createUser).toHaveBeenCalledTimes(1);
+
+    // Unverified existing email/password account MUST NOT auto-link silently via Google
+    supabaseMocks.authUsers.push({
+      id: 'unverified-email-pw',
+      email: 'pending@example.com',
+      email_confirmed_at: null,
+    });
+    const pendingToken = signTestFirebaseJwt({
+      iss: 'https://securetoken.google.com/example-firebase-project',
+      aud: 'example-firebase-project',
+      sub: 'firebase-uid-pending',
+      email: 'pending@example.com',
+      email_verified: true,
+      name: 'Pending User',
+      iat: nowSec - 5,
+      exp: nowSec + 3600,
+    });
+    const linkBlockedRes = await request(app).post('/api/auth/google-firebase').send({ idToken: pendingToken });
+    expect(linkBlockedRes.status).toBe(409);
+    expect(linkBlockedRes.body.code).toBe('ACCOUNT_LINK_VERIFICATION_REQUIRED');
   });
 });

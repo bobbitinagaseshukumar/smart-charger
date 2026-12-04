@@ -5,16 +5,13 @@ import {
   Bluetooth,
   FolderKanban,
   PlusCircle,
-  QrCode,
   RefreshCw,
   Search,
   Send,
-  Smartphone,
   Terminal,
   Trash2,
   Wifi,
 } from 'lucide-react';
-import { parsePairingQrPayload } from '@smart-switch/shared-types';
 import type {
   DeviceDetailBundle,
   DeviceGroup,
@@ -30,6 +27,7 @@ import {
   ConfirmationDialog,
   ConnectionIndicator,
   DeviceCard,
+  DeviceConnectionWizard,
   DeviceStatusBadge,
   EmptyState,
   ErrorState,
@@ -329,156 +327,37 @@ export const DevicesPage: React.FC = () => {
 };
 
 export const AddDevicePage: React.FC = () => {
-  const { refreshOverview } = useDashboard();
-  const [rawCode, setRawCode] = useState('');
-  const [friendlyName, setFriendlyName] = useState('');
-  const [claimCode, setClaimCode] = useState('');
-  const [publicId, setPublicId] = useState('');
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const handleParseQr = () => {
-    setErrorMsg(null);
-    const parsed = parsePairingQrPayload(rawCode);
-    if (!parsed.ok) {
-      setErrorMsg(parsed.error);
-      return;
-    }
-    setPublicId(parsed.payload.publicDeviceId);
-    setClaimCode(parsed.payload.claimCode);
-    setStatusMsg(`Validated QR payload for ${parsed.payload.publicDeviceId}.`);
-  };
-
-  const handleClaimIntent = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setStatusMsg(null);
-    if (!publicId.trim() || !claimCode.trim()) {
-      setErrorMsg('Enter both the device public ID (sw_...) and pairing claim code.');
-      return;
-    }
-    setLoading(true);
-    const intent = await webServices.device.claimPairingIntent({
-      publicDeviceId: publicId.trim(),
-      claimCode: claimCode.trim(),
-    });
-    setLoading(false);
-
-    if (!intent.ok) {
-      setErrorMsg(intent.error.message);
-      return;
-    }
-
-    setSessionId(intent.data.pairingSessionId);
-    setStatusMsg(
-      `Pairing session ${intent.data.pairingSessionId} created. Complete physical BLE challenge verification and Wi-Fi provisioning in the SMART SWITCH Mobile App.`
-    );
-    await refreshOverview();
-  };
-
-  const handleReset = () => {
-    setRawCode('');
-    setFriendlyName('');
-    setClaimCode('');
-    setPublicId('');
-    setSessionId(null);
-    setStatusMsg(null);
-    setErrorMsg(null);
-  };
+  const { devices, refreshOverview } = useDashboard();
+  const navigate = useNavigate();
 
   return (
     <div>
       <AppHeader
-        title="Add Device"
-        subtitle="Pair a new SMART SWITCH controller securely to your authenticated account."
+        title="Connect & Pair Device"
+        subtitle="Connect a new SMART SWITCH controller via Wi-Fi or Bluetooth to your authenticated account."
+        actions={
+          <Link to="/app/devices" className="btn btn-outline btn-sm">
+            Saved Devices ({devices.length})
+          </Link>
+        }
       />
-      <div className="grid-2">
-        <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-            <Smartphone size={20} color="var(--accent)" />
-            <h2 className="card-title">Guided Hardware Onboarding</h2>
-          </div>
-          <ol style={{ fontSize: 13.5, color: 'var(--text-secondary)', paddingLeft: 18, lineHeight: 1.7 }}>
-            <li>Power on the SMART SWITCH unit and confirm the pairing LED indicator is blinking.</li>
-            <li>Open the SMART SWITCH Android or iOS app to scan the QR label and discover over Bluetooth Low Energy.</li>
-            <li>Complete the cryptographic BLE challenge handshake to verify physical device control.</li>
-            <li>Provision local Wi-Fi credentials over BLE (never uploaded or logged to cloud DB).</li>
-          </ol>
-          <div
-            style={{
-              padding: 12,
-              borderRadius: 10,
-              background: 'var(--surface-muted)',
-              fontSize: 13,
-              color: 'var(--text-muted)',
-            }}
-          >
-            Security policy: QR codes never contain permanent secrets or Wi-Fi passwords. Already-claimed devices reject duplicate binding.
+
+      <DeviceConnectionWizard onPairedRefresh={refreshOverview} />
+
+      {devices.length > 0 && (
+        <div>
+          <h2 style={{ fontSize: 18, margin: '8px 0 12px' }}>Your Saved Devices</h2>
+          <div className="grid-3">
+            {devices.map((dev) => (
+              <DeviceCard
+                key={dev.id}
+                device={dev}
+                onSelect={(d) => navigate(`/app/devices/${d.id}`)}
+              />
+            ))}
           </div>
         </div>
-
-        <form className="card" onSubmit={handleClaimIntent} noValidate>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <QrCode size={20} color="var(--accent)" />
-            <h2 className="card-title">Claim &amp; Pairing Session</h2>
-          </div>
-
-          <AppInput
-            label="Paste QR Payload (Optional)"
-            placeholder='smartswitch://pair?v=1&pid=sw_...&claim=...'
-            value={rawCode}
-            onChange={(e) => setRawCode(e.target.value)}
-          />
-          <div style={{ marginBottom: 16 }}>
-            <AppButton type="button" variant="outline" size="sm" onClick={handleParseQr}>
-              Validate QR Payload
-            </AppButton>
-          </div>
-
-          <AppInput
-            label="Public Device ID"
-            placeholder="sw_01ABC..."
-            value={publicId}
-            onChange={(e) => setPublicId(e.target.value)}
-            required
-          />
-          <AppInput
-            label="Claim Code"
-            placeholder="Printed pairing claim code"
-            value={claimCode}
-            onChange={(e) => setClaimCode(e.target.value)}
-            required
-          />
-          <AppInput
-            label="Friendly Device Name (Optional)"
-            placeholder="e.g., Study Room Charger"
-            value={friendlyName}
-            onChange={(e) => setFriendlyName(e.target.value)}
-          />
-
-          {errorMsg && (
-            <p role="alert" className="field-error" style={{ marginBottom: 12 }}>
-              {errorMsg}
-            </p>
-          )}
-          {statusMsg && (
-            <p role="status" style={{ fontSize: 13, color: 'var(--success)', marginBottom: 12 }}>{statusMsg}</p>
-          )}
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <AppButton type="submit" loading={loading}>
-              {sessionId ? 'Retry Pairing Session' : 'Initiate Pairing Intent'}
-            </AppButton>
-            {(sessionId || publicId || claimCode) && (
-              <AppButton type="button" variant="outline" onClick={handleReset}>
-                Cancel / Reset
-              </AppButton>
-            )}
-          </div>
-        </form>
-      </div>
+      )}
     </div>
   );
 };

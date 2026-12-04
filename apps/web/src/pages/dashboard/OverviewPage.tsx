@@ -4,29 +4,37 @@ import {
   Activity,
   AlertTriangle,
   BatteryCharging,
+  Bluetooth,
   CalendarClock,
   Clock,
   Cpu,
   PlusCircle,
   Power,
   RefreshCw,
+  Settings,
   ShieldAlert,
   Sliders,
+  Timer,
+  User,
+  Wifi,
 } from 'lucide-react';
 import type {
   AnalyticsOverviewSummary,
   AutomationStatusSummary,
+  ChargingMode,
   ChargingRuleConfig,
   ChargingSchedule,
   ChargingTrendsResponse,
   CommandLifecycleStatus,
 } from '@smart-switch/shared-types';
+import { validateDurationMinutes, validateThresholdRule } from '@smart-switch/shared-types';
 import {
   AppButton,
   AppHeader,
   AppLoader,
   ConnectionIndicator,
   DeviceCard,
+  DeviceConnectionWizard,
   EmptyState,
   ErrorState,
 } from '../../components';
@@ -71,8 +79,16 @@ export const OverviewPage: React.FC = () => {
   const [activeRule, setActiveRule] = useState<ChargingRuleConfig | null>(null);
   const [activeStatus, setActiveStatus] = useState<AutomationStatusSummary | null>(null);
   const [schedules, setSchedules] = useState<ChargingSchedule[]>([]);
+
   const [cmdStatus, setCmdStatus] = useState<CommandLifecycleStatus>('IDLE');
   const [cmdMessage, setCmdMessage] = useState<string | null>(null);
+
+  const [modeInput, setModeInput] = useState<ChargingMode>('AUTO_SOC');
+  const [startPctInput, setStartPctInput] = useState(20);
+  const [stopPctInput, setStopPctInput] = useState(80);
+  const [durationMinInput, setDurationMinInput] = useState(60);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configFeedback, setConfigFeedback] = useState<{ error?: boolean; text: string } | null>(null);
 
   const activeDevice = selectedDevice ?? devices[0] ?? null;
 
@@ -93,16 +109,24 @@ export const OverviewPage: React.FC = () => {
       webServices.automation?.listSchedules?.(deviceId, signal),
     ]);
     if (signal?.aborted) return;
-    if (ruleRes?.ok) setActiveRule(ruleRes.data);
+    if (ruleRes?.ok) {
+      setActiveRule(ruleRes.data);
+      setModeInput(ruleRes.data.mode);
+      setStartPctInput(ruleRes.data.startPercent);
+      setStopPctInput(ruleRes.data.stopPercent);
+      setDurationMinInput(ruleRes.data.durationMinutes || 60);
+    }
     if (statusRes?.ok) setActiveStatus(statusRes.data);
     if (schedRes?.ok) setSchedules(schedRes.data);
   }, []);
 
+  // Defer secondary analytics until after core dashboard overview renders so initial control UI appears first
   useEffect(() => {
+    if (!overview || devices.length === 0) return;
     const controller = new AbortController();
     void loadAnalytics(controller.signal);
     return () => controller.abort();
-  }, [devices.length, loadAnalytics]);
+  }, [overview, devices.length, loadAnalytics]);
 
   useEffect(() => {
     if (!activeDevice?.id) {
@@ -116,20 +140,80 @@ export const OverviewPage: React.FC = () => {
     return () => controller.abort();
   }, [activeDevice?.id, loadSelectedDeviceDetails]);
 
-  const issueControlCommand = async (commandType: 'POWER_ON' | 'POWER_OFF' | 'SET_MODE') => {
+  const issueControlCommand = async (commandType: 'POWER_ON' | 'POWER_OFF' | 'SET_MODE', modeOverride?: ChargingMode) => {
     if (!activeDevice || cmdStatus === 'SENDING') return;
     setCmdStatus('SENDING');
-    setCmdMessage('Sending command to backend gateway...');
+    setCmdMessage('Sending command to hardware gateway...');
 
     const res = await webServices.charging.issueCommand({
       deviceId: activeDevice.id,
       commandType,
-      mode: commandType === 'SET_MODE' ? 'AUTO_SOC' : undefined,
+      mode: modeOverride ?? (commandType === 'SET_MODE' ? modeInput : undefined),
     });
 
     if (res.ok) {
       setCmdStatus(res.data.status);
       setCmdMessage(res.data.message);
+      await Promise.all([refreshOverview(), loadSelectedDeviceDetails(activeDevice.id)]);
+    } else {
+      setCmdStatus('FAILED');
+      setCmdMessage(res.error.message);
+    }
+  };
+
+  const handleSaveThresholdsAndMode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeDevice || savingConfig) return;
+    setConfigFeedback(null);
+
+    const check = validateThresholdRule(startPctInput, stopPctInput);
+    if (!check.valid) {
+      setConfigFeedback({
+        error: true,
+        text: Object.values(check.errors)[0] || 'Check restart and stop percentage bounds.',
+      });
+      return;
+    }
+
+    setSavingConfig(true);
+    const res = await webServices.automation.updateRule(activeDevice.id, {
+      mode: modeInput,
+      startPercent: startPctInput,
+      stopPercent: stopPctInput,
+      durationMinutes: durationMinInput,
+      autoRevertToAuto: activeRule?.autoRevertToAuto ?? true,
+      staleTelemetryPolicy: activeRule?.staleTelemetryPolicy ?? 'PAUSE_AUTOMATION',
+    });
+    setSavingConfig(false);
+
+    if (res.ok) {
+      setActiveRule(res.data);
+      setConfigFeedback({
+        text: `Saved: Restart at ${res.data.startPercent}%, stop at ${res.data.stopPercent}% (${res.data.mode}).`,
+      });
+      await refreshOverview();
+    } else {
+      setConfigFeedback({ error: true, text: res.error.message });
+    }
+  };
+
+  const handleStartChargingTimer = async () => {
+    if (!activeDevice || cmdStatus === 'SENDING') return;
+    const durCheck = validateDurationMinutes(durationMinInput);
+    if (!durCheck.valid) {
+      setConfigFeedback({
+        error: true,
+        text: Object.values(durCheck.errors)[0] || 'Enter valid timer minutes (1-720).',
+      });
+      return;
+    }
+
+    setCmdStatus('SENDING');
+    setCmdMessage(`Starting ${durationMinInput}-minute charging timer...`);
+    const res = await webServices.automation.startDuration(activeDevice.id, durationMinInput);
+    if (res.ok) {
+      setCmdStatus('AWAITING_ACK');
+      setCmdMessage(`Timed charging (${durationMinInput} min) requested; awaiting hardware confirmation.`);
       await Promise.all([refreshOverview(), loadSelectedDeviceDetails(activeDevice.id)]);
     } else {
       setCmdStatus('FAILED');
@@ -147,11 +231,14 @@ export const OverviewPage: React.FC = () => {
     activeDevice?.lastSeenAt ??
     null;
 
+  const isHardwareOnline = Boolean(activeDevice?.isOnline);
+  const isChargingOn = isHardwareOnline && activeDevice?.relayState === 'ON';
+
   return (
     <div>
       <AppHeader
-        title="Charging Control Dashboard"
-        subtitle="Direct relay control, verified battery automation, device telemetry, and system health."
+        title="SMART SWITCH"
+        subtitle="Intelligent charging control, real device status, thresholds, timers, and connectivity."
         actions={
           <>
             <AppButton
@@ -167,280 +254,350 @@ export const OverviewPage: React.FC = () => {
               Refresh
             </AppButton>
             <Link to="/app/devices/add" className="btn btn-primary btn-sm">
-              <PlusCircle size={14} /> Add Device
+              <PlusCircle size={14} /> Connect Device
+            </Link>
+            <Link to="/app/preferences" className="btn btn-outline btn-sm" aria-label="Settings">
+              <Settings size={14} /> Settings
+            </Link>
+            <Link to="/app/profile" className="btn btn-outline btn-sm" aria-label="Account">
+              <User size={14} /> Account
             </Link>
           </>
         }
       />
 
       {isLoading && !overview ? (
-        <AppLoader label="Loading your charging dashboard..." />
+        <AppLoader label="Initializing Smart Switch..." />
       ) : error ? (
         <ErrorState
-          title={backendReachable ? 'Database or API query failed' : 'Backend server unreachable'}
+          title={backendReachable ? 'Unable to load dashboard data' : 'Server temporarily unavailable'}
           message={error.message}
           code={error.code}
           onRetry={() => void refreshOverview()}
         />
       ) : (
         <>
-          {/* Direct Charging Control Panel (Primary Post-Login Focus) */}
-          <div className="card" style={{ marginBottom: 24 }}>
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">Direct Charging Control</h2>
-                <p className="card-subtitle">
-                  Control hardware relay output, view real charging status, thresholds, and schedules
-                </p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {devices.length > 1 && (
-                  <select
-                    aria-label="Select Smart Switch controller"
-                    className="input"
-                    style={{ width: 'auto', minWidth: 180, padding: '6px 10px', fontSize: 13 }}
-                    value={activeDevice?.id ?? ''}
-                    onChange={(e) => selectDevice(e.target.value)}
-                  >
-                    {devices.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({d.isOnline ? 'Online' : 'Offline'})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <Link to="/app/control" className="btn btn-outline btn-sm">
-                  <Sliders size={14} /> Full Control Panel
-                </Link>
-              </div>
-            </div>
+          {/* First-time or zero-hardware state: immediately guide user to Wi-Fi / Bluetooth connection */}
+          {!activeDevice ? (
+            <DeviceConnectionWizard compact onPairedRefresh={refreshOverview} />
+          ) : (
+            /* Primary SMART SWITCH Control Hero Card */
+            <div className="card" style={{ marginBottom: 24 }}>
+              <div className="card-header">
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                    <span className={`badge ${isHardwareOnline ? 'badge-success' : 'badge-warning'}`}>
+                      {isHardwareOnline ? 'Device Connected' : 'Device Not Connected (Offline)'}
+                    </span>
+                    <span
+                      className={`badge ${
+                        !isHardwareOnline
+                          ? 'badge-neutral'
+                          : isChargingOn
+                          ? 'badge-success'
+                          : activeDevice.relayState === 'FAULT'
+                          ? 'badge-danger'
+                          : 'badge-neutral'
+                      }`}
+                    >
+                      {!isHardwareOnline
+                        ? 'Switch: Offline'
+                        : isChargingOn
+                        ? 'Charging: ON'
+                        : activeDevice.relayState === 'FAULT'
+                        ? 'Hardware Fault'
+                        : 'Charging: OFF'}
+                    </span>
+                    <ConnectionIndicator transport={activeDevice.transport} />
+                    {activeStatus?.safetyLocked && (
+                      <span className="badge badge-danger">Safety Locked</span>
+                    )}
+                  </div>
+                  <h2 className="card-title" style={{ fontSize: 20 }}>
+                    {activeDevice.name}
+                  </h2>
+                  <p className="card-subtitle">
+                    ID: {activeDevice.publicDeviceId} • Model: {activeDevice.model} • Mode:{' '}
+                    <strong>{activeDevice.activeMode}</strong>
+                  </p>
+                </div>
 
-            {!activeDevice ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {devices.length > 1 && (
+                    <select
+                      aria-label="Select Smart Switch controller"
+                      className="input"
+                      style={{ width: 'auto', minWidth: 180, padding: '6px 10px', fontSize: 13 }}
+                      value={activeDevice.id}
+                      onChange={(e) => selectDevice(e.target.value)}
+                    >
+                      {devices.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.isOnline ? 'Online' : 'Offline'})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Link to="/app/control" className="btn btn-outline btn-sm">
+                    <Sliders size={14} /> Full Control
+                  </Link>
+                </div>
+              </div>
+
+              {/* Central Large Power Switch + Real Telemetry */}
               <div
                 style={{
-                  padding: 18,
-                  borderRadius: 10,
-                  background: 'var(--surface-muted)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 16,
+                  gap: 24,
                   flexWrap: 'wrap',
+                  padding: '20px 18px',
+                  borderRadius: 14,
+                  background: 'var(--surface-muted)',
+                  marginBottom: 18,
                 }}
               >
-                <div>
-                  <strong style={{ display: 'block', fontSize: 15, marginBottom: 4 }}>
-                    No SMART SWITCH hardware registered yet
-                  </strong>
-                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                    Hardware offline or unregistered. Pair a physical SMART SWITCH controller to view real battery readings and control charging. Your account, notifications, and settings remain active.
-                  </span>
-                </div>
-                <Link to="/app/devices/add" className="btn btn-primary btn-sm">
-                  <PlusCircle size={14} /> Register Controller
-                </Link>
-              </div>
-            ) : (
-              <>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 16,
-                    flexWrap: 'wrap',
-                    padding: '14px 16px',
-                    borderRadius: 10,
-                    background: 'var(--surface-muted)',
-                    marginBottom: 16,
-                  }}
-                >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    aria-label={isChargingOn ? 'Turn charging OFF' : 'Turn charging ON'}
+                    className={`ss-power-hero-btn ${isChargingOn ? 'is-on' : 'is-off'}`}
+                    disabled={cmdStatus === 'SENDING' || !isHardwareOnline || Boolean(activeStatus?.safetyLocked)}
+                    onClick={() => void issueControlCommand(isChargingOn ? 'POWER_OFF' : 'POWER_ON')}
+                  >
+                    <Power size={34} />
+                    <span>
+                      {!isHardwareOnline
+                        ? 'OFFLINE'
+                        : isChargingOn
+                        ? 'CHARGING ON'
+                        : 'TURN ON'}
+                    </span>
+                  </button>
+
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: 16 }}>{activeDevice.name}</strong>
-                      <span className={`badge ${activeDevice.isOnline ? 'badge-success' : 'badge-neutral'}`}>
-                        {activeDevice.isOnline ? 'Device Online' : 'Device Offline'}
-                      </span>
-                      <span
-                        className={`badge ${
-                          activeDevice.relayState === 'ON'
-                            ? 'badge-success'
-                            : activeDevice.relayState === 'FAULT'
-                            ? 'badge-danger'
-                            : 'badge-neutral'
-                        }`}
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      Main Charging Control
+                    </div>
+                    <div style={{ fontSize: 24, fontWeight: 800, marginTop: 2 }}>
+                      {!isHardwareOnline
+                        ? 'No Active Device Link'
+                        : isChargingOn
+                        ? 'Power Output ON'
+                        : 'Power Output OFF'}
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, maxWidth: 360 }}>
+                      {!isHardwareOnline
+                        ? 'Hardware controller is offline or disconnected. No live switching or battery data is simulated.'
+                        : isChargingOn
+                        ? 'Tap the main switch to stop charging immediately.'
+                        : 'Tap the main switch to start charging on this controller.'}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                      <AppButton
+                        size="sm"
+                        variant="primary"
+                        loading={cmdStatus === 'SENDING'}
+                        disabled={cmdStatus === 'SENDING' || !isHardwareOnline || Boolean(activeStatus?.safetyLocked)}
+                        onClick={() => void issueControlCommand('POWER_ON')}
                       >
-                        Relay: {activeDevice.relayState}
-                      </span>
-                      {activeStatus?.safetyLocked && (
-                        <span className="badge badge-danger">Safety Locked</span>
-                      )}
+                        Charging ON
+                      </AppButton>
+                      <AppButton
+                        size="sm"
+                        variant="danger"
+                        loading={cmdStatus === 'SENDING'}
+                        disabled={cmdStatus === 'SENDING' || !isHardwareOnline}
+                        onClick={() => void issueControlCommand('POWER_OFF')}
+                      >
+                        Charging OFF
+                      </AppButton>
+                      <Link to="/app/devices/add" className="btn btn-outline btn-sm">
+                        <Wifi size={13} /> Wi-Fi / <Bluetooth size={13} /> BLE Pair
+                      </Link>
                     </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
-                      ID: {activeDevice.publicDeviceId} • Model: {activeDevice.model} • Mode:{' '}
-                      <strong>{activeDevice.activeMode}</strong>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <AppButton
-                      size="sm"
-                      variant="primary"
-                      icon={<Power size={14} />}
-                      loading={cmdStatus === 'SENDING'}
-                      disabled={cmdStatus === 'SENDING' || !activeDevice.isOnline || activeStatus?.safetyLocked}
-                      onClick={() => void issueControlCommand('POWER_ON')}
-                    >
-                      Charging ON
-                    </AppButton>
-                    <AppButton
-                      size="sm"
-                      variant="danger"
-                      icon={<Power size={14} />}
-                      loading={cmdStatus === 'SENDING'}
-                      disabled={cmdStatus === 'SENDING' || !activeDevice.isOnline}
-                      onClick={() => void issueControlCommand('POWER_OFF')}
-                    >
-                      Charging OFF
-                    </AppButton>
-                    <AppButton
-                      size="sm"
-                      variant="outline"
-                      icon={<BatteryCharging size={14} />}
-                      loading={cmdStatus === 'SENDING'}
-                      disabled={cmdStatus === 'SENDING' || !activeDevice.isOnline || activeStatus?.safetyLocked}
-                      onClick={() => void issueControlCommand('SET_MODE')}
-                    >
-                      Auto % Mode
-                    </AppButton>
                   </div>
                 </div>
 
-                {!activeDevice.isOnline && (
-                  <div
-                    role="status"
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: 8,
-                      background: 'var(--surface-muted)',
-                      border: '1px solid var(--border)',
-                      fontSize: 13,
-                      color: 'var(--text-secondary)',
-                      marginBottom: 14,
-                    }}
-                  >
-                    <strong>Hardware Offline:</strong> Controller &ldquo;{activeDevice.name}&rdquo; is not currently connected to the cloud gateway. Commands require an active device link and no live readings are simulated.
-                  </div>
-                )}
-
-                {cmdMessage && (
-                  <div
-                    role="status"
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: 8,
-                      background: cmdStatus === 'FAILED' ? 'var(--danger-soft)' : 'var(--accent-soft)',
-                      color: cmdStatus === 'FAILED' ? 'var(--danger)' : 'var(--text-primary)',
-                      fontSize: 13,
-                      marginBottom: 14,
-                    }}
-                  >
-                    <strong>{cmdStatus}:</strong> {cmdMessage}
-                  </div>
-                )}
-
-                <div className="grid-4" style={{ gap: 12 }}>
-                  <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+                {/* Live Key Stats */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, flex: 1, minWidth: 240 }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <BatteryCharging size={14} /> Battery Level
                     </div>
-                    <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
+                    <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
                       {batteryPct !== null ? `${batteryPct}%` : 'Not reported'}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {activeDevice.batteryTelemetryIsStale ? 'Last reading stale' : batteryPct !== null ? 'Verified reading' : 'Awaiting device telemetry'}
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      {activeDevice.batteryTelemetryIsStale
+                        ? 'Last reading stale'
+                        : batteryPct !== null
+                        ? 'Verified hardware telemetry'
+                        : 'Awaiting live telemetry'}
                     </div>
                   </div>
 
-                  <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Sliders size={14} /> Target Thresholds
+                      <CalendarClock size={14} /> Charging Timer
                     </div>
-                    <div style={{ fontSize: 20, fontWeight: 700, marginTop: 4 }}>
-                      {activeRule ? `${activeRule.startPercent}% – ${activeRule.stopPercent}%` : '—'}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {activeRule ? `Target stop: ${activeRule.stopPercent}% • Automation: ${activeRule.mode}` : 'Configure under Automation'}
-                    </div>
-                  </div>
-
-                  <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <CalendarClock size={14} /> Schedule &amp; Remaining
-                    </div>
-                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 6 }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, marginTop: 6 }}>
                       {remainingSec !== null && remainingSec > 0
                         ? formatRemainingSec(remainingSec)
                         : enabledSchedules.length > 0
-                        ? `${enabledSchedules[0].startTimeLocal} – ${enabledSchedules[0].endTimeLocal}`
+                        ? `${enabledSchedules[0].startTimeLocal}–${enabledSchedules[0].endTimeLocal}`
                         : 'No active timer'}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                       {enabledSchedules.length} enabled schedule(s)
                     </div>
                   </div>
+                </div>
+              </div>
 
-                  <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Clock size={14} /> Last Synchronization
-                    </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 6 }}>
-                      {formatSyncTime(lastSyncIso)}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                      Notifications: {unreadCount} unread{activeCriticalAlertsCount > 0 ? ` • ${activeCriticalAlertsCount} critical` : ''}
-                    </div>
+              {cmdMessage && (
+                <div
+                  role="status"
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    background: cmdStatus === 'FAILED' ? 'var(--danger-soft)' : 'var(--accent-soft)',
+                    color: cmdStatus === 'FAILED' ? 'var(--danger)' : 'var(--text-primary)',
+                    fontSize: 13,
+                    marginBottom: 16,
+                  }}
+                >
+                  <strong>{cmdStatus}:</strong> {cmdMessage}
+                </div>
+              )}
+
+              {/* Direct Charging Automation, Stop/Restart Thresholds & Timer Setup */}
+              <form
+                onSubmit={handleSaveThresholdsAndMode}
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  border: '1px solid var(--border)',
+                  display: 'grid',
+                  gap: 14,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <strong style={{ fontSize: 14.5 }}>Charging Mode, Stop/Restart % &amp; Timer</strong>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Last Sync: {formatSyncTime(lastSyncIso)}
+                  </span>
+                </div>
+
+                <div className="grid-4" style={{ gap: 12, alignItems: 'end' }}>
+                  <div>
+                    <label htmlFor="home-charging-mode" className="input-label">
+                      Charging Mode
+                    </label>
+                    <select
+                      id="home-charging-mode"
+                      className="input"
+                      value={modeInput}
+                      onChange={(e) => setModeInput(e.target.value as ChargingMode)}
+                    >
+                      <option value="AUTO_SOC">Auto Battery % (AUTO_SOC)</option>
+                      <option value="MANUAL_ON">Manual ON</option>
+                      <option value="MANUAL_OFF">Manual OFF</option>
+                      <option value="SCHEDULE">Scheduled</option>
+                      <option value="DURATION">Timed Duration</option>
+                      <option value="PAUSED">Automation Paused</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="home-stop-pct" className="input-label">
+                      Stop Charging At (%)
+                    </label>
+                    <input
+                      id="home-stop-pct"
+                      type="number"
+                      min={10}
+                      max={100}
+                      className="input"
+                      value={stopPctInput}
+                      onChange={(e) => setStopPctInput(Number(e.target.value))}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="home-restart-pct" className="input-label">
+                      Restart Charging At (%)
+                    </label>
+                    <input
+                      id="home-restart-pct"
+                      type="number"
+                      min={0}
+                      max={95}
+                      className="input"
+                      value={startPctInput}
+                      onChange={(e) => setStartPctInput(Number(e.target.value))}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="home-timer-min" className="input-label">
+                      Charging Timer (Minutes)
+                    </label>
+                    <input
+                      id="home-timer-min"
+                      type="number"
+                      min={1}
+                      max={720}
+                      className="input"
+                      value={durationMinInput}
+                      onChange={(e) => setDurationMinInput(Number(e.target.value))}
+                    />
                   </div>
                 </div>
-              </>
-            )}
-          </div>
 
-          {/* Summary KPI Row */}
-          <div className="grid-4" style={{ marginBottom: 24 }}>
-            <div className="card">
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Total Registered</div>
-              <div style={{ fontSize: 28, fontWeight: 700, marginTop: 4 }}>
-                {overview?.totalDevices ?? 0}
-              </div>
-            </div>
-            <div className="card">
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Devices Online</div>
-              <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--success)', marginTop: 4 }}>
-                {overview?.connectedDevices ?? 0}
-              </div>
-            </div>
-            <div className="card">
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Devices Offline</div>
-              <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--warning)', marginTop: 4 }}>
-                {overview?.disconnectedDevices ?? 0}
-              </div>
-            </div>
-            <div className="card">
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Currently Charging ON</div>
-              <div style={{ fontSize: 28, fontWeight: 700, color: 'var(--accent)', marginTop: 4 }}>
-                {overview?.activeChargingDevices ?? 0}
-              </div>
-            </div>
-          </div>
+                {configFeedback && (
+                  <p
+                    role={configFeedback.error ? 'alert' : 'status'}
+                    style={{
+                      margin: 0,
+                      fontSize: 13,
+                      color: configFeedback.error ? 'var(--danger)' : 'var(--success)',
+                    }}
+                  >
+                    {configFeedback.text}
+                  </p>
+                )}
 
-          {/* Separated Connection Layer Diagnostics & Notifications */}
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <AppButton type="submit" size="sm" loading={savingConfig} disabled={savingConfig}>
+                    Save Mode &amp; Thresholds
+                  </AppButton>
+                  <AppButton
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    icon={<Timer size={14} />}
+                    disabled={!isHardwareOnline || cmdStatus === 'SENDING'}
+                    onClick={() => void handleStartChargingTimer()}
+                  >
+                    Start {durationMinInput}m Timer
+                  </AppButton>
+                  <Link to="/app/schedules" className="btn btn-outline btn-sm">
+                    <Clock size={14} /> Manage Schedules
+                  </Link>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Connectivity & Notifications Overview */}
           <div className="grid-2" style={{ marginBottom: 24 }}>
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">System &amp; Connection Layers</h2>
-                  <p className="card-subtitle">Distinguished API, Database, Realtime &amp; Hardware status</p>
+                  <h2 className="card-title">Connection &amp; Pairing Status</h2>
+                  <p className="card-subtitle">Cloud gateway sync, saved devices, and Wi-Fi / BLE transport</p>
                 </div>
                 <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
               </div>
@@ -452,32 +609,29 @@ export const OverviewPage: React.FC = () => {
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Backend ↔ Database</span>
-                  <span className={`badge ${overview ? 'badge-success' : 'badge-warning'}`}>
-                    {overview ? 'Connected' : 'Pending'}
-                  </span>
+                  <span>Saved Devices</span>
+                  <span className="badge badge-neutral">{overview?.totalDevices ?? 0} total</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>Hardware Controllers</span>
                   <span className={`badge ${(overview?.connectedDevices ?? 0) > 0 ? 'badge-success' : 'badge-neutral'}`}>
                     {(overview?.totalDevices ?? 0) === 0
-                      ? 'Not Registered'
+                      ? 'Not Connected'
                       : (overview?.connectedDevices ?? 0) > 0
                       ? `${overview?.connectedDevices} Online`
                       : 'All Offline'}
                   </span>
                 </div>
                 {wsFailureReason && wsState === 'FAILED' && (
-                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--danger)' }}>
-                    Realtime note: {wsFailureReason}
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--warning)' }}>
+                    {wsFailureReason}
                   </p>
                 )}
               </div>
               {analytics && (
                 <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--text-muted)' }}>
                   Verified Sessions: <strong>{analytics.overview.totalChargingSessions}</strong> • Total Duration:{' '}
-                  <strong>{Math.round(analytics.overview.totalDurationSeconds / 60)} min</strong> • Avg Duration:{' '}
-                  <strong>{Math.round(analytics.overview.averageDurationSeconds / 60)} min</strong>
+                  <strong>{Math.round(analytics.overview.totalDurationSeconds / 60)} min</strong>
                 </div>
               )}
             </div>
@@ -485,7 +639,7 @@ export const OverviewPage: React.FC = () => {
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">Notifications &amp; Safety Warnings</h2>
+                  <h2 className="card-title">Notifications &amp; Safety Alerts</h2>
                   <p className="card-subtitle">
                     {activeCriticalAlertsCount > 0
                       ? `${activeCriticalAlertsCount} active critical safety alert(s)`
@@ -556,39 +710,31 @@ export const OverviewPage: React.FC = () => {
             </div>
           )}
 
-          <h2 style={{ fontSize: 18, margin: '0 0 12px' }}>Registered Devices</h2>
-          {devices.length === 0 ? (
-            <EmptyState
-              title="No SMART SWITCH devices yet"
-              description="Pair a physical SMART SWITCH using the mobile app QR/BLE onboarding flow or claim a device identifier here."
-              action={
-                <Link to="/app/devices/add" className="btn btn-primary btn-sm">
-                  Register Your First Device
-                </Link>
-              }
-            />
-          ) : (
-            <div className="grid-3" style={{ marginBottom: 28 }}>
-              {devices.map((dev) => (
-                <DeviceCard
-                  key={dev.id}
-                  device={dev}
-                  onSelect={(d) => {
-                    selectDevice(d.id);
-                    navigate(`/app/devices/${d.id}`);
-                  }}
-                />
-              ))}
-            </div>
+          {devices.length > 0 && (
+            <>
+              <h2 style={{ fontSize: 18, margin: '0 0 12px' }}>Saved Devices</h2>
+              <div className="grid-3" style={{ marginBottom: 28 }}>
+                {devices.map((dev) => (
+                  <DeviceCard
+                    key={dev.id}
+                    device={dev}
+                    onSelect={(d) => {
+                      selectDevice(d.id);
+                      navigate(`/app/devices/${d.id}`);
+                    }}
+                  />
+                ))}
+              </div>
+            </>
           )}
 
           <h2 style={{ fontSize: 18, margin: '24px 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Activity size={18} /> Recent Charging History
+            <Activity size={18} /> Recent Charging Activity
           </h2>
           {recentActivity.length === 0 ? (
             <EmptyState
               title="No recent charging activity"
-              description="Charging start/stop events, automation triggers, and connection transitions will appear here once recorded."
+              description="Charging start/stop events, automation triggers, and connection transitions will appear here once hardware sessions are recorded."
               action={
                 <Link to="/app/history" className="btn btn-outline btn-sm">
                   <Cpu size={14} /> View Full History

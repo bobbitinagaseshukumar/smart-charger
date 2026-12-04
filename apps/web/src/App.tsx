@@ -70,11 +70,7 @@ import { AdminSimulatorPage } from './pages/admin/AdminSimulatorPage';
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
   if (isRestoringSession) {
-    return (
-      <div style={{ padding: 48 }}>
-        <AppLoader label="Restoring verified session..." />
-      </div>
-    );
+    return <AppLoader fullScreen label="Initializing Smart Switch..." />;
   }
   if (!isAuthenticated || !otpVerified) {
     return <Navigate to="/login" replace />;
@@ -85,11 +81,7 @@ const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 const PublicHomeRoute: React.FC = () => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
   if (isRestoringSession) {
-    return (
-      <div style={{ padding: 48 }}>
-        <AppLoader label="Checking session..." />
-      </div>
-    );
+    return <AppLoader fullScreen label="Initializing Smart Switch..." />;
   }
   if (isAuthenticated && otpVerified) {
     return <Navigate to="/app" replace />;

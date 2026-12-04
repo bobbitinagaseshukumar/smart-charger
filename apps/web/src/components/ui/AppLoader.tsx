@@ -1,23 +1,34 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
+import { Zap } from 'lucide-react';
 
-export const AppLoader: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => {
+export const AppLoader: React.FC<{
+  label?: string;
+  fullScreen?: boolean;
+}> = ({ label = 'Initializing Smart Switch...', fullScreen = false }) => {
   return (
     <div
       role="status"
       aria-live="polite"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 40,
-        gap: 12,
-        color: 'var(--text-muted)',
-      }}
+      className={fullScreen ? 'ss-loader-stage ss-loader-fullscreen' : 'ss-loader-stage'}
     >
-      <Loader2 size={28} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent)' }} />
-      <span style={{ fontSize: 14 }}>{label}</span>
+      <div className="ss-loader-orbit" aria-hidden="true">
+        <div className="ss-loader-glow" />
+        <div className="ss-loader-ring ss-loader-ring-outer" />
+        <div className="ss-loader-ring ss-loader-ring-mid" />
+        <div className="ss-loader-ring ss-loader-ring-inner" />
+        <span className="ss-loader-particle ss-loader-particle-a" />
+        <span className="ss-loader-particle ss-loader-particle-b" />
+        <span className="ss-loader-particle ss-loader-particle-c" />
+        <div className="ss-loader-core">
+          <Zap size={20} strokeWidth={2.4} />
+        </div>
+      </div>
+
+      <div className="ss-loader-brand">SMART SWITCH</div>
+      <span className="ss-loader-label">{label}</span>
+      <div className="ss-loader-track" aria-hidden="true">
+        <div className="ss-loader-fill" />
+      </div>
     </div>
   );
 };

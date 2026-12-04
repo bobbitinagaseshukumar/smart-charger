@@ -1172,8 +1172,8 @@ export function buildClientWsUrl(wsUrl: string): string {
   }
 }
 
-const MAX_WS_RECONNECT_ATTEMPTS = 4;
-const WS_CONNECT_TIMEOUT_MS = 10_000;
+const MAX_WS_RECONNECT_ATTEMPTS = 2;
+const WS_CONNECT_TIMEOUT_MS = 8_000;
 
 export class SmartSwitchWebSocketService {
   private readonly wsUrl: string;
@@ -1188,12 +1188,36 @@ export class SmartSwitchWebSocketService {
   private shouldStayConnected = false;
   private lastFailureReason: string | null = null;
   private getToken: () => Promise<string | null> | string | null;
+  private networkListenersAttached = false;
 
   constructor(wsUrl: string, getToken: () => Promise<string | null> | string | null) {
     this.wsUrl = wsUrl;
     this.getToken = getToken;
     if (!wsUrl) {
       this.currentState = 'UNCONFIGURED';
+    }
+    this.attachNetworkListeners();
+  }
+
+  private attachNetworkListeners() {
+    if (this.networkListenersAttached || typeof window === 'undefined') return;
+    this.networkListenersAttached = true;
+    window.addEventListener('online', () => {
+      if (this.shouldStayConnected && (this.currentState === 'FAILED' || this.currentState === 'DISCONNECTED')) {
+        void this.retryConnect();
+      }
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (
+          document.visibilityState === 'visible' &&
+          this.shouldStayConnected &&
+          this.currentState === 'FAILED' &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          void this.retryConnect();
+        }
+      });
     }
   }
 
@@ -1356,15 +1380,19 @@ export class SmartSwitchWebSocketService {
       this.setState('DISCONNECTED');
       return;
     }
-    this.reconnectAttempt += 1;
-    if (this.reconnectAttempt > MAX_WS_RECONNECT_ATTEMPTS) {
-      this.shouldStayConnected = false;
-      this.lastFailureReason =
-        this.lastFailureReason || 'Realtime connection could not be restored after retries.';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.lastFailureReason = 'Internet connection appears offline.';
       this.setState('FAILED');
       return;
     }
-    const delayMs = Math.min(16_000, 1000 * Math.pow(2, this.reconnectAttempt));
+    this.reconnectAttempt += 1;
+    if (this.reconnectAttempt > MAX_WS_RECONNECT_ATTEMPTS) {
+      this.lastFailureReason =
+        this.lastFailureReason || 'Realtime connection could not be restored. Tap Retry to reconnect.';
+      this.setState('FAILED');
+      return;
+    }
+    const delayMs = Math.min(4_000, 1000 * this.reconnectAttempt);
     this.setState('RECONNECTING');
     this.reconnectTimer = setTimeout(() => {
       if (this.shouldStayConnected) void this.connect();

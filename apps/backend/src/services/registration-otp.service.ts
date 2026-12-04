@@ -1,6 +1,11 @@
-import { createSupabaseAdminClient, isSupabaseConfigured } from '../config/supabase.js';
+import {
+  createSupabaseAdminClient,
+  createUserScopedSupabaseClient,
+  isSupabaseConfigured,
+} from '../config/supabase.js';
 import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
+import { decodeJwtSessionId, recordUserAuthSession } from '../utils/clientSessionMeta.js';
 import { timingSafeCompareHex } from '../utils/commandId.js';
 import { maskEmailAddress } from '../utils/passwordPolicy.js';
 import {
@@ -278,7 +283,13 @@ export const registrationOtpService = {
     };
   },
 
-  async verifyRegistrationOtp(input: { email: string; challengeToken: string; otp: string }) {
+  async verifyRegistrationOtp(input: {
+    email: string;
+    challengeToken: string;
+    otp: string;
+    userAgent?: string | null;
+    approximateLocation?: string | null;
+  }) {
     const normalizedEmail = input.email.trim().toLowerCase();
     const otp = input.otp.trim();
     if (!/^\d{6}$/.test(otp)) {
@@ -457,7 +468,7 @@ export const registrationOtpService = {
       // Non-blocking audit log insert
     }
 
-    await emailChannel
+    void emailChannel
       .sendDirectTransactional({
         userId: createdUserId,
         recipientEmail: normalizedEmail,
@@ -465,21 +476,70 @@ export const registrationOtpService = {
         timezone,
         eventType: 'account_registration_confirmed',
         sourceEventId: `reg_confirmed_${createdUserId}`,
+        deferDeliveryLog: true,
         metadata: {
           maskedEmail: maskEmailAddress(normalizedEmail),
         },
       })
       .catch(() => undefined);
 
+    // Immediately establish authenticated Supabase session so the user enters the dashboard without a second login
+    let accessToken: string | undefined;
+    let refreshToken: string | undefined;
+    let expiresAt: number | undefined;
+    let createdAt = nowIso;
+
+    try {
+      const authClient = createUserScopedSupabaseClient('');
+      if (typeof authClient.auth?.signInWithPassword === 'function') {
+        const { data: signedIn } = await authClient.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: plainPassword,
+        });
+        if (signedIn?.session?.access_token && signedIn?.session?.refresh_token) {
+          accessToken = signedIn.session.access_token;
+          refreshToken = signedIn.session.refresh_token;
+          expiresAt = signedIn.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600;
+          createdAt = signedIn.user?.created_at ?? nowIso;
+
+          await recordUserAuthSession({
+            userId: createdUserId,
+            accessToken,
+            loginMethod: 'password',
+            userAgent: input.userAgent,
+            approximateLocation: input.approximateLocation,
+          });
+
+          const sid = decodeJwtSessionId(accessToken);
+          if (sid) {
+            void Promise.resolve(
+              admin
+                .from('user_auth_sessions')
+                .update({ otp_verified: true, otp_verified_at: nowIso })
+                .eq('user_id', createdUserId)
+                .eq('auth_session_id', sid)
+            ).catch(() => {});
+          }
+        }
+      }
+    } catch {
+      // Session tokens omitted cleanly if auth client unavailable
+    }
+
     return {
       verified: true,
       registrationCompleted: true,
-      message: 'Email verified and account created! You can now sign in with your email and password.',
+      otpVerified: true,
+      ...(accessToken ? { accessToken, refreshToken, expiresAt } : {}),
+      message: 'Email verified and account activated.',
       user: {
         id: createdUserId,
         email: normalizedEmail,
         fullName,
+        timezone,
         emailVerified: true,
+        createdAt,
+        lastLoginAt: nowIso,
       },
     };
   },

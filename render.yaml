@@ -33,6 +33,8 @@ services:
         sync: false
       - key: DEVICE_COMMAND_HMAC_SECRET
         sync: false
+      - key: LOGIN_OTP_REQUIRED
+        value: "true"
       - key: FIREBASE_PROJECT_ID
         sync: false
       - key: BREVO_API_KEY

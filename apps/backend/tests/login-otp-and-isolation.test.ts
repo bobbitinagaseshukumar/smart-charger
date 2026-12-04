@@ -199,6 +199,8 @@ function makeTableClient(table: string, scopeOwnerId?: string) {
   };
 }
 
+const mockState = vi.hoisted(() => ({ loginOtpRequired: 'true' as 'true' | 'false' }));
+
 vi.mock('../src/config/env.js', () => ({
   getEnv: () => ({
     NODE_ENV: 'test',
@@ -219,6 +221,7 @@ vi.mock('../src/config/env.js', () => ({
     AUTH_RATE_LIMIT_MAX: 50,
     EXPO_PUSH_ENABLED: 'false',
     EXPO_ACCESS_TOKEN: '',
+    LOGIN_OTP_REQUIRED: mockState.loginOtpRequired,
     FIREBASE_PROJECT_ID: '',
     BREVO_API_KEY: 'test-brevo-key',
     BREVO_SENDER_EMAIL: 'security@smartswitch.example.com',
@@ -410,7 +413,8 @@ describe('Mandatory Login OTP, Multi-User Data Isolation, Selected Deletion & Ac
     );
   });
 
-  it('enforces mandatory Brevo numeric OTP on login, rejects wrong/reused/unverified sessions, and blocks unverified JWT dashboard access', async () => {
+  it('enforces mandatory Brevo numeric OTP on every login when LOGIN_OTP_REQUIRED=true, rejects wrong/reused/unverified sessions, and blocks unverified JWT dashboard access', async () => {
+    mockState.loginOtpRequired = 'true';
     const loginRes = await request(app)
       .post('/api/auth/login')
       .set('X-Forwarded-For', nextIp())

@@ -266,9 +266,11 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
         </AuthProvider>
       </ThemeProvider>
     );
-    expect(screen.getByRole('heading', { name: /Add Device/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Initiate Pairing Intent/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/public ID/i);
+    expect(screen.getByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Pair via Wi-Fi/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/device identifier/i);
+    fireEvent.click(screen.getByRole('button', { name: /Connect using Bluetooth/i }));
+    expect(screen.getByRole('button', { name: /Search Bluetooth Devices/i })).toBeInTheDocument();
   });
 
   it('supports PAUSED mode, schedule conflict/hold-off badges, and telemetry fallback provenance honestly', () => {
@@ -807,7 +809,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByText('emergency_off_enabled')).toBeInTheDocument();
   });
 
-  it('enforces 6-char password minimum and renders responsive 6-box OTP verification for Registration', async () => {
+  it('enforces 12-char strong password policy, verifies registration OTP, and redirects directly to SMART SWITCH Home without a second login', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -840,30 +842,68 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
               data: {
                 verified: true,
                 registrationCompleted: true,
-                message: 'Email verified and account created! You can now sign in.',
+                otpVerified: true,
+                accessToken: 'reg-auto-jwt-1',
+                refreshToken: 'reg-auto-ref-1',
+                expiresAt: 2000000000,
+                message: 'Email verified and account activated.',
+                user: {
+                  id: 'u-new-1',
+                  email: 'seshu@example.com',
+                  fullName: 'Seshu Kumar',
+                  timezone: 'UTC',
+                  emailVerified: true,
+                  createdAt: '2026-12-04T00:00:00Z',
+                },
               },
             }),
           };
         }
-        return { ok: false, status: 401, json: async () => ({}) };
+        if (url.includes('/api/dashboard/overview')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                totalDevices: 0,
+                connectedDevices: 0,
+                disconnectedDevices: 0,
+                activeChargingDevices: 0,
+                unreadNotifications: 0,
+                recentActivity: [],
+                devices: [],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/notifications/critical-alerts')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
+        if (url.includes('/api/admin/session')) {
+          return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
+        }
+        if (url.includes('/api/notifications')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
       })
     );
 
     renderAt('/register');
     fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Seshu Kumar' } });
     fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'seshu@example.com' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: '12345' } });
-    expect(screen.getByText(/Minimum 6 characters/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Minimum 12 characters/i)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc123' } });
+    expect(screen.getByText(/Minimum 12 characters/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: '12345' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc123' } });
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/Minimum 6 characters/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Minimum 12 characters/i);
 
-    // Accept exact 6-character password
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'abc123' } });
-    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'abc123' } });
+    // Accept strong 12+ character password matching all requirements
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Smart@Switch2026' } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'Smart@Switch2026' } });
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
 
     expect(await screen.findByRole('heading', { name: /Enter 6-Digit OTP/i })).toBeInTheDocument();
@@ -875,10 +915,16 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect((screen.getByLabelText('Verification digit 6 of 6') as HTMLInputElement).value).toBe('1');
 
     fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Complete Registration/i }));
-    expect(await screen.findByRole('heading', { name: /Registration Complete/i })).toBeInTheDocument();
+    // Immediately enters authenticated Home Dashboard with first-time Wi-Fi & Bluetooth pairing guidance
+    expect(await screen.findByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Connect using Wi-Fi/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Connect using Bluetooth/i })).toBeInTheDocument();
+    expect(screen.getByText(/Device: Not connected/i)).toBeInTheDocument();
+    cleanup();
+    window.localStorage.clear();
   });
 
-  it('normalizes WebSocket client URLs and enforces mandatory 6-digit Login OTP before opening Direct Charging Control Dashboard', async () => {
+  it('normalizes WebSocket URLs, completes mandatory Login OTP, restores session on reopen, and displays SMART SWITCH Home control cleanly', async () => {
     expect(buildClientWsUrl('wss://smart-charger.onrender.com')).toBe('wss://smart-charger.onrender.com/ws/client');
     expect(buildClientWsUrl('wss://smart-charger.onrender.com/')).toBe('wss://smart-charger.onrender.com/ws/client');
     expect(buildClientWsUrl('wss://smart-charger.onrender.com/ws/client')).toBe('wss://smart-charger.onrender.com/ws/client');
@@ -916,6 +962,29 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
               data: {
                 accessToken: 'verified-jwt-123',
                 refreshToken: 'verified-ref-123',
+                expiresAt: 2000000000,
+                otpVerified: true,
+                user: {
+                  id: 'u-op-1',
+                  email: 'operator@example.com',
+                  fullName: 'Operator One',
+                  timezone: 'UTC',
+                  emailVerified: true,
+                  createdAt: '2026-12-01T00:00:00Z',
+                },
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/auth/refresh')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                accessToken: 'restored-jwt-456',
+                refreshToken: 'restored-ref-456',
                 expiresAt: 2000000000,
                 otpVerified: true,
                 user: {
@@ -1026,16 +1095,19 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
         if (url.includes('/api/admin/session')) {
           return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
         }
+        if (url.includes('/api/admin/session')) {
+          return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
+        }
         if (url.includes('/api/notifications')) {
           return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }) };
         }
-        return { ok: false, status: 401, json: async () => ({}) };
+        return { ok: false, status: 404, json: async () => ({}) };
       })
     );
 
     renderAt('/login');
     fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'operator@example.com' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pass12' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Smart@Switch2026' } });
     fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
 
     expect(await screen.findByRole('heading', { name: /Verify Your Sign-In/i })).toBeInTheDocument();
@@ -1045,10 +1117,17 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Open Dashboard/i }));
 
-    expect(await screen.findByRole('heading', { name: /Charging Control Dashboard/i })).toBeInTheDocument();
-    expect(await screen.findByText(/Direct Charging Control/i)).toBeInTheDocument();
-    expect(screen.getByText(/Hardware Offline:/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: /Office Switch/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Device Not Connected \(Offline\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/No Active Device Link/i)).toBeInTheDocument();
     expect(screen.getByText(/Not reported/i)).toBeInTheDocument();
+    expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('verified-ref-123');
+
+    // Simulating reopening the app restores directly to /app in 1 refresh request
+    cleanup();
+    renderAt('/');
+    expect(await screen.findByRole('heading', { level: 2, name: /Office Switch/i })).toBeInTheDocument();
+
     cleanup();
     window.localStorage.clear();
   });

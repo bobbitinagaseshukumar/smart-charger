@@ -42,6 +42,17 @@ function getOrInitFirebaseApp(): FirebaseApp {
   return app;
 }
 
+const GOOGLE_REDIRECT_PENDING_KEY = 'smart_switch_google_redirect_pending';
+
+export function hasPendingGoogleRedirect(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage?.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export async function signInWithGooglePopup(): Promise<{
   idToken: string;
   email: string | null;
@@ -66,8 +77,13 @@ export async function signInWithGooglePopup(): Promise<{
     const code =
       typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
     if (code === 'auth/popup-blocked') {
+      try {
+        window.sessionStorage?.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+      } catch {
+        // Ignore storage error
+      }
       await signInWithRedirect(auth, provider);
-      throw new Error('Redirecting to Google Sign-In because popup windows were blocked by your browser.');
+      throw new Error('Redirecting to Google account selection...');
     }
     throw err;
   }
@@ -78,8 +94,11 @@ export async function consumeGoogleRedirectSignIn(): Promise<{
   email: string | null;
   displayName: string | null;
 } | null> {
-  if (!isFirebaseConfigured() || typeof window === 'undefined') return null;
+  if (!isFirebaseConfigured() || typeof window === 'undefined' || !hasPendingGoogleRedirect()) {
+    return null;
+  }
   try {
+    window.sessionStorage?.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
     const app = getOrInitFirebaseApp();
     const auth = getAuth(app);
     const result = await getRedirectResult(auth);

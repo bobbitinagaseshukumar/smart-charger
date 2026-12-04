@@ -9,6 +9,7 @@ export * from './ui/ErrorState';
 export * from './ui/OtpInputGroup';
 export * from './domain/DeviceStatusBadge';
 export * from './domain/ConnectionIndicator';
+export * from './domain/DeviceConnectionWizard';
 export * from './domain/DeviceCard';
 export * from './domain/ChargingStatusCard';
 export * from './domain/BatteryPercentageCard';

@@ -1091,3 +1091,221 @@ textarea {
   border-bottom: none;
   padding-bottom: 0;
 }
+
+
+/* Premium 3D circular energy loop loader (lightweight CSS 3D + reduced-motion safe) */
+.ss-loader-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  gap: 12px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 42%, #0b1f3a 0%, #050b18 55%, #02050b 100%);
+  color: #f8fafc;
+}
+
+.ss-loader-fullscreen {
+  min-height: 100vh;
+  border-radius: 0;
+  width: 100%;
+}
+
+.ss-loader-orbit {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 520px;
+}
+
+.ss-loader-glow {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.34) 0%, rgba(2, 132, 199, 0.14) 55%, transparent 75%);
+}
+
+.ss-loader-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid rgba(56, 189, 248, 0.2);
+}
+
+.ss-loader-ring-outer {
+  inset: 4px;
+  border-top-color: #22d3ee;
+  border-right-color: #38bdf8;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+  animation: ss-spin-outer 3.1s linear infinite;
+}
+
+.ss-loader-ring-mid {
+  inset: 14px;
+  border-bottom-color: #67e8f9;
+  border-left-color: #0284c7;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.3);
+  animation: ss-spin-mid 2.4s linear infinite;
+}
+
+.ss-loader-ring-inner {
+  inset: 26px;
+  border-top-color: #e0f2fe;
+  border-right-color: rgba(34, 211, 238, 0.45);
+  animation: ss-spin-inner 1.9s linear infinite;
+}
+
+.ss-loader-particle {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e0f7ff;
+  box-shadow: 0 0 10px 2px rgba(34, 211, 238, 0.85);
+}
+
+.ss-loader-particle-a {
+  top: 4px;
+  left: 50%;
+  transform-origin: 0 70px;
+  animation: ss-orbit 2.8s linear infinite;
+}
+
+.ss-loader-particle-b {
+  bottom: 14px;
+  left: 50%;
+  transform-origin: 0 -60px;
+  animation: ss-orbit 3.6s linear infinite reverse;
+}
+
+.ss-loader-particle-c {
+  top: 26px;
+  left: 50%;
+  transform-origin: 0 48px;
+  animation: ss-orbit 2.2s linear infinite;
+}
+
+.ss-loader-core {
+  position: relative;
+  z-index: 2;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #67e8f9;
+  background: rgba(8, 25, 48, 0.85);
+  border: 1.5px solid rgba(103, 232, 249, 0.5);
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+}
+
+.ss-loader-brand {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f8fafc;
+}
+
+.ss-loader-label {
+  font-size: 13.5px;
+  color: #94a3b8;
+}
+
+.ss-loader-track {
+  width: min(220px, 68vw);
+  height: 4px;
+  border-radius: 999px;
+  background: #111d30;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.ss-loader-fill {
+  height: 100%;
+  width: 45%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0284c7, #38bdf8, #67e8f9);
+  animation: ss-progress-sweep 1.35s ease-in-out infinite;
+}
+
+@keyframes ss-spin-outer {
+  0% { transform: rotateX(58deg) rotateY(-18deg) rotateZ(0deg); }
+  100% { transform: rotateX(58deg) rotateY(-18deg) rotateZ(360deg); }
+}
+
+@keyframes ss-spin-mid {
+  0% { transform: rotateX(-52deg) rotateY(24deg) rotateZ(0deg); }
+  100% { transform: rotateX(-52deg) rotateY(24deg) rotateZ(-360deg); }
+}
+
+@keyframes ss-spin-inner {
+  0% { transform: rotateX(22deg) rotateY(48deg) rotateZ(0deg); }
+  100% { transform: rotateX(22deg) rotateY(48deg) rotateZ(360deg); }
+}
+
+@keyframes ss-orbit {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes ss-progress-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-loader-ring-outer,
+  .ss-loader-ring-mid,
+  .ss-loader-ring-inner,
+  .ss-loader-particle,
+  .ss-loader-fill {
+    animation: none;
+  }
+}
+
+/* Prominent central smart power switch */
+.ss-power-hero-btn {
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  border: 3px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-primary);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.ss-power-hero-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.ss-power-hero-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ss-power-hero-btn.is-on {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.14), 0 10px 26px rgba(16, 185, 129, 0.22);
+}
+
+.ss-power-hero-btn.is-off {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: 0 6px 20px rgba(2, 132, 199, 0.14);
+}

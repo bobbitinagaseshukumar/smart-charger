@@ -4,6 +4,7 @@ build/
 .expo/
 .vercel/
 coverage/
+.idea/
 *.tsbuildinfo
 .DS_Store
 
