@@ -44,14 +44,17 @@ function getOrInitFirebaseApp(): FirebaseApp {
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   if (!analyticsInitialized && typeof window !== 'undefined' && firebaseConfig.measurementId) {
     analyticsInitialized = true;
-    void isAnalyticsSupported().then((supported) => {
-      if (supported) getAnalytics(app);
-    });
+    void isAnalyticsSupported()
+      .then((supported) => {
+        if (supported) getAnalytics(app);
+      })
+      .catch(() => undefined);
   }
   return app;
 }
 
 const GOOGLE_REDIRECT_PENDING_KEY = 'smart_switch_google_redirect_pending';
+const GOOGLE_REDIRECT_TRIED_KEY = 'smart_switch_google_redirect_tried';
 
 export function hasPendingGoogleRedirect(): boolean {
   if (typeof window === 'undefined') return false;
@@ -85,9 +88,16 @@ export async function signInWithGooglePopup(): Promise<{
   } catch (err) {
     const code =
       typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
-    if (code === 'auth/popup-blocked') {
+    const alreadyTriedRedirect =
+      typeof window !== 'undefined' &&
+      window.sessionStorage?.getItem(GOOGLE_REDIRECT_TRIED_KEY) === '1';
+    if (
+      code === 'auth/popup-blocked' ||
+      (code === 'auth/internal-error' && !alreadyTriedRedirect)
+    ) {
       try {
         window.sessionStorage?.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+        window.sessionStorage?.setItem(GOOGLE_REDIRECT_TRIED_KEY, '1');
       } catch {
         // Ignore storage error
       }
@@ -112,6 +122,11 @@ export async function consumeGoogleRedirectSignIn(): Promise<{
     const auth = getAuth(app);
     const result = await getRedirectResult(auth);
     if (!result?.user) return null;
+    try {
+      window.sessionStorage?.removeItem(GOOGLE_REDIRECT_TRIED_KEY);
+    } catch {
+      // Ignore storage error
+    }
     const idToken = await result.user.getIdToken(true);
     return {
       idToken,

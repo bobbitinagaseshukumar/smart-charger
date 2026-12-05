@@ -242,6 +242,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? 'This domain is not authorized in Firebase OAuth settings. Please contact the administrator.'
           : code === 'auth/network-request-failed'
           ? 'Network connection failed while contacting Google Sign-In.'
+          : code === 'auth/internal-error'
+          ? 'Google Sign-In could not initialize. Confirm Firebase Google provider & authorized domains are enabled and retry.'
           : err instanceof Error
           ? err.message
           : 'Google sign-in failed.';
