@@ -745,7 +745,7 @@ describe('Prompt 13: Centralized Safety Engine, Fault Detection & Recovery Manag
 
   it('12. generates idempotent shutdown POWER_OFF commands across repeated fault telemetry', async () => {
     state.chargingConfigs[0].desired_charging_state = 'ON';
-    const baseMs = Date.now();
+    const baseMs = Math.floor(Date.now() / 60_000) * 60_000 + 10_000;
     await deviceTelemetryService.ingestControllerTelemetry({
       deviceId: DEVICE_ID,
       ownerId: OWNER_ID,

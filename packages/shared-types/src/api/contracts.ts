@@ -11,7 +11,7 @@ import type {
   StaleTelemetryPolicy,
   TargetDeviceCategory,
   TargetDeviceProfile,
-} from '../domain/charging';
+} from '../domain/charging.js';
 
 export interface ApiError {
   code:
@@ -992,7 +992,7 @@ export interface AutomationStatusSummary {
     expiresAt: string | null;
     reason?: string | null;
   } | null;
-  chargingLifecycleState?: import('../domain/charging').ChargingLifecycleState;
+  chargingLifecycleState?: import('../domain/charging.js').ChargingLifecycleState;
 }
 
 export interface ManualOverrideRequest {
@@ -1198,7 +1198,7 @@ export interface DeviceHealthSnapshotDto {
   safetyLocked: boolean;
   safetyLockReason: string | null;
   activeFaultCount: number;
-  liveElectrical?: import('../domain/charging').LiveElectricalSnapshot | null;
+  liveElectrical?: import('../domain/charging.js').LiveElectricalSnapshot | null;
   metrics: {
     outputVoltage: { value: number | null; unit: string; available: boolean; isStale: boolean };
     outputCurrent: { value: number | null; unit: string; available: boolean; isStale: boolean };
@@ -1348,9 +1348,9 @@ export interface AdminSessionContextDto {
   userId: string;
   email: string;
   fullName: string;
-  role: import('../domain/charging').AdminRole;
+  role: import('../domain/charging.js').AdminRole;
   roleLabel: string;
-  permissions: import('../domain/charging').AdminPermission[];
+  permissions: import('../domain/charging.js').AdminPermission[];
   source: 'database' | 'env_bootstrap';
 }
 
@@ -1539,9 +1539,9 @@ export interface AdminRoleAssignmentDto {
   userId: string;
   email: string | null;
   fullName: string | null;
-  role: import('../domain/charging').AdminRole;
+  role: import('../domain/charging.js').AdminRole;
   roleLabel: string;
-  permissions: import('../domain/charging').AdminPermission[];
+  permissions: import('../domain/charging.js').AdminPermission[];
   isActive: boolean;
   grantedBy: string | null;
   grantReason: string | null;

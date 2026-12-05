@@ -7,13 +7,15 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:shared-types": "npm run build --workspace=@smart-switch/shared-types",
+    "typecheck": "npm run build:shared-types && npm run typecheck --workspaces --if-present",
+    "pretest": "npm run build:shared-types",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build:backend",
-    "build:backend": "npm run build --workspace=apps/backend",
+    "build:backend": "npm run build:shared-types && npm run build --workspace=apps/backend",
     "start": "npm run start --workspace=apps/backend",
     "dev": "npm run start --workspace=apps/backend",
-    "build:web": "npm run build --workspace=apps/web",
+    "build:web": "npm run build:shared-types && npm run build --workspace=apps/web",
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:backend": "npm run dev --workspace=apps/backend",
     "db:migrate": "node supabase/scripts/migrate.mjs",

@@ -1,4 +1,4 @@
-import type { ApiError, ApiResult } from '../api/contracts';
+import type { ApiError, ApiResult } from '../api/contracts.js';
 
 export interface HttpClientConfig {
   baseUrl: string;

@@ -149,7 +149,7 @@ import type {
   VerifyPasswordOtpResponse,
   VerifyRegistrationOtpRequest,
   VerifyRegistrationOtpResponse,
-} from '../api/contracts';
+} from '../api/contracts.js';
 import type {
   AdminPermission,
   AdminRole,
@@ -158,8 +158,8 @@ import type {
   ChargingSchedule,
   SmartSwitchDevice,
   TargetDeviceProfile,
-} from '../domain/charging';
-import { SmartSwitchHttpClient } from './httpClient';
+} from '../domain/charging.js';
+import { SmartSwitchHttpClient } from './httpClient.js';
 
 export interface SmartSwitchApiServices {
   http: SmartSwitchHttpClient;
@@ -1589,7 +1589,7 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
     getElectricalAnalytics: (
       params?: { deviceId?: string; from?: string; to?: string; timezone?: string; limit?: number },
       signal?: AbortSignal
-    ): Promise<ApiResult<import('../api/contracts').ElectricalTelemetryAnalyticsResponse>> => {
+    ): Promise<ApiResult<import('../api/contracts.js').ElectricalTelemetryAnalyticsResponse>> => {
       const qs = new URLSearchParams();
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
       if (params?.from) qs.set('from', params.from);
@@ -1597,7 +1597,7 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
       if (params?.timezone) qs.set('timezone', params.timezone);
       if (params?.limit) qs.set('limit', String(params.limit));
       const q = qs.toString();
-      return http.request<import('../api/contracts').ElectricalTelemetryAnalyticsResponse>(
+      return http.request<import('../api/contracts.js').ElectricalTelemetryAnalyticsResponse>(
         `/api/analytics/electrical${q ? `?${q}` : ''}`,
         { signal }
       );
