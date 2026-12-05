@@ -174,6 +174,7 @@ vi.mock('../src/middleware/authenticate.js', () => ({
 }));
 
 import { createApp } from '../src/app.js';
+import { resetEnvCacheForTests } from '../src/config/env.js';
 
 function baseCtx(overrides: Partial<DeviceAutomationContext> = {}): DeviceAutomationContext {
   const nowIso = '2026-12-03T14:00:00.000Z';
@@ -385,6 +386,8 @@ describe('Prompt 16 Smart Charging Automation & Scheduling Engine', () => {
   });
 
   it('serves normalized automation rule, PATCH schedule, custom rules, and history routes', async () => {
+    process.env.DEVICE_COMMAND_HMAC_SECRET = 'test-smart-auto-hmac-secret-01';
+    resetEnvCacheForTests();
     const getRes = await request(app)
       .get(`/api/devices/${DEV_UUID}/automation`)
       .set('Authorization', 'Bearer token');

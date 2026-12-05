@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isSourceAllowedForTargetKind } from '../../../services/telemetry.service.js';
 import type { BatteryTelemetryProvider } from '../interfaces/battery-provider.interface.js';
 import type { BatteryTelemetryInput, TelemetryClassification } from '../domain/automation.types.js';
 import { classifyBatteryTelemetry } from '../engine/threshold.evaluator.js';
@@ -12,9 +13,12 @@ export class SupabaseBatteryTelemetryService implements BatteryTelemetryProvider
     this.client = client;
   }
 
-  public async getLatestReading(deviceId: string): Promise<BatteryTelemetryInput> {
+  public async getLatestReading(
+    deviceId: string,
+    targetDeviceKind?: string | null
+  ): Promise<BatteryTelemetryInput> {
     const row = await automationRepository.getLatestPhoneTelemetry(this.client, deviceId);
-    if (!row) {
+    if (!row || !isSourceAllowedForTargetKind(row.source, targetDeviceKind)) {
       return {
         percentage: null,
         reportedAt: null,

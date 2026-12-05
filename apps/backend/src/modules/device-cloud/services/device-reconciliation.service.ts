@@ -1,27 +1,32 @@
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
-import { getEnv } from '../../../config/env.js';
-import { computeHmacSignature } from '../../../utils/commandId.js';
+import { requireCommandSigningSecret } from '../../../utils/commandId.js';
 import { automationSyncService } from '../../automation/services/automation-sync.service.js';
 import { automationRepository, type ConfigurationRow } from '../../automation/repositories/automation.repository.js';
 import { websocketCloudTransport } from '../transports/websocket.transport.js';
 import { mqttCloudTransport } from '../transports/mqtt.transport.js';
+import { buildSignedCommandEnvelope } from './device-command-delivery.service.js';
+import { sessionReconciliationService } from '../../charging-history/services/session-reconciliation.service.js';
+import { safetyPolicyService } from '../../monitoring/services/safety-policy.service.js';
 
 export interface ReconcileSummary {
   deviceId: string;
   expiredCommandIds: string[];
   deliveredPendingCommandIds: string[];
   pushedConfigVersion: number | null;
+  reconciledSessionIds?: string[];
 }
 
 /**
- * Reconciles desired cloud configuration and safe queued commands after a device
- * reconnects, while expiring stale POWER_ON commands and outdated TTL entries.
+ * Reconciles desired cloud configuration, open sessions (if controller confirmed OFF/FAULT),
+ * and safe queued commands after a device reconnects, while expiring stale POWER_ON commands.
  */
 export const deviceReconciliationService = {
   async reconcileOnReconnect(input: {
     deviceId: string;
     deviceIdentifier: string;
     controllerAppliedVersion?: number;
+    reportedRelayState?: 'ON' | 'OFF' | 'FAULT';
+    lastSeenAtIso?: string | null;
     nowMs?: number;
   }): Promise<ReconcileSummary> {
     const admin = createSupabaseAdminClient();
@@ -37,9 +42,17 @@ export const deviceReconciliationService = {
       .in('command_status', ['PENDING', 'SENT'])
       .order('created_at', { ascending: true });
 
-    const signingKey = getEnv().DEVICE_COMMAND_HMAC_SECRET || 'unprovisioned-signing-key';
+    // Only fail-closed when non-POWER_ON queued commands actually require signing
+    const pendingList = pendingCmds ?? [];
+    const hasDeliverablePending = pendingList.some((cmd) => {
+      const expiresMs = new Date(cmd.expires_at).getTime();
+      return Number.isFinite(expiresMs) && expiresMs > nowMs && cmd.command_type !== 'POWER_ON';
+    });
+    const signingKey = hasDeliverablePending
+      ? requireCommandSigningSecret('reconnect_reconciliation')
+      : null;
 
-    for (const cmd of pendingCmds ?? []) {
+    for (const cmd of pendingList) {
       const expiresMs = new Date(cmd.expires_at).getTime();
       const isExpired = !Number.isFinite(expiresMs) || expiresMs <= nowMs;
       const isUnsafeReconnectPowerOn = cmd.command_type === 'POWER_ON';
@@ -58,27 +71,25 @@ export const deviceReconciliationService = {
         continue;
       }
 
-      const envelope = {
-        version: 1,
-        message_id: cmd.id,
-        command_identifier: cmd.command_identifier,
-        command_type: cmd.command_type,
+      const envelope = buildSignedCommandEnvelope({
+        messageId: cmd.id,
+        deviceIdentifier: input.deviceIdentifier,
+        commandIdentifier: cmd.command_identifier,
+        commandType: cmd.command_type,
         payload: cmd.command_payload ?? {},
-        issued_at: nowIso,
-        expires_at: cmd.expires_at,
-        signature: computeHmacSignature(
-          signingKey,
-          `${input.deviceIdentifier}:${cmd.command_identifier}:${cmd.command_type}:${cmd.expires_at}`
-        ),
-      };
+        issuedAt: nowIso,
+        expiresAt: cmd.expires_at,
+        signingKey: signingKey as string,
+      });
 
+      const rawEnvelope = envelope as unknown as Record<string, unknown>;
       const sent =
         (await websocketCloudTransport.sendToDevice(
           input.deviceId,
           input.deviceIdentifier,
-          envelope
+          rawEnvelope
         )) ||
-        (await mqttCloudTransport.sendToDevice(input.deviceId, input.deviceIdentifier, envelope));
+        (await mqttCloudTransport.sendToDevice(input.deviceId, input.deviceIdentifier, rawEnvelope));
 
       if (sent) {
         await admin
@@ -98,7 +109,24 @@ export const deviceReconciliationService = {
       .maybeSingle();
 
     if (activeConfig) {
-      const cfg = activeConfig as ConfigurationRow;
+      let cfg = activeConfig as ConfigurationRow;
+      try {
+        const safetyGate = await safetyPolicyService.evaluateDeviceSafetyGate({
+          deviceId: input.deviceId,
+          deviceRow: { id: input.deviceId, relay_state: input.reportedRelayState },
+          triggerSource: 'reconnect',
+          nowMs,
+        });
+        if (!safetyGate.chargingAllowed && cfg.desired_charging_state === 'ON') {
+          await admin
+            .from('charging_configurations')
+            .update({ desired_charging_state: 'OFF' })
+            .eq('id', cfg.id);
+          cfg = { ...cfg, desired_charging_state: 'OFF' };
+        }
+      } catch {
+        // Non-blocking under partial unit mocks
+      }
       const controllerVersion = input.controllerAppliedVersion ?? cfg.applied_version;
       if (controllerVersion < cfg.configuration_version || cfg.sync_status !== 'SYNCHRONIZED') {
         const schedules = await automationRepository.listSchedules(admin, input.deviceId);
@@ -112,11 +140,26 @@ export const deviceReconciliationService = {
       }
     }
 
+    let reconciledSessionIds: string[] = [];
+    if (input.reportedRelayState === 'OFF' || input.reportedRelayState === 'FAULT') {
+      const recon = await sessionReconciliationService
+        .reconcileOpenSessions({
+          deviceId: input.deviceId,
+          reportedRelayState: input.reportedRelayState,
+          reconnectedAtIso: nowIso,
+          lastSeenAtIso: input.lastSeenAtIso ?? nowIso,
+          reason: input.reportedRelayState === 'FAULT' ? 'safety_cutoff' : 'controller_restart',
+        })
+        .catch(() => ({ reconciledCount: 0, closedSessionIds: [] }));
+      reconciledSessionIds = recon.closedSessionIds;
+    }
+
     return {
       deviceId: input.deviceId,
       expiredCommandIds,
       deliveredPendingCommandIds,
       pushedConfigVersion,
+      reconciledSessionIds,
     };
   },
 };

@@ -8,17 +8,21 @@ import type {
   ThresholdConfig,
 } from '../domain/automation.types.js';
 import { validateThresholdPair } from '../domain/automation.validation.js';
+import { resolveBatterySourceCategory } from '../../../services/telemetry.service.js';
 
 export function classifyBatteryTelemetry(
   telemetry: BatteryTelemetryInput,
   nowMs: number
 ): TelemetryClassification {
+  const sourceCategory = telemetry.source ? resolveBatterySourceCategory(telemetry.source) : 'UNAVAILABLE';
   if (telemetry.percentage === null || telemetry.percentage === undefined || !telemetry.reportedAt) {
     return {
       freshness: TelemetryFreshness.UNAVAILABLE,
       percentage: null,
       reportedAt: null,
-      reason: 'No phone battery percentage reading has been reported.',
+      reason: 'No verified battery percentage reading is available for this device.',
+      source: telemetry.source ?? null,
+      sourceCategory: 'UNAVAILABLE',
     };
   }
 
@@ -33,6 +37,8 @@ export function classifyBatteryTelemetry(
       percentage: null,
       reportedAt: telemetry.reportedAt,
       reason: `Rejected invalid battery percentage (${String(telemetry.percentage)}).`,
+      source: telemetry.source ?? null,
+      sourceCategory,
     };
   }
 
@@ -43,6 +49,8 @@ export function classifyBatteryTelemetry(
       percentage: null,
       reportedAt: telemetry.reportedAt,
       reason: 'Battery telemetry timestamp is not a valid ISO-8601 date.',
+      source: telemetry.source ?? null,
+      sourceCategory,
     };
   }
 
@@ -52,6 +60,8 @@ export function classifyBatteryTelemetry(
       percentage: null,
       reportedAt: telemetry.reportedAt,
       reason: 'Battery telemetry timestamp is ahead of server clock beyond allowed skew.',
+      source: telemetry.source ?? null,
+      sourceCategory,
     };
   }
 
@@ -63,6 +73,8 @@ export function classifyBatteryTelemetry(
         percentage: telemetry.percentage,
         reportedAt: telemetry.reportedAt,
         reason: 'Ignored out-of-order battery reading older than latest accepted reading.',
+        source: telemetry.source ?? null,
+        sourceCategory,
       };
     }
   }
@@ -72,7 +84,9 @@ export function classifyBatteryTelemetry(
       freshness: TelemetryFreshness.STALE,
       percentage: telemetry.percentage,
       reportedAt: telemetry.reportedAt,
-      reason: 'Phone battery telemetry has exceeded the 15-minute freshness window.',
+      reason: 'Device battery telemetry has exceeded the 15-minute freshness window.',
+      source: telemetry.source ?? null,
+      sourceCategory,
     };
   }
 
@@ -80,7 +94,9 @@ export function classifyBatteryTelemetry(
     freshness: TelemetryFreshness.FRESH,
     percentage: Math.round(telemetry.percentage),
     reportedAt: telemetry.reportedAt,
-    reason: 'Fresh phone battery reading available.',
+    reason: 'Fresh verified device battery reading available.',
+    source: telemetry.source ?? null,
+    sourceCategory,
   };
 }
 

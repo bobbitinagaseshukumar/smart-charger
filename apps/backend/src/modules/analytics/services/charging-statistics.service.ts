@@ -13,6 +13,12 @@ export interface SessionRecordForStats {
   start_trigger?: string | null;
   measured_energy_wh?: number | null;
   estimated_energy_wh?: number | null;
+  target_profile_id?: string | null;
+  target_category_snapshot?: string | null;
+  target_display_name_snapshot?: string | null;
+  peak_power_w?: number | null;
+  average_power_w?: number | null;
+  incomplete_telemetry?: boolean;
 }
 
 export interface DeviceRecordForStats {
@@ -69,7 +75,7 @@ export function formatBucketInTimezone(
 export function computeSessionOverview(
   devices: DeviceRecordForStats[],
   sessions: SessionRecordForStats[],
-  rateConfig?: { ratePerKwh: number | null; currency: string }
+  rateConfig?: { ratePerKwh: number | null; currency: string; faultCount?: number }
 ) {
   const completedDurations = sessions
     .map((s) => s.duration_seconds)
@@ -111,6 +117,72 @@ export function computeSessionOverview(
     ? Number(((totalMeasuredEnergyWh / 1000) * rate).toFixed(2))
     : null;
 
+  const peakPowers = sessions
+    .map((s) => (typeof s.peak_power_w === 'number' && Number.isFinite(s.peak_power_w) ? s.peak_power_w : null))
+    .filter((v): v is number => v !== null);
+  const avgPowers = sessions
+    .map((s) => (typeof s.average_power_w === 'number' && Number.isFinite(s.average_power_w) ? s.average_power_w : null))
+    .filter((v): v is number => v !== null);
+  const coveredSessions = sessions.filter(
+    (s) => !s.incomplete_telemetry && (s.measured_energy_wh !== null || s.estimated_energy_wh !== null || s.average_power_w !== null)
+  ).length;
+  const telemetryCoveragePercent =
+    sessions.length > 0 ? Math.round((coveredSessions / sessions.length) * 100) : null;
+
+  const targetMap = new Map<
+    string,
+    {
+      targetProfileId: string | null;
+      displayName: string;
+      category: string;
+      sessions: number;
+      totalDurationSeconds: number;
+      energySum: number;
+      hasEnergy: boolean;
+    }
+  >();
+  const categoryMap = new Map<
+    string,
+    { category: string; sessions: number; energySum: number; hasEnergy: boolean }
+  >();
+
+  for (const s of sessions) {
+    const tId = s.target_profile_id ?? null;
+    const cat = s.target_category_snapshot ?? 'unverified';
+    const name = s.target_display_name_snapshot ?? (cat === 'unverified' ? 'Unassigned Target' : cat);
+    const tKey = tId ?? `cat:${cat}:${name}`;
+    const eVal = s.measured_energy_wh ?? s.estimated_energy_wh ?? null;
+    const tEntry = targetMap.get(tKey) ?? {
+      targetProfileId: tId,
+      displayName: name,
+      category: cat,
+      sessions: 0,
+      totalDurationSeconds: 0,
+      energySum: 0,
+      hasEnergy: false,
+    };
+    tEntry.sessions += 1;
+    tEntry.totalDurationSeconds += Number(s.duration_seconds ?? 0);
+    if (typeof eVal === 'number' && Number.isFinite(eVal)) {
+      tEntry.energySum += eVal;
+      tEntry.hasEnergy = true;
+    }
+    targetMap.set(tKey, tEntry);
+
+    const cEntry = categoryMap.get(cat) ?? {
+      category: cat,
+      sessions: 0,
+      energySum: 0,
+      hasEnergy: false,
+    };
+    cEntry.sessions += 1;
+    if (typeof eVal === 'number' && Number.isFinite(eVal)) {
+      cEntry.energySum += eVal;
+      cEntry.hasEnergy = true;
+    }
+    categoryMap.set(cat, cEntry);
+  }
+
   return {
     totalChargingSessions: sessions.length,
     activeChargingSessions: sessions.filter((s) => s.session_status === 'active').length,
@@ -125,6 +197,27 @@ export function computeSessionOverview(
     totalMeasuredEnergyWh,
     averageEnergyWhPerSession,
     hasMeasuredEnergyData,
+    peakObservedPowerW: peakPowers.length > 0 ? Math.max(...peakPowers) : null,
+    averageObservedPowerW:
+      avgPowers.length > 0
+        ? Number((avgPowers.reduce((a, b) => a + b, 0) / avgPowers.length).toFixed(2))
+        : null,
+    safetyShutdownCount: sessions.filter((s) => s.stop_reason === 'safety_cutoff').length,
+    faultCount: rateConfig?.faultCount ?? 0,
+    telemetryCoveragePercent,
+    perTargetDeviceBreakdown: Array.from(targetMap.values()).map((t) => ({
+      targetProfileId: t.targetProfileId,
+      displayName: t.displayName,
+      category: t.category,
+      sessions: t.sessions,
+      totalDurationSeconds: t.totalDurationSeconds,
+      totalEnergyWh: t.hasEnergy ? Number(t.energySum.toFixed(4)) : null,
+    })),
+    perCategoryEnergyBreakdown: Array.from(categoryMap.values()).map((c) => ({
+      category: c.category,
+      sessions: c.sessions,
+      totalEnergyWh: c.hasEnergy ? Number(c.energySum.toFixed(4)) : null,
+    })),
     estimatedCost: {
       available: costAvailable,
       amount: estimatedCostAmount,

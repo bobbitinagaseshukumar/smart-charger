@@ -30,6 +30,8 @@ export const manualOverrideSchema = z.object({
 export const startDurationChargingSchema = z.object({
   duration_minutes: z.coerce.number().int().min(1).max(720),
   command_identifier: z.string().trim().min(8).max(120).optional(),
+  replace_active: z.boolean().optional(),
+  requested_power_w: z.coerce.number().positive().max(240).optional(),
 });
 
 export const upsertScheduleSchema = z
@@ -38,6 +40,7 @@ export const upsertScheduleSchema = z
     start_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/),
     end_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/),
     timezone: z.string().trim().min(1).max(64).default('UTC'),
+    target_profile_id: z.string().uuid().nullable().optional(),
     repeat_days: z.array(z.coerce.number().int().min(0).max(6)).min(1),
     repeat_weekly: z.boolean().default(true),
     is_one_time: z.boolean().default(false),

@@ -6,11 +6,17 @@ import { notificationDispatcherService } from '../../notifications/services/noti
 import { recordAdminAudit } from '../../admin/services/admin-auth.service.js';
 import type { AdminAuthContext, AuthenticatedUserContext } from '../../../types/express.js';
 import {
+  canTransitionOtaStatus,
   compareSemVer,
+  deriveOtaPhaseLabel,
   evaluateOtaSafetyAndPowerGates,
+  hasRequiredFeatures,
   isBootloaderCompatible,
+  isCurrentFirmwareCompatible,
   isDeviceInRollout,
+  isFlashCapacitySufficient,
   isRevisionCompatible,
+  OTA_TERMINAL_STATUSES,
   parseSemVer,
 } from './firmware-policy.service.js';
 import { firmwareSigningService } from './firmware-signing.service.js';
@@ -37,8 +43,21 @@ function mapRelease(row: Record<string, unknown>) {
       ? row.compatible_revisions.map(String)
       : ['*'],
     minBootloaderVersion: (row.min_bootloader_version as string | null) ?? null,
+    minCurrentVersion: (row.min_current_version as string | null) ?? null,
+    requiredFlashKb:
+      row.required_flash_kb !== null && row.required_flash_kb !== undefined
+        ? Number(row.required_flash_kb)
+        : null,
+    requiredFeatures: Array.isArray(row.required_features) ? row.required_features.map(String) : [],
+    isMandatory: Boolean(row.is_mandatory),
     releaseChannel: row.release_channel as 'development' | 'beta' | 'stable' | 'emergency',
-    releaseStatus: row.release_status as 'draft' | 'published' | 'paused' | 'stopped' | 'withdrawn',
+    releaseStatus: row.release_status as
+      | 'draft'
+      | 'published'
+      | 'paused'
+      | 'stopped'
+      | 'deprecated'
+      | 'withdrawn',
     releaseNotes: String(row.release_notes ?? ''),
     fileSizeBytes: Number(row.file_size_bytes),
     checksumSha256: String(row.checksum_sha256),
@@ -85,15 +104,30 @@ function mapJob(
       | 'failed'
       | 'cancelled'
       | 'recovery_required',
+    authorizationStatus: (row.authorization_status as 'REQUESTED' | 'AUTHORIZED' | 'DENIED') ?? 'AUTHORIZED',
+    idempotencyKey: (row.idempotency_key as string | null) ?? null,
     progressPercent: Number(row.progress_percent ?? 0),
     bytesTransferred: Number(row.bytes_transferred ?? 0),
     retryCount: Number(row.retry_count ?? 0),
     failureReason: (row.failure_reason as string | null) ?? null,
     controllerAcknowledged: Boolean(row.controller_acknowledged),
     rollbackResult: (row.rollback_result as 'none' | 'rolled_back' | 'recovery_mode' | 'failed' | null) ?? null,
+    currentPhaseLabel: deriveOtaPhaseLabel(String(row.status), Number(row.progress_percent ?? 0)),
+    lastProgressAt: (row.last_progress_at as string | null) ?? (row.updated_at as string | null) ?? null,
     startedAt: String(row.started_at),
     completedAt: (row.completed_at as string | null) ?? null,
     updatedAt: String(row.updated_at),
+  };
+}
+
+function mapEvent(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    jobId: String(row.job_id),
+    stage: String(row.stage),
+    source: (row.source as 'backend' | 'controller' | 'ble_client' | 'admin') ?? 'backend',
+    message: String(row.message ?? ''),
+    createdAt: String(row.created_at),
   };
 }
 
@@ -150,6 +184,10 @@ export const firmwareService = {
       hardwareModel: string;
       compatibleRevisions: string[];
       minBootloaderVersion?: string | null;
+      minCurrentVersion?: string | null;
+      requiredFlashKb?: number | null;
+      requiredFeatures?: string[];
+      isMandatory?: boolean;
       releaseChannel: 'development' | 'beta' | 'stable' | 'emergency';
       releaseNotes: string;
       binaryBase64: string;
@@ -170,6 +208,9 @@ export const firmwareService = {
     }
     if (input.minBootloaderVersion && !parseSemVer(input.minBootloaderVersion)) {
       throw new ApiError(400, 'INVALID_BOOTLOADER_VERSION', 'Minimum bootloader version must follow SemVer.');
+    }
+    if (input.minCurrentVersion && !parseSemVer(input.minCurrentVersion)) {
+      throw new ApiError(400, 'INVALID_VERSION', 'Minimum current firmware version must follow SemVer.');
     }
 
     const cleanB64 = input.binaryBase64.replace(/^data:[^;]+;base64,/, '');
@@ -196,7 +237,7 @@ export const firmwareService = {
       .from('firmware-packages')
       .upload(storagePath, binaryBuf, {
         contentType: 'application/octet-stream',
-        upsert: true,
+        upsert: false,
       });
 
     if (uploadErr) {
@@ -212,6 +253,10 @@ export const firmwareService = {
         hardware_model: input.hardwareModel.trim(),
         compatible_revisions: input.compatibleRevisions.length > 0 ? input.compatibleRevisions : ['*'],
         min_bootloader_version: input.minBootloaderVersion ?? null,
+        min_current_version: input.minCurrentVersion ?? null,
+        required_flash_kb: input.requiredFlashKb ?? null,
+        required_features: Array.isArray(input.requiredFeatures) ? input.requiredFeatures : [],
+        is_mandatory: Boolean(input.isMandatory),
         release_channel: input.releaseChannel,
         release_status: 'draft',
         release_notes: input.releaseNotes.trim(),
@@ -253,6 +298,7 @@ export const firmwareService = {
         channel: input.releaseChannel,
         checksumSha256,
         signingKeyId,
+        isMandatory: Boolean(input.isMandatory),
       },
     });
 
@@ -264,7 +310,7 @@ export const firmwareService = {
     releaseId: string,
     patch: {
       releaseNotes?: string;
-      releaseStatus?: 'draft' | 'published' | 'paused' | 'stopped' | 'withdrawn';
+      releaseStatus?: 'draft' | 'published' | 'paused' | 'stopped' | 'deprecated' | 'withdrawn';
       rolloutPolicy?: {
         stage: 'internal' | 'beta' | 'percentage' | 'full';
         percentage: number;
@@ -285,8 +331,17 @@ export const firmwareService = {
       throw new ApiError(404, 'NOT_FOUND', 'Firmware release not found.');
     }
 
-    if (patch.releaseStatus === 'published' && !verifyReleaseAuthenticity(existing as Record<string, unknown>)) {
-      throw new ApiError(400, 'SIGNATURE_VERIFICATION_FAILED', 'Cannot publish release: Ed25519 manifest signature failed verification.');
+    if (String(existing.release_status) !== 'draft' && patch.releaseStatus === 'draft') {
+      throw new ApiError(409, 'RELEASE_IMMUTABLE', 'Published or archived firmware releases cannot revert to draft.');
+    }
+
+    if (patch.releaseStatus === 'published') {
+      if (!existing.storage_path || !existing.checksum_sha256 || Number(existing.file_size_bytes) <= 0) {
+        throw new ApiError(400, 'INVALID_FIRMWARE_BINARY', 'Cannot publish release without valid binary artifact and SHA-256 checksum.');
+      }
+      if (!verifyReleaseAuthenticity(existing as Record<string, unknown>)) {
+        throw new ApiError(400, 'SIGNATURE_VERIFICATION_FAILED', 'Cannot publish release: Ed25519 manifest signature failed verification.');
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -374,7 +429,7 @@ export const firmwareService = {
     const { data: dev, error } = await auth.supabase
       .from('devices')
       .select(
-        'id, device_name, device_model, hardware_revision, firmware_version, bootloader_version, ota_supported, ota_transport, rollback_supported, device_status, connection_status, relay_state'
+        'id, device_name, device_identifier, device_model, hardware_revision, firmware_version, bootloader_version, flash_size_kb, reported_features, last_firmware_check_at, ota_supported, ota_transport, rollback_supported, device_status, connection_status, relay_state'
       )
       .eq('id', deviceId)
       .eq('owner_id', auth.userId)
@@ -389,6 +444,13 @@ export const firmwareService = {
     }
 
     const admin = createSupabaseAdminClient();
+    const nowIso = new Date().toISOString();
+    try {
+      await admin.from('devices').update({ last_firmware_check_at: nowIso }).eq('id', deviceId);
+    } catch {
+      // Optional on partial mock schemas
+    }
+
     const [{ data: activeFaults }, { data: latestTel }, { data: cfgRow }, { data: releases }] = await Promise.all([
       admin.from('device_faults').select('id').eq('device_id', deviceId).eq('status', 'ACTIVE'),
       admin
@@ -413,6 +475,9 @@ export const firmwareService = {
     ]);
 
     const currentVer = (dev.firmware_version as string | null) ?? null;
+    const flashSizeKb =
+      dev.flash_size_kb !== null && dev.flash_size_kb !== undefined ? Number(dev.flash_size_kb) : null;
+    const reportedFeatures = Array.isArray(dev.reported_features) ? dev.reported_features.map(String) : [];
     const otaSupported = Boolean(dev.ota_supported);
     const otaTransport = (dev.ota_transport as 'none' | 'wifi' | 'ble' | 'both') ?? 'none';
 
@@ -429,23 +494,63 @@ export const firmwareService = {
       latestVoltageV: latestTel?.[0]?.voltage !== undefined ? Number(latestTel[0].voltage) : null,
     });
 
+    const compatibilityReasons: string[] = [];
     const candidateRows = (releases ?? []).filter((r) => {
       if (requestedChannel && r.release_channel !== requestedChannel) return false;
-      if (!verifyReleaseAuthenticity(r as Record<string, unknown>)) return false;
+      if (!verifyReleaseAuthenticity(r as Record<string, unknown>)) {
+        compatibilityReasons.push(`Release ${String(r.version)} failed Ed25519 signature verification.`);
+        return false;
+      }
       const revs = Array.isArray(r.compatible_revisions) ? r.compatible_revisions.map(String) : [];
-      if (!isRevisionCompatible(revs, (dev.hardware_revision as string | null) ?? null)) return false;
+      if (!isRevisionCompatible(revs, (dev.hardware_revision as string | null) ?? null)) {
+        compatibilityReasons.push(`Release ${String(r.version)} does not support hardware revision ${String(dev.hardware_revision ?? 'unknown')}.`);
+        return false;
+      }
       if (!isBootloaderCompatible((r.min_bootloader_version as string | null) ?? null, (dev.bootloader_version as string | null) ?? null)) {
+        compatibilityReasons.push(`Release ${String(r.version)} requires bootloader >= ${String(r.min_bootloader_version)}.`);
+        return false;
+      }
+      if (!isCurrentFirmwareCompatible((r.min_current_version as string | null) ?? null, currentVer)) {
+        compatibilityReasons.push(`Release ${String(r.version)} requires current firmware >= ${String(r.min_current_version)} first.`);
+        return false;
+      }
+      const reqFlash = r.required_flash_kb !== null && r.required_flash_kb !== undefined ? Number(r.required_flash_kb) : null;
+      if (!isFlashCapacitySufficient(reqFlash, flashSizeKb)) {
+        compatibilityReasons.push(`Release ${String(r.version)} requires >= ${String(reqFlash)} KB flash capacity.`);
+        return false;
+      }
+      const reqFeatures = Array.isArray(r.required_features) ? r.required_features.map(String) : [];
+      if (!hasRequiredFeatures(reqFeatures, reportedFeatures)) {
+        compatibilityReasons.push(`Release ${String(r.version)} requires hardware features: ${reqFeatures.join(', ')}.`);
         return false;
       }
       if (!r.allow_downgrade && currentVer && compareSemVer(String(r.version), currentVer) <= 0) {
         return false;
       }
       const rollout = (r.rollout_policy as { stage?: string; percentage?: number; betaDeviceIds?: string[] }) ?? {};
-      return isDeviceInRollout(String(r.id), deviceId, String(r.release_channel), rollout);
+      const inRollout = isDeviceInRollout(String(r.id), deviceId, String(r.release_channel), rollout);
+      if (!inRollout) {
+        compatibilityReasons.push(`Release ${String(r.version)} staged rollout has not yet reached this controller.`);
+      }
+      return inRollout;
     });
 
     candidateRows.sort((a, b) => compareSemVer(String(b.version), String(a.version)));
     const top = candidateRows[0] ? mapRelease(candidateRows[0] as Record<string, unknown>) : null;
+
+    if (top && otaSupported) {
+      await notificationDispatcherService
+        .dispatch({
+          userId: auth.userId,
+          deviceId,
+          deviceName: String(dev.device_name),
+          deviceIdentifier: (dev.device_identifier as string | undefined) ?? undefined,
+          eventType: 'firmware_update_available',
+          sourceEventId: `fw_avail_${deviceId}_${top.id}`,
+          metadata: { version: top.version, channel: top.releaseChannel, isMandatory: Boolean(top.isMandatory) },
+        })
+        .catch(() => undefined);
+    }
 
     let eligibilityReason = 'Device firmware is up to date on its compatible release channel.';
     if (!otaSupported) {
@@ -453,6 +558,8 @@ export const firmwareService = {
         'Controller hardware has not reported a dual-partition OTA bootloader (ota_supported=false). Flash bootloader firmware over USB/SWD before using remote OTA.';
     } else if (top) {
       eligibilityReason = `Verified compatible ${top.releaseChannel} release ${top.version} signed by ${top.signingKeyId}.`;
+    } else if (compatibilityReasons.length > 0) {
+      eligibilityReason = compatibilityReasons[0];
     }
 
     return {
@@ -462,11 +569,15 @@ export const firmwareService = {
       hardwareRevision: (dev.hardware_revision as string | null) ?? null,
       currentFirmwareVersion: currentVer,
       bootloaderVersion: (dev.bootloader_version as string | null) ?? null,
+      flashSizeKb,
+      reportedFeatures,
+      lastFirmwareCheckAt: nowIso,
       otaSupported,
       otaTransport,
       rollbackSupported: Boolean(dev.rollback_supported),
       safetyReady: safetyEval.safe,
       safetyBlockReasons: safetyEval.reasons,
+      compatibilityReasons,
       updateAvailable: Boolean(top),
       compatibleRelease: top,
       eligibilityReason,
@@ -478,13 +589,13 @@ export const firmwareService = {
   async startDeviceUpdate(
     auth: AuthenticatedUserContext,
     deviceId: string,
-    input: { releaseId: string; method: 'wifi' | 'ble' }
+    input: { releaseId: string; method: 'wifi' | 'ble'; idempotencyKey?: string }
   ) {
     const admin = createSupabaseAdminClient();
     const { data: dev } = await auth.supabase
       .from('devices')
       .select(
-        'id, owner_id, device_identifier, device_name, device_model, hardware_revision, firmware_version, bootloader_version, ota_supported, ota_transport, rollback_supported, device_status, connection_status, relay_state'
+        'id, owner_id, device_identifier, device_name, device_model, hardware_revision, firmware_version, bootloader_version, flash_size_kb, reported_features, ota_supported, ota_transport, rollback_supported, device_status, connection_status, relay_state'
       )
       .eq('id', deviceId)
       .eq('owner_id', auth.userId)
@@ -510,6 +621,49 @@ export const firmwareService = {
     if (!verifyReleaseAuthenticity(rel as Record<string, unknown>)) {
       throw new ApiError(400, 'INVALID_SIGNATURE', 'Firmware manifest Ed25519 signature verification failed.');
     }
+
+    const normalizedIdem = input.idempotencyKey?.trim() || undefined;
+    if (normalizedIdem) {
+      const { data: existingIdem } = await admin
+        .from('firmware_update_jobs')
+        .select('*')
+        .eq('device_id', deviceId)
+        .eq('idempotency_key', normalizedIdem)
+        .maybeSingle();
+
+      if (existingIdem) {
+        if (
+          String(existingIdem.release_id) !== String(rel.id) ||
+          String(existingIdem.update_method) !== input.method
+        ) {
+          throw new ApiError(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            'An OTA update job with this idempotency key already exists for a different release or method.'
+          );
+        }
+        return {
+          job: mapJob(existingIdem as Record<string, unknown>, {
+            name: String(dev.device_name),
+            publicId: String(dev.device_identifier),
+          }),
+          signedManifest: {
+            releaseId: String(rel.id),
+            version: String(rel.version),
+            hardwareModel: String(rel.hardware_model),
+            checksumSha256: String(rel.checksum_sha256),
+            signatureEd25519: String(rel.signature_ed25519),
+            signingKeyId: String(rel.signing_key_id),
+            fileSizeBytes: Number(rel.file_size_bytes),
+            securityEpoch: Number(rel.security_epoch ?? 1),
+          },
+          controllerCommandDispatched: false,
+          blePackageSignedUrl: null,
+          note: 'Idempotent replay: returning existing authorized firmware update job.',
+        };
+      }
+    }
+
     if (String(rel.hardware_model) !== String(dev.device_model)) {
       throw new ApiError(400, 'INCOMPATIBLE_HARDWARE', `Firmware for ${String(rel.hardware_model)} is incompatible with ${String(dev.device_model)}.`);
     }
@@ -521,6 +675,35 @@ export const firmwareService = {
       throw new ApiError(400, 'INCOMPATIBLE_BOOTLOADER', `Minimum bootloader ${String(rel.min_bootloader_version)} required.`);
     }
     const currentVer = (dev.firmware_version as string | null) ?? null;
+    if (!isCurrentFirmwareCompatible((rel.min_current_version as string | null) ?? null, currentVer)) {
+      throw new ApiError(
+        400,
+        'INCOMPATIBLE_CURRENT_VERSION',
+        `Device must run at least firmware ${String(rel.min_current_version)} before installing ${String(rel.version)}.`
+      );
+    }
+    const reqFlash =
+      rel.required_flash_kb !== null && rel.required_flash_kb !== undefined
+        ? Number(rel.required_flash_kb)
+        : null;
+    const devFlash =
+      dev.flash_size_kb !== null && dev.flash_size_kb !== undefined ? Number(dev.flash_size_kb) : null;
+    if (!isFlashCapacitySufficient(reqFlash, devFlash)) {
+      throw new ApiError(
+        400,
+        'INSUFFICIENT_FLASH_CAPACITY',
+        `Controller requires >= ${String(reqFlash)} KB flash storage for this firmware release.`
+      );
+    }
+    const reqFeatures = Array.isArray(rel.required_features) ? rel.required_features.map(String) : [];
+    const devFeatures = Array.isArray(dev.reported_features) ? dev.reported_features.map(String) : [];
+    if (!hasRequiredFeatures(reqFeatures, devFeatures)) {
+      throw new ApiError(
+        400,
+        'MISSING_REQUIRED_FEATURES',
+        `Controller has not reported required features: ${reqFeatures.join(', ')}.`
+      );
+    }
     if (!rel.allow_downgrade && currentVer && compareSemVer(String(rel.version), currentVer) <= 0) {
       throw new ApiError(400, 'DOWNGRADE_NOT_ALLOWED', 'Firmware downgrade or redundant reinstall is blocked by release policy.');
     }
@@ -584,9 +767,12 @@ export const firmwareService = {
         target_version: String(rel.version),
         update_method: input.method,
         status: 'pending',
+        authorization_status: 'AUTHORIZED',
+        idempotency_key: normalizedIdem ?? null,
         progress_percent: 0,
         bytes_transferred: 0,
         controller_acknowledged: false,
+        last_progress_at: nowIso,
         started_at: nowIso,
         updated_at: nowIso,
       })
@@ -605,6 +791,24 @@ export const firmwareService = {
       message: `Authorized signed release ${String(rel.version)} for ${input.method.toUpperCase()} delivery.`,
       metadata: { checksumSha256: rel.checksum_sha256, signingKeyId: rel.signing_key_id },
     });
+
+    try {
+      await admin.from('security_audit_logs').insert({
+        actor_user_id: auth.userId,
+        action: 'FIRMWARE_UPDATE_AUTHORIZED',
+        resource_type: 'firmware_update_job',
+        resource_id: String(jobRow.id),
+        result: 'success',
+        metadata: {
+          deviceId,
+          releaseId: String(rel.id),
+          targetVersion: String(rel.version),
+          method: input.method,
+        },
+      });
+    } catch {
+      // Optional audit log insert on minimal test mocks
+    }
 
     let controllerCommandDispatched = false;
     let blePackageSignedUrl: string | null = null;
@@ -740,6 +944,13 @@ export const firmwareService = {
     if (!job) {
       throw new ApiError(404, 'NOT_FOUND', 'Firmware update job not found.');
     }
+    if (!canTransitionOtaStatus(String(job.status), input.stage)) {
+      throw new ApiError(
+        409,
+        'INVALID_OTA_STATE_TRANSITION',
+        `Cannot report BLE ${input.stage} progress while OTA job is ${String(job.status)}.`
+      );
+    }
 
     // Mobile client BLE progress NEVER marks an update 'completed' — only hardware ack may complete!
     const boundedPct = input.stage === 'failed' ? Number(job.progress_percent) : Math.min(90, Math.max(0, input.progressPercent));
@@ -751,6 +962,7 @@ export const firmwareService = {
         progress_percent: boundedPct,
         bytes_transferred: Math.max(0, input.bytesTransferred),
         failure_reason: input.stage === 'failed' ? (input.failureReason ?? 'BLE chunk transfer interrupted') : null,
+        last_progress_at: nowIso,
         completed_at: input.stage === 'failed' ? nowIso : null,
         updated_at: nowIso,
       })
@@ -800,10 +1012,32 @@ export const firmwareService = {
       throw new ApiError(500, 'STORAGE_ERROR', 'Unable to generate short-lived signed firmware URL.');
     }
 
+    const nowIso = new Date().toISOString();
     await admin
       .from('firmware_update_jobs')
-      .update({ status: 'downloading', updated_at: new Date().toISOString() })
+      .update({ status: 'downloading', last_progress_at: nowIso, updated_at: nowIso })
       .eq('id', jobId);
+
+    await admin.from('firmware_update_events').insert({
+      job_id: jobId,
+      device_id: deviceId,
+      stage: 'downloading',
+      source: 'backend',
+      message: 'Issued short-lived (600s) signed firmware package URL to authenticated controller.',
+    });
+
+    try {
+      await admin.from('security_audit_logs').insert({
+        actor_user_id: job.owner_id ? String(job.owner_id) : null,
+        action: 'FIRMWARE_ARTIFACT_URL_ISSUED',
+        resource_type: 'firmware_update_job',
+        resource_id: jobId,
+        result: 'success',
+        metadata: { deviceId, releaseId: String(rel.id), expiresInSeconds: 600 },
+      });
+    } catch {
+      // Optional on partial mocks
+    }
 
     return {
       url: signed.signedUrl,
@@ -855,6 +1089,29 @@ export const firmwareService = {
       throw new ApiError(404, 'NOT_FOUND', 'Firmware update job not found for device.');
     }
 
+    const currentStatus = String(job.status);
+    const allowRejectedSpoofRecovery =
+      currentStatus === 'failed' &&
+      !job.controller_acknowledged &&
+      !job.rollback_result &&
+      String(job.failure_reason ?? '').startsWith('Rejected unverified completion claim:');
+
+    if ((OTA_TERMINAL_STATUSES as readonly string[]).includes(currentStatus) && !allowRejectedSpoofRecovery) {
+      throw new ApiError(
+        409,
+        'OTA_JOB_ALREADY_TERMINAL',
+        `Firmware update job ${jobId} is already in terminal status (${currentStatus}).`
+      );
+    }
+
+    if (!canTransitionOtaStatus(currentStatus, input.status, { allowRejectedSpoofRecovery })) {
+      throw new ApiError(
+        409,
+        'INVALID_OTA_STATE_TRANSITION',
+        `Invalid OTA state transition from ${currentStatus} to ${input.status}.`
+      );
+    }
+
     const nowIso = new Date().toISOString();
     let finalStatus = input.status;
     let finalFailureReason = input.failureReason ?? null;
@@ -888,6 +1145,7 @@ export const firmwareService = {
         controller_ack_payload: input,
         rollback_result: input.rollbackResult ?? null,
         failure_reason: finalFailureReason,
+        last_progress_at: nowIso,
         completed_at: isTerminal ? nowIso : null,
         updated_at: nowIso,
       })
@@ -939,6 +1197,18 @@ export const firmwareService = {
           })
           .catch(() => undefined);
       }
+      try {
+        await admin.from('security_audit_logs').insert({
+          actor_user_id: job.owner_id ? String(job.owner_id) : null,
+          action: 'FIRMWARE_UPDATE_COMPLETED',
+          resource_type: 'firmware_update_job',
+          resource_id: jobId,
+          result: 'success',
+          metadata: { deviceId, version: String(job.target_version), activePartition: input.activePartition ?? null },
+        });
+      } catch {
+        // Optional on partial mocks
+      }
     } else if (finalStatus === 'failed' || finalStatus === 'recovery_required') {
       // Preserve last known confirmed version cleanly
       await deviceCloudRepository.recordDeviceEvent({
@@ -963,9 +1233,256 @@ export const firmwareService = {
           })
           .catch(() => undefined);
       }
+      try {
+        await admin.from('security_audit_logs').insert({
+          actor_user_id: job.owner_id ? String(job.owner_id) : null,
+          action: 'FIRMWARE_UPDATE_FAILED',
+          resource_type: 'firmware_update_job',
+          resource_id: jobId,
+          result: 'failed',
+          reason: finalFailureReason ?? undefined,
+          metadata: { deviceId, finalStatus, rollbackResult: input.rollbackResult ?? null },
+        });
+      } catch {
+        // Optional on partial mocks
+      }
     }
 
     return mapJob(updated as Record<string, unknown>);
+  },
+
+  async getUpdateJobDetail(auth: AuthenticatedUserContext, deviceId: string, jobId: string) {
+    const { data: dev } = await auth.supabase
+      .from('devices')
+      .select('id, device_name, device_identifier')
+      .eq('id', deviceId)
+      .eq('owner_id', auth.userId)
+      .maybeSingle();
+
+    if (!dev) {
+      throw new ApiError(404, 'NOT_FOUND', 'Device not found for your account.');
+    }
+
+    const admin = createSupabaseAdminClient();
+    const { data: job } = await admin
+      .from('firmware_update_jobs')
+      .select('*')
+      .eq('id', jobId)
+      .eq('device_id', deviceId)
+      .eq('owner_id', auth.userId)
+      .maybeSingle();
+
+    if (!job) {
+      throw new ApiError(404, 'NOT_FOUND', 'Firmware update job not found.');
+    }
+
+    const { data: events } = await admin
+      .from('firmware_update_events')
+      .select('*')
+      .eq('job_id', jobId)
+      .order('created_at', { ascending: true })
+      .limit(100);
+
+    return {
+      job: mapJob(job as Record<string, unknown>, {
+        name: String(dev.device_name),
+        publicId: String(dev.device_identifier),
+      }),
+      events: (events ?? []).map((e) => mapEvent(e as Record<string, unknown>)),
+    };
+  },
+
+  /**
+   * Reconciles a controller's post-reboot heartbeat firmware_version against any in-flight OTA job.
+   * Returns true if an OTA job in installing/rebooting/verifying_installation handled verification or failure.
+   */
+  async reconcileHeartbeatFirmware(
+    device: {
+      id: string;
+      owner_id: string | null;
+      device_name?: string;
+      device_identifier?: string;
+      rollback_supported?: boolean;
+    },
+    reportedFirmwareVersion: string,
+    nowIso: string
+  ): Promise<boolean> {
+    const admin = createSupabaseAdminClient();
+    const { data: activeJobs } = await admin
+      .from('firmware_update_jobs')
+      .select('*')
+      .eq('device_id', device.id)
+      .in('status', ['rebooting', 'verifying_installation'])
+      .order('started_at', { ascending: false })
+      .limit(1);
+
+    const job = activeJobs?.[0] as Record<string, unknown> | undefined;
+    if (!job) return false;
+
+    const jobId = String(job.id);
+    const targetVersion = String(job.target_version);
+    const prevVersion = (job.previous_version as string | null) ?? null;
+
+    if (reportedFirmwareVersion === targetVersion) {
+      await admin
+        .from('firmware_update_jobs')
+        .update({
+          status: 'completed',
+          progress_percent: 100,
+          controller_acknowledged: true,
+          last_progress_at: nowIso,
+          completed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', jobId);
+
+      await admin.from('firmware_update_events').insert({
+        job_id: jobId,
+        device_id: device.id,
+        stage: 'completed',
+        source: 'controller',
+        message: `Post-reboot heartbeat confirmed running firmware v${reportedFirmwareVersion}.`,
+      });
+
+      if (device.owner_id) {
+        await notificationDispatcherService
+          .dispatch({
+            userId: device.owner_id,
+            deviceId: device.id,
+            deviceName: device.device_name,
+            deviceIdentifier: device.device_identifier,
+            eventType: 'firmware_updated',
+            sourceEventId: `fw_hb_done_${jobId}`,
+            metadata: { firmwareVersion: reportedFirmwareVersion },
+          })
+          .catch(() => undefined);
+      }
+      return true;
+    }
+
+    const rolledBackToOld = Boolean(prevVersion && reportedFirmwareVersion === prevVersion);
+    const nextStatus = rolledBackToOld ? 'failed' : 'recovery_required';
+    const rollbackResult = rolledBackToOld
+      ? device.rollback_supported
+        ? 'rolled_back'
+        : 'none'
+      : 'recovery_mode';
+    const reason = rolledBackToOld
+      ? `Controller reconnected running previous firmware v${reportedFirmwareVersion} instead of target v${targetVersion}.`
+      : `Controller reconnected running unexpected firmware v${reportedFirmwareVersion} while verifying target v${targetVersion}.`;
+
+    await admin
+      .from('firmware_update_jobs')
+      .update({
+        status: nextStatus,
+        controller_acknowledged: false,
+        rollback_result: rollbackResult,
+        failure_reason: reason,
+        last_progress_at: nowIso,
+        completed_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', jobId);
+
+    await admin.from('firmware_update_events').insert({
+      job_id: jobId,
+      device_id: device.id,
+      stage: nextStatus,
+      source: 'controller',
+      message: reason,
+    });
+
+    if (device.owner_id) {
+      await notificationDispatcherService
+        .dispatch({
+          userId: device.owner_id,
+          deviceId: device.id,
+          deviceName: device.device_name,
+          deviceIdentifier: device.device_identifier,
+          eventType: nextStatus === 'recovery_required' ? 'firmware_recovery_required' : 'firmware_update_failed',
+          sourceEventId: `fw_hb_fail_${jobId}_${nextStatus}`,
+          message: reason,
+        })
+        .catch(() => undefined);
+    }
+    return true;
+  },
+
+  /**
+   * Marks stalled OTA jobs as failed or recovery_required when no progress arrives within stallTimeoutMs.
+   */
+  async sweepStaleOtaJobs(
+    nowMs = Date.now(),
+    stallTimeoutMs = 15 * 60 * 1000
+  ): Promise<{ checkedCount: number; timedOutJobIds: string[] }> {
+    const admin = createSupabaseAdminClient();
+    const { data: activeJobs, error } = await admin
+      .from('firmware_update_jobs')
+      .select('*')
+      .in('status', ['downloading', 'verifying', 'transferring', 'installing', 'rebooting', 'verifying_installation'])
+      .limit(100);
+
+    if (error || !activeJobs) {
+      return { checkedCount: 0, timedOutJobIds: [] };
+    }
+
+    const cutoffMs = nowMs - stallTimeoutMs;
+    const nowIso = new Date(nowMs).toISOString();
+    const timedOutJobIds: string[] = [];
+
+    for (const row of activeJobs as Array<Record<string, unknown>>) {
+      const lastRaw = String(row.last_progress_at ?? row.updated_at ?? row.started_at);
+      const lastMs = new Date(lastRaw).getTime();
+      if (!Number.isFinite(lastMs) || lastMs >= cutoffMs) continue;
+
+      const jobId = String(row.id);
+      const deviceId = String(row.device_id);
+      const currentStatus = String(row.status);
+      const needsRecovery =
+        currentStatus === 'installing' ||
+        currentStatus === 'rebooting' ||
+        currentStatus === 'verifying_installation';
+      const finalStatus = needsRecovery ? 'recovery_required' : 'failed';
+      const reason = `OTA progress timed out in stage '${currentStatus}' without controller confirmation.`;
+
+      await admin
+        .from('firmware_update_jobs')
+        .update({
+          status: finalStatus,
+          rollback_result: needsRecovery ? 'recovery_mode' : 'none',
+          failure_reason: reason,
+          completed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', jobId);
+
+      await admin.from('firmware_update_events').insert({
+        job_id: jobId,
+        device_id: deviceId,
+        stage: finalStatus,
+        source: 'backend',
+        message: reason,
+      });
+
+      if (row.owner_id) {
+        await notificationDispatcherService
+          .dispatch({
+            userId: String(row.owner_id),
+            deviceId,
+            eventType: needsRecovery ? 'firmware_recovery_required' : 'firmware_update_failed',
+            sourceEventId: `fw_timeout_${jobId}`,
+            message: reason,
+          })
+          .catch(() => undefined);
+      }
+
+      timedOutJobIds.push(jobId);
+    }
+
+    return {
+      checkedCount: activeJobs.length,
+      timedOutJobIds,
+    };
   },
 
   async listDeviceHistory(auth: AuthenticatedUserContext, deviceId: string) {

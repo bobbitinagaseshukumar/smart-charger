@@ -45,6 +45,17 @@ export const ScheduleCard: React.FC<{
             ? `One-time on ${schedule.scheduledDate}`
             : `Days: ${schedule.daysOfWeek.map((d) => DAY_LABELS[d] ?? d).join(', ')} • ${schedule.repeatWeekly ? 'Repeats weekly' : 'Single occurrence'}`}
         </div>
+        {(schedule.nextRunAt || schedule.lastExecutedAt || schedule.lastMissedAt) && (
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+            {schedule.nextRunAt ? `Next run: ${new Date(schedule.nextRunAt).toLocaleString()}` : ''}
+            {schedule.lastExecutedAt
+              ? `${schedule.nextRunAt ? ' • ' : ''}Last ran: ${new Date(schedule.lastExecutedAt).toLocaleString()}`
+              : ''}
+            {schedule.lastMissedAt
+              ? ` • Missed window noticed: ${new Date(schedule.lastMissedAt).toLocaleString()}`
+              : ''}
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

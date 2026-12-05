@@ -15,6 +15,7 @@ import { adminOperationsService } from '../modules/admin/services/admin-operatio
 import { recordAdminAudit } from '../modules/admin/services/admin-auth.service.js';
 import { supportService } from '../modules/support/services/support.service.js';
 import { firmwareService } from '../modules/firmware/services/firmware.service.js';
+import { safetyPolicyService } from '../modules/monitoring/services/safety-policy.service.js';
 import simulatorRouter from './simulator.routes.js';
 
 const adminLoginSchema = z.object({
@@ -94,6 +95,10 @@ const firmwareReleaseCreateSchema = z.object({
   hardwareModel: z.string().trim().min(2).max(80),
   compatibleRevisions: z.array(z.string().trim().min(1).max(40)).default(['*']),
   minBootloaderVersion: z.string().trim().max(40).nullable().optional(),
+  minCurrentVersion: z.string().trim().max(40).nullable().optional(),
+  requiredFlashKb: z.coerce.number().int().min(128).max(65536).nullable().optional(),
+  requiredFeatures: z.array(z.string().trim().min(1).max(60)).optional(),
+  isMandatory: z.boolean().optional(),
   releaseChannel: z.enum(['development', 'beta', 'stable', 'emergency']),
   releaseNotes: z.string().trim().min(3).max(4000),
   binaryBase64: z.string().min(4).max(23_000_000),
@@ -113,7 +118,9 @@ const firmwareReleaseCreateSchema = z.object({
 
 const firmwareReleasePatchSchema = z.object({
   releaseNotes: z.string().trim().min(3).max(4000).optional(),
-  releaseStatus: z.enum(['draft', 'published', 'paused', 'stopped', 'withdrawn']).optional(),
+  releaseStatus: z
+    .enum(['draft', 'published', 'paused', 'stopped', 'deprecated', 'withdrawn'])
+    .optional(),
   rolloutPolicy: z
     .object({
       stage: z.enum(['internal', 'beta', 'percentage', 'full']),
@@ -126,6 +133,23 @@ const firmwareReleasePatchSchema = z.object({
 });
 
 const releaseIdParamSchema = z.object({ releaseId: z.string().uuid() });
+
+const safetyPolicyCreateSchema = z.object({
+  policyVersion: z.string().trim().min(2).max(40),
+  isActive: z.boolean().default(true),
+  maxPowerEnvelopeW: z.coerce.number().min(1).max(240),
+  thermalWarningC: z.coerce.number().min(20).max(120),
+  thermalCriticalC: z.coerce.number().min(30).max(140),
+  voltageWarningPct: z.coerce.number().min(101).max(150),
+  voltageCriticalPct: z.coerce.number().min(102).max(160),
+  undervoltageCriticalPct: z.coerce.number().min(10).max(99),
+  currentWarningPct: z.coerce.number().min(50).max(120),
+  currentCriticalPct: z.coerce.number().min(80).max(150),
+  powerWarningPct: z.coerce.number().min(50).max(120),
+  powerCriticalPct: z.coerce.number().min(80).max(150),
+  staleSensorTimeoutSeconds: z.coerce.number().int().min(10).max(3600),
+  staleSensorAction: z.enum(['BLOCK_ON_ONLY', 'BLOCK_AND_SHUTDOWN']).default('BLOCK_AND_SHUTDOWN'),
+});
 
 const router = Router();
 router.use(adminRateLimiter);
@@ -485,6 +509,25 @@ router.get(
   asyncHandler(async (req, res) => {
     const data = await firmwareService.adminListHistory(req.query);
     sendSuccess(res, data, 'Platform-wide firmware update history retrieved.');
+  })
+);
+
+router.get(
+  '/safety/policies',
+  requireAdminPermission('settings:read'),
+  asyncHandler(async (_req, res) => {
+    const data = await safetyPolicyService.listPolicies();
+    sendSuccess(res, data, 'Safety threshold policies retrieved.');
+  })
+);
+
+router.post(
+  '/safety/policies',
+  requireAdminPermission('settings:manage'),
+  validateBody(safetyPolicyCreateSchema),
+  asyncHandler(async (req, res) => {
+    const data = await safetyPolicyService.createPolicy(req.adminAuth!.userId, req.body);
+    sendSuccess(res, data, `Safety policy ${data.policyVersion} created.`, 201);
   })
 );
 

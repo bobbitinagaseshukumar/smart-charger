@@ -40,6 +40,8 @@ export const webServices = createSmartSwitchServices({
   },
 });
 
+export const webApiBaseUrl = apiBaseUrl;
+
 export const webEnvConfig = {
   hasApiBaseUrl: Boolean(apiBaseUrl),
   hasWsUrl: Boolean(wsUrl),

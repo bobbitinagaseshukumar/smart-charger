@@ -47,6 +47,13 @@ import {
   DeviceFirmwarePage,
   FirmwareHistoryPage,
 } from './pages/dashboard/FirmwarePages';
+import { DeviceSafetyPage } from './pages/dashboard/DeviceSafetyPage';
+import { DevicePdCapabilityPage } from './pages/dashboard/DevicePdCapabilityPage';
+import { DeviceProtocolCompatibilityPage } from './pages/dashboard/DeviceProtocolCompatibilityPage';
+import { ChargingOptimizationPage } from './pages/dashboard/ChargingOptimizationPage';
+import { EnergyManagementPage } from './pages/dashboard/EnergyManagementPage';
+import { TariffChargingPlannerPage } from './pages/dashboard/TariffChargingPlannerPage';
+import { DeviceDiagnosticsPage } from './pages/dashboard/DeviceDiagnosticsPage';
 import {
   AdminActivityPage,
   AdminDashboardPage,
@@ -179,6 +186,16 @@ export const AppRoutes: React.FC = () => (
       <Route path="devices" element={<DevicesPage />} />
       <Route path="devices/add" element={<AddDevicePage />} />
       <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
+      <Route path="devices/:deviceId/safety" element={<DeviceSafetyPage />} />
+      <Route path="devices/:deviceId/usb-pd" element={<DevicePdCapabilityPage />} />
+      <Route path="devices/:deviceId/protocols" element={<DeviceProtocolCompatibilityPage />} />
+      <Route path="devices/:deviceId/optimization" element={<ChargingOptimizationPage />} />
+      <Route path="optimization" element={<ChargingOptimizationPage />} />
+      <Route path="energy" element={<EnergyManagementPage />} />
+      <Route path="tariff-planner" element={<TariffChargingPlannerPage />} />
+      <Route path="devices/:deviceId/tariff-planner" element={<TariffChargingPlannerPage />} />
+      <Route path="diagnostics" element={<DeviceDiagnosticsPage />} />
+      <Route path="devices/:deviceId/diagnostics" element={<DeviceDiagnosticsPage />} />
       <Route path="devices/:deviceId/firmware" element={<DeviceFirmwarePage />} />
       <Route path="firmware/history" element={<FirmwareHistoryPage />} />
       <Route path="control" element={<ChargingControlPage />} />

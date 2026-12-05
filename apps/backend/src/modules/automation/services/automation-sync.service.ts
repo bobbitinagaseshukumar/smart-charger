@@ -1,6 +1,5 @@
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
-import { getEnv } from '../../../config/env.js';
-import { computeHmacSignature } from '../../../utils/commandId.js';
+import { computeHmacSignature, requireCommandSigningSecret } from '../../../utils/commandId.js';
 import { websocketGateway } from '../../../integrations/websocket/websocket.server.js';
 import { publishDeviceCommand } from '../../../integrations/mqtt/mqtt.publisher.js';
 import { AutomationMode, OverridePolicy, SyncStatus } from '../domain/automation.enums.js';
@@ -24,7 +23,7 @@ export const automationSyncService = {
     const nowMs = input.nowMs ?? Date.now();
     const issuedAt = new Date(nowMs).toISOString();
     const validityExpiresAt = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
-    const signingKey = getEnv().DEVICE_COMMAND_HMAC_SECRET || 'unprovisioned-signing-key';
+    const signingKey = requireCommandSigningSecret('automation_sync');
 
     const unsigned = {
       contract_version: CONTROLLER_CONTRACT_VERSION,

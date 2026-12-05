@@ -167,12 +167,15 @@ vi.mock('../src/integrations/mqtt/mqtt.publisher.js', () => ({
 }));
 
 import { createApp } from '../src/app.js';
+import { resetEnvCacheForTests } from '../src/config/env.js';
 
 describe('SMART SWITCH End-to-End API & Client Contract Integration (Simulated Cloud Fixtures)', () => {
   const app = createApp();
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.DEVICE_COMMAND_HMAC_SECRET = 'test-e2e-hmac-secret-0001';
+    resetEnvCacheForTests();
     mocks.wsSent = false;
     mocks.dispatchedPayloads = [];
     mocks.getUser.mockResolvedValue({

@@ -7,13 +7,82 @@ import {
   DurationStatus,
   OverridePolicy,
   SyncStatus,
+  WinningRuleCategory,
 } from '../domain/automation.enums.js';
 import type { DeviceAutomationContext } from '../domain/automation.types.js';
 import { validateIanaTimezone, validateModeTransition } from '../domain/automation.validation.js';
+import { deriveChargingLifecycleState } from '../engine/charging.state-machine.js';
 import { evaluateDeviceAutomation } from '../engine/automation.engine.js';
 import { createDurationDeadline } from '../engine/duration.evaluator.js';
 import { buildManualOverride } from '../engine/manual-override.manager.js';
+import {
+  evaluateCustomRuleSet,
+  type CustomAutomationRuleRecord,
+} from '../engine/rule-evaluator.js';
+import { getNextScheduleRunIso } from '../engine/schedule.evaluator.js';
 import { automationRepository, type ConfigurationRow } from '../repositories/automation.repository.js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { TelemetryClassification } from '../domain/automation.types.js';
+
+async function loadAndEvaluateCustomRules(
+  client: SupabaseClient,
+  input: {
+    device: { id: string; connection_status: string; relay_state: string };
+    config: ConfigurationRow | null;
+    classifiedTelemetry: TelemetryClassification;
+  }
+) {
+  try {
+    const [rulesRes, profRes] = await Promise.all([
+      client
+        .from('automation_rules')
+        .select('*')
+        .eq('device_id', input.device.id)
+        .eq('enabled', true)
+        .order('priority', { ascending: false }),
+      client
+        .from('target_device_profiles')
+        .select('id')
+        .eq('device_id', input.device.id)
+        .eq('is_active', true)
+        .maybeSingle(),
+    ]);
+
+    const customRules: CustomAutomationRuleRecord[] = ((rulesRes.data ?? []) as Array<Record<string, unknown>>)
+      .filter((r) => !r.archived_at)
+      .map((row) => ({
+        id: String(row.id),
+        deviceId: String(row.device_id ?? input.device.id),
+        targetProfileId: (row.target_profile_id as string | null | undefined) ?? null,
+        ruleName: String(row.rule_name ?? ''),
+        ruleType: String(row.rule_type ?? 'battery_threshold'),
+        triggerCondition: (row.trigger_condition ?? {}) as Record<string, unknown>,
+        action: (row.action ?? {}) as Record<string, unknown>,
+        priority: typeof row.priority === 'number' ? row.priority : 10,
+        enabled: Boolean(row.enabled),
+        timezone: String(row.timezone ?? 'UTC'),
+        executionLimits: (row.execution_limits ?? {}) as CustomAutomationRuleRecord['executionLimits'],
+        lastExecutedAt: (row.last_executed_at as string | null | undefined) ?? null,
+        nextExecutionAt: (row.next_execution_at as string | null | undefined) ?? null,
+        archivedAt: (row.archived_at as string | null | undefined) ?? null,
+      }));
+
+    if (customRules.length === 0) return null;
+
+    return evaluateCustomRuleSet(customRules, {
+      deviceId: input.device.id,
+      isOnline: input.device.connection_status === 'online',
+      relayState: input.device.relay_state,
+      safetyLocked: Boolean(input.config?.safety_locked),
+      safetyLockReason: input.config?.safety_lock_reason ?? null,
+      hardwareFault: input.device.relay_state === 'FAULT',
+      activeTargetProfileId: (profRes.data?.id as string | undefined) ?? null,
+      telemetry: input.classifiedTelemetry,
+    });
+  } catch {
+    return null;
+  }
+}
 import { configurationVersionService } from './configuration-version.service.js';
 import { automationSyncService } from './automation-sync.service.js';
 import { SupabaseBatteryTelemetryService } from './battery-telemetry.service.js';
@@ -52,18 +121,58 @@ export const automationEngineService = {
     const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
     const schedules = await automationRepository.listSchedules(auth.supabase, deviceId);
     const telemetrySvc = new SupabaseBatteryTelemetryService(auth.supabase);
-    const latestTelemetry = await telemetrySvc.getLatestReading(deviceId);
+    const latestTelemetry = await telemetrySvc.getLatestReading(
+      deviceId,
+      (device as { target_device_kind?: string | null }).target_device_kind
+    );
 
     const ctx = this.buildContext(device, config, schedules, latestTelemetry);
     const evaluation = evaluateDeviceAutomation(ctx);
+    const classifiedTelemetry = telemetrySvc.classifyReading(latestTelemetry);
+    const chargingLifecycleState = deriveChargingLifecycleState({
+      isOnline: device.connection_status === 'online',
+      relayState: device.relay_state,
+      safetyLocked: Boolean(config?.safety_locked),
+      durationStatus: config?.duration_status ?? null,
+    });
+
+    const customRes = await loadAndEvaluateCustomRules(auth.supabase, {
+      device,
+      config,
+      classifiedTelemetry,
+    });
+    const activeCustomRuleId = customRes?.selectedRule?.ruleId ?? null;
+    const blockedReason = config?.safety_locked
+      ? config.safety_lock_reason ?? 'Hardware safety lock active.'
+      : customRes && customRes.blockedRules.length > 0
+        ? customRes.blockedRules[0].blockedReason ?? customRes.blockedRules[0].reason
+        : null;
+
+    const nextScheduledRunAt = schedules
+      .filter((s) => s.enabled)
+      .map((s) => {
+        try {
+          return getNextScheduleRunIso(s);
+        } catch {
+          return null;
+        }
+      })
+      .filter((v): v is string => Boolean(v))
+      .sort()[0] ?? null;
 
     return {
       device,
       configuration: config,
       rule: mapConfigurationToRule(deviceId, config),
       schedules,
-      telemetry: telemetrySvc.classifyReading(latestTelemetry),
+      telemetry: classifiedTelemetry,
       evaluation,
+      chargingLifecycleState,
+      activeCustomRuleId,
+      blockedReason,
+      nextScheduledRunAt,
+      targetTelemetryBlocked:
+        classifiedTelemetry.freshness !== 'FRESH' || classifiedTelemetry.sourceCategory === 'UNAVAILABLE',
       sync: {
         configurationVersion: config?.configuration_version ?? 0,
         appliedVersion: config?.applied_version ?? 0,
@@ -150,11 +259,38 @@ export const automationEngineService = {
     const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
     const schedules = await automationRepository.listSchedules(auth.supabase, deviceId);
     const telemetrySvc = new SupabaseBatteryTelemetryService(auth.supabase);
-    const latestTelemetry = await telemetrySvc.getLatestReading(deviceId);
+    const latestTelemetry = await telemetrySvc.getLatestReading(
+      deviceId,
+      (device as { target_device_kind?: string | null }).target_device_kind
+    );
 
     const ctx = this.buildContext(device, config, schedules, latestTelemetry);
     const evaluation = evaluateDeviceAutomation(ctx);
     const classifiedTelemetry = telemetrySvc.classifyReading(latestTelemetry);
+
+    const customRes = await loadAndEvaluateCustomRules(auth.supabase, {
+      device,
+      config,
+      classifiedTelemetry,
+    });
+    const winner = customRes?.selectedRule;
+    const lockedOrOverridden =
+      evaluation.winningRule === WinningRuleCategory.HARDWARE_SAFETY_LOCK ||
+      evaluation.winningRule === WinningRuleCategory.EXPLICIT_SAFETY_SHUTDOWN ||
+      evaluation.winningRule === WinningRuleCategory.MANUAL_OFF_OVERRIDE ||
+      evaluation.winningRule === WinningRuleCategory.MANUAL_ON_OVERRIDE;
+    const canApplyCustomRule =
+      winner &&
+      winner.command &&
+      winner.command !== 'NOTIFY_ONLY' &&
+      winner.command !== 'ENABLE_RULE_CONTROL' &&
+      (!lockedOrOverridden ||
+        (winner.category === 'TEMPERATURE_GUARD' && winner.command === 'POWER_OFF'));
+
+    if (canApplyCustomRule && customRes?.desiredState) {
+      evaluation.desiredState = customRes.desiredState;
+      evaluation.reason = `${winner.reason} (Custom rule priority ${winner.priority})`;
+    }
 
     if (
       classifiedTelemetry.freshness === 'STALE' ||
@@ -311,13 +447,33 @@ export const automationEngineService = {
       throw new ApiError(500, 'OVERRIDE_CLEAR_FAILED', 'Unable to cancel manual override.');
     }
 
-    return { cleared: true, configuration: data };
+    await notificationDispatcherService
+      .dispatch({
+        userId: auth.userId,
+        deviceId,
+        deviceName: (data as { device_name?: string }).device_name,
+        eventType: 'automation_resumed',
+        sourceEventId: `ovr_clear_${deviceId}_${Math.floor(Date.now() / 60_000)}`,
+        metadata: {
+          reason: 'Manual override cleared by user; automatic rules resumed control.',
+        },
+      })
+      .catch(() => undefined);
+
+    const resumedEvaluation = await this.evaluateAndDispatch(auth, deviceId).catch(() => null);
+
+    return { cleared: true, configuration: data, resumedEvaluation };
   },
 
   async startDurationCharging(
     auth: AuthenticatedUserContext,
     deviceId: string,
-    input: { duration_minutes: number; command_identifier?: string }
+    input: {
+      duration_minutes: number;
+      command_identifier?: string;
+      replace_active?: boolean;
+      requested_power_w?: number;
+    }
   ) {
     const device = await automationRepository.getDeviceForUser(auth.supabase, deviceId, auth.userId);
     const config = await automationRepository.getActiveConfiguration(auth.supabase, deviceId);
@@ -326,6 +482,22 @@ export const automationEngineService = {
     }
     if (config.safety_locked) {
       throw new ApiError(423, 'SAFETY_LOCKED', 'Hardware safety lock is active; duration charging blocked.');
+    }
+
+    const activeExpiryMs = config.duration_expires_at
+      ? new Date(config.duration_expires_at).getTime()
+      : NaN;
+    if (
+      config.duration_status === DurationStatus.ACTIVE &&
+      Number.isFinite(activeExpiryMs) &&
+      activeExpiryMs > Date.now() &&
+      !input.replace_active
+    ) {
+      throw new ApiError(
+        409,
+        'DURATION_ALREADY_ACTIVE',
+        'A timed charging session is already active; cancel it or pass replace_active=true.'
+      );
     }
 
     const deadline = createDurationDeadline(input.duration_minutes);
@@ -356,6 +528,9 @@ export const automationEngineService = {
         mode: AutomationMode.DURATION,
         duration_minutes: deadline.durationMinutes,
         duration_expires_at: deadline.expiresAt,
+        ...(input.requested_power_w !== undefined
+          ? { requested_power_w: input.requested_power_w }
+          : {}),
       },
     });
 
@@ -410,6 +585,7 @@ export const automationEngineService = {
       start_time: string;
       end_time: string;
       timezone: string;
+      target_profile_id?: string | null;
       repeat_days: number[];
       repeat_weekly: boolean;
       is_one_time: boolean;
@@ -420,6 +596,17 @@ export const automationEngineService = {
     }
   ) {
     validateIanaTimezone(input.timezone);
+    if (input.target_profile_id) {
+      const { data: profile, error: profErr } = await auth.supabase
+        .from('target_device_profiles')
+        .select('id')
+        .eq('id', input.target_profile_id)
+        .eq('owner_id', auth.userId)
+        .maybeSingle();
+      if (profErr || !profile) {
+        throw new ApiError(404, 'TARGET_PROFILE_NOT_FOUND', 'Target device profile was not found or not owned by user.');
+      }
+    }
     if (scheduleId) {
       const { data, error } = await auth.supabase
         .from('charging_schedules')
@@ -467,7 +654,7 @@ export const automationEngineService = {
     }> = [];
 
     try {
-      const [commandsRes, eventsRes, faultsRes] = await Promise.all([
+      const [commandsRes, eventsRes, faultsRes, ruleExecRes] = await Promise.all([
         auth.supabase
           .from('device_commands')
           .select('id, command_type, command_status, command_payload, failure_reason, issued_at, acked_at')
@@ -486,6 +673,12 @@ export const automationEngineService = {
           .eq('device_id', deviceId)
           .order('detected_at', { ascending: false })
           .limit(20),
+        auth.supabase
+          .from('automation_rule_executions')
+          .select('id, rule_name, rule_type, selected_action, execution_result, failure_reason, hardware_ack_status, executed_at')
+          .eq('device_id', deviceId)
+          .order('executed_at', { ascending: false })
+          .limit(bounded),
       ]);
 
       for (const cmd of commandsRes.data ?? []) {
@@ -542,6 +735,30 @@ export const automationEngineService = {
           outcome: fault.resolved_at ? 'INFO' : 'WARNING',
           source: String(fault.fault_code),
           createdAt: String(fault.detected_at ?? new Date().toISOString()),
+        });
+      }
+
+      for (const exec of ruleExecRes.data ?? []) {
+        const resLabel = String(exec.execution_result ?? 'EXECUTED');
+        const mappedOutcome =
+          resLabel === 'EXECUTED'
+            ? 'SUCCESS'
+            : resLabel === 'FAILED'
+              ? 'FAILED'
+              : resLabel === 'BLOCKED'
+                ? 'WARNING'
+                : 'INFO';
+        entries.push({
+          id: `rex_${exec.id}`,
+          deviceId,
+          category: 'AUTOMATION',
+          title: `Rule "${String(exec.rule_name ?? 'Rule')}" → ${String(exec.selected_action ?? 'ACTION')} (${resLabel})`,
+          detail:
+            (exec.failure_reason as string | null) ??
+            `Rule ${String(exec.rule_type ?? '')} execution ${resLabel.toLowerCase()}${exec.hardware_ack_status ? ` (ACK: ${exec.hardware_ack_status})` : ''}.`,
+          outcome: mappedOutcome,
+          source: String(exec.rule_type ?? 'CUSTOM_RULE'),
+          createdAt: String(exec.executed_at ?? new Date().toISOString()),
         });
       }
     } catch {

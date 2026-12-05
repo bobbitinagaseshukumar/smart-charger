@@ -8,6 +8,7 @@ import {
   type SessionRecordForStats,
 } from './charging-statistics.service.js';
 import { estimateEnergyFromTelemetry } from './energy-estimation.service.js';
+import { computeMeasuredOutputPowerW } from '../../monitoring/services/electrical-telemetry.service.js';
 
 async function resolveScopedDeviceIds(
   auth: AuthenticatedUserContext,
@@ -104,7 +105,7 @@ export const analyticsService = {
       let sessQuery = auth.supabase
         .from('charging_sessions')
         .select(
-          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh'
+          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh, target_profile_id, target_category_snapshot, target_display_name_snapshot, peak_power_w, average_power_w, incomplete_telemetry'
         )
         .eq('owner_id', auth.userId)
         .order('started_at', { ascending: false })
@@ -156,7 +157,7 @@ export const analyticsService = {
       let q = auth.supabase
         .from('charging_sessions')
         .select(
-          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh'
+          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh, target_profile_id, target_category_snapshot, target_display_name_snapshot, peak_power_w, average_power_w, incomplete_telemetry'
         )
         .eq('owner_id', auth.userId)
         .order('started_at', { ascending: true })
@@ -469,5 +470,302 @@ export const analyticsService = {
     }
 
     return this.getReportSettings(auth);
+  },
+
+  /**
+   * Computes time-series electrical analytics (V, A, W, Wh, temp, gaps, sensor faults)
+   * exclusively from persisted hardware_sensor records and owner-authorized charging sessions.
+   * Never generates artificial chart points across telemetry gaps.
+   */
+  async getElectricalAnalytics(
+    auth: AuthenticatedUserContext,
+    query: {
+      deviceId?: string;
+      from?: string;
+      to?: string;
+      timezone?: string;
+      limit?: number;
+    }
+  ) {
+    const timezone = query.timezone || 'UTC';
+    const boundedLimit = Math.min(Math.max(1, query.limit ?? 500), 1000);
+    const { scopedIds } = await resolveScopedDeviceIds(auth, { deviceId: query.deviceId });
+    const emptyResponse = {
+      deviceId: query.deviceId ?? null,
+      dateRange: { from: query.from ?? null, to: query.to ?? null },
+      timezone,
+      summary: {
+        maxObservedPowerW: null,
+        averageObservedPowerW: null,
+        totalEnergyWh: null,
+        totalEnergyKwh: null,
+        energyMethod: 'unavailable' as const,
+        totalChargingDurationSeconds: 0,
+        sampleCount: 0,
+        validSampleCount: 0,
+        gapCount: 0,
+        sensorFaultCount: 0,
+        maxChargerTempC: null,
+        maxConnectorTempC: null,
+        methodologyNote: 'No hardware electrical telemetry samples available for the selected range.',
+      },
+      series: [],
+      gaps: [],
+      dailyEnergySummaries: [],
+      weeklyEnergySummaries: [],
+    };
+
+    if (scopedIds.length === 0) {
+      return emptyResponse;
+    }
+
+    let telRows: Array<Record<string, unknown>> = [];
+    try {
+      let telQ = auth.supabase
+        .from('device_telemetry')
+        .select('*')
+        .in('device_id', scopedIds)
+        .eq('source', 'hardware_sensor')
+        .order('reported_at', { ascending: true })
+        .limit(boundedLimit);
+
+      if (query.from) telQ = telQ.gte('reported_at', query.from);
+      if (query.to) telQ = telQ.lte('reported_at', query.to);
+
+      const { data, error } = await telQ;
+      if (error) {
+        throw new ApiError(500, 'ANALYTICS_QUERY_FAILED', 'Unable to query electrical telemetry.');
+      }
+      telRows = (data as Array<Record<string, unknown>> | null) ?? [];
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      return emptyResponse;
+    }
+
+    let sessRows: Array<Record<string, unknown>> = [];
+    try {
+      let sQ = auth.supabase
+        .from('charging_sessions')
+        .select('id, device_id, started_at, stopped_at, duration_seconds, measured_energy_wh, estimated_energy_wh, energy_method')
+        .eq('owner_id', auth.userId)
+        .in('device_id', scopedIds)
+        .order('started_at', { ascending: true })
+        .limit(1000);
+      if (query.from) sQ = sQ.gte('started_at', query.from);
+      if (query.to) sQ = sQ.lte('started_at', query.to);
+      const { data: sData } = await sQ;
+      sessRows = (sData as Array<Record<string, unknown>> | null) ?? [];
+    } catch {
+      sessRows = [];
+    }
+
+    const toNum = (v: unknown): number | null => {
+      if (v === null || v === undefined) return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const formatLocalDay = (iso: string): string => {
+      try {
+        return new Intl.DateTimeFormat('en-CA', {
+          timeZone: timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(iso));
+      } catch {
+        return iso.slice(0, 10);
+      }
+    };
+
+    const formatWeekBucket = (iso: string): string => {
+      const d = new Date(iso);
+      const day = d.getUTCDay();
+      const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+      const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), diff));
+      return monday.toISOString().slice(0, 10);
+    };
+
+    const series: Array<{
+      reportedAt: string;
+      voltageV: number | null;
+      currentA: number | null;
+      calculatedPowerW: number | null;
+      reportedPowerW: number | null;
+      energyWh: number | null;
+      chargerTempC: number | null;
+      connectorTempC: number | null;
+      measurementValid: boolean;
+      sensorId: string | null;
+      chargingSessionId: string | null;
+      targetProfileId: string | null;
+    }> = [];
+
+    const gaps: Array<{ from: string; to: string; durationSeconds: number }> = [];
+    let prevValidMs: number | null = null;
+    let prevValidIso: string | null = null;
+    let prevValidPowerW: number | null = null;
+    let maxPowerW: number | null = null;
+    let maxChargerTempC: number | null = null;
+    let maxConnectorTempC: number | null = null;
+    let powerSum = 0;
+    let powerCount = 0;
+    let validSampleCount = 0;
+    let sensorFaultCount = 0;
+    let hasHwEnergy = false;
+    let integratedEnergyWh = 0;
+    let hasIntegratedEnergy = false;
+
+    const dailyMap = new Map<string, { energyWh: number; durationSeconds: number; sampleCount: number }>();
+    const weeklyMap = new Map<string, { energyWh: number; durationSeconds: number; sampleCount: number }>();
+
+    for (const row of telRows) {
+      const reportedAt = String(row.reported_at);
+      const validFlag = row.measurement_valid !== false && row.charging_state !== 'fault' && row.power_state !== 'FAULT';
+      const v = toNum(row.voltage);
+      const i = toNum(row.current);
+      const storedCalcP = toNum(row.calculated_power_w);
+      const calcPowerW = validFlag ? storedCalcP ?? computeMeasuredOutputPowerW(v, i) : null;
+      const reportedPowerW = validFlag ? toNum(row.measured_power_w) : null;
+      const chargerTempC = toNum(row.temperature);
+      const connectorTempC = toNum(row.connector_temperature_c);
+      const energyWh = toNum(row.energy_wh);
+      if (row.energy_source === 'hardware_counter' && energyWh !== null) {
+        hasHwEnergy = true;
+      }
+
+      if (!validFlag) {
+        sensorFaultCount += 1;
+      } else {
+        validSampleCount += 1;
+      }
+
+      const effPower = calcPowerW ?? reportedPowerW;
+      if (effPower !== null) {
+        maxPowerW = maxPowerW === null ? effPower : Math.max(maxPowerW, effPower);
+        powerSum += effPower;
+        powerCount += 1;
+      }
+      if (chargerTempC !== null) {
+        maxChargerTempC = maxChargerTempC === null ? chargerTempC : Math.max(maxChargerTempC, chargerTempC);
+      }
+      if (connectorTempC !== null) {
+        maxConnectorTempC =
+          maxConnectorTempC === null ? connectorTempC : Math.max(maxConnectorTempC, connectorTempC);
+      }
+
+      const rowMs = new Date(reportedAt).getTime();
+      const dayKey = formatLocalDay(reportedAt);
+      const weekKey = formatWeekBucket(reportedAt);
+      const dEntry = dailyMap.get(dayKey) ?? { energyWh: 0, durationSeconds: 0, sampleCount: 0 };
+      const wEntry = weeklyMap.get(weekKey) ?? { energyWh: 0, durationSeconds: 0, sampleCount: 0 };
+      dEntry.sampleCount += 1;
+      wEntry.sampleCount += 1;
+
+      if (validFlag && Number.isFinite(rowMs)) {
+        if (prevValidMs !== null && prevValidIso !== null) {
+          const dtSec = (rowMs - prevValidMs) / 1000;
+          if (dtSec > 300) {
+            gaps.push({
+              from: prevValidIso,
+              to: reportedAt,
+              durationSeconds: Math.round(dtSec),
+            });
+          } else if (dtSec > 0 && effPower !== null && prevValidPowerW !== null) {
+            const sliceWh = (((prevValidPowerW + effPower) / 2) * dtSec) / 3600;
+            integratedEnergyWh += sliceWh;
+            hasIntegratedEnergy = true;
+            dEntry.energyWh += sliceWh;
+            dEntry.durationSeconds += Math.round(dtSec);
+            wEntry.energyWh += sliceWh;
+            wEntry.durationSeconds += Math.round(dtSec);
+          }
+        }
+        prevValidMs = rowMs;
+        prevValidIso = reportedAt;
+        prevValidPowerW = effPower;
+      }
+
+      dailyMap.set(dayKey, dEntry);
+      weeklyMap.set(weekKey, wEntry);
+
+      series.push({
+        reportedAt,
+        voltageV: v,
+        currentA: i,
+        calculatedPowerW: calcPowerW,
+        reportedPowerW,
+        energyWh,
+        chargerTempC,
+        connectorTempC,
+        measurementValid: validFlag,
+        sensorId: typeof row.sensor_id === 'string' ? row.sensor_id : null,
+        chargingSessionId: typeof row.charging_session_id === 'string' ? row.charging_session_id : null,
+        targetProfileId: typeof row.target_profile_id === 'string' ? row.target_profile_id : null,
+      });
+    }
+
+    const totalChargingDurationSeconds = sessRows.reduce(
+      (acc, s) => acc + Math.max(0, Number(s.duration_seconds ?? 0)),
+      0
+    );
+    const sessionEnergyVals = sessRows
+      .map((s) => toNum(s.measured_energy_wh) ?? toNum(s.estimated_energy_wh))
+      .filter((v): v is number => v !== null);
+    const totalEnergyWhRaw =
+      sessionEnergyVals.length > 0
+        ? sessionEnergyVals.reduce((a, b) => a + b, 0)
+        : hasIntegratedEnergy
+        ? integratedEnergyWh
+        : null;
+    const totalEnergyWh = totalEnergyWhRaw !== null ? Number(totalEnergyWhRaw.toFixed(4)) : null;
+    const energyMethod =
+      totalEnergyWh === null
+        ? ('unavailable' as const)
+        : hasHwEnergy || sessRows.some((s) => s.energy_method === 'hardware_counter')
+        ? ('hardware_counter' as const)
+        : ('calculated_trapezoidal' as const);
+
+    return {
+      deviceId: query.deviceId ?? null,
+      dateRange: { from: query.from ?? null, to: query.to ?? null },
+      timezone,
+      summary: {
+        maxObservedPowerW: maxPowerW !== null ? Number(maxPowerW.toFixed(2)) : null,
+        averageObservedPowerW: powerCount > 0 ? Number((powerSum / powerCount).toFixed(2)) : null,
+        totalEnergyWh,
+        totalEnergyKwh: totalEnergyWh !== null ? Number((totalEnergyWh / 1000).toFixed(5)) : null,
+        energyMethod,
+        totalChargingDurationSeconds,
+        sampleCount: series.length,
+        validSampleCount,
+        gapCount: gaps.length,
+        sensorFaultCount,
+        maxChargerTempC,
+        maxConnectorTempC,
+        methodologyNote:
+          energyMethod === 'hardware_counter'
+            ? 'Measured from hardware controller cumulative energy counters.'
+            : energyMethod === 'calculated_trapezoidal'
+            ? 'Calculated energy via trapezoidal V*I integration over contiguous <=300s intervals; gaps excluded.'
+            : 'Insufficient ordered hardware V/I samples to calculate energy.',
+      },
+      series,
+      gaps,
+      dailyEnergySummaries: Array.from(dailyMap.entries()).map(([bucket, val]) => ({
+        bucket,
+        energyWh: Number(val.energyWh.toFixed(4)),
+        kwh: Number((val.energyWh / 1000).toFixed(5)),
+        durationSeconds: val.durationSeconds,
+        sampleCount: val.sampleCount,
+      })),
+      weeklyEnergySummaries: Array.from(weeklyMap.entries()).map(([bucket, val]) => ({
+        bucket,
+        energyWh: Number(val.energyWh.toFixed(4)),
+        kwh: Number((val.energyWh / 1000).toFixed(5)),
+        durationSeconds: val.durationSeconds,
+        sampleCount: val.sampleCount,
+      })),
+    };
   },
 };

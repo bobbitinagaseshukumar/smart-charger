@@ -26,8 +26,14 @@ import type {
   ChargingSchedule,
   ChargingTrendsResponse,
   CommandLifecycleStatus,
+  DeviceHealthSnapshotDto,
 } from '@smart-switch/shared-types';
-import { validateDurationMinutes, validateThresholdRule } from '@smart-switch/shared-types';
+import {
+  formatBatterySourceLabel,
+  formatChargingProtocolLabel,
+  validateDurationMinutes,
+  validateThresholdRule,
+} from '@smart-switch/shared-types';
 import {
   AppButton,
   AppHeader,
@@ -78,6 +84,7 @@ export const OverviewPage: React.FC = () => {
   const [trends, setTrends] = useState<ChargingTrendsResponse | null>(null);
   const [activeRule, setActiveRule] = useState<ChargingRuleConfig | null>(null);
   const [activeStatus, setActiveStatus] = useState<AutomationStatusSummary | null>(null);
+  const [activeHealth, setActiveHealth] = useState<DeviceHealthSnapshotDto | null>(null);
   const [schedules, setSchedules] = useState<ChargingSchedule[]>([]);
 
   const [cmdStatus, setCmdStatus] = useState<CommandLifecycleStatus>('IDLE');
@@ -103,10 +110,11 @@ export const OverviewPage: React.FC = () => {
   }, []);
 
   const loadSelectedDeviceDetails = useCallback(async (deviceId: string, signal?: AbortSignal) => {
-    const [ruleRes, statusRes, schedRes] = await Promise.all([
+    const [ruleRes, statusRes, schedRes, healthRes] = await Promise.all([
       webServices.automation?.getRule?.(deviceId, signal),
       webServices.automation?.getAutomationStatus?.(deviceId, signal),
       webServices.automation?.listSchedules?.(deviceId, signal),
+      webServices.monitoring?.getDeviceHealth?.(deviceId, signal),
     ]);
     if (signal?.aborted) return;
     if (ruleRes?.ok) {
@@ -118,6 +126,7 @@ export const OverviewPage: React.FC = () => {
     }
     if (statusRes?.ok) setActiveStatus(statusRes.data);
     if (schedRes?.ok) setSchedules(schedRes.data);
+    if (healthRes?.ok) setActiveHealth(healthRes.data);
   }, []);
 
   // Defer secondary analytics until after core dashboard overview renders so initial control UI appears first
@@ -421,21 +430,82 @@ export const OverviewPage: React.FC = () => {
                 </div>
 
                 {/* Live Key Stats */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, flex: 1, minWidth: 240 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, flex: 1, minWidth: 260 }}>
                   <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <BatteryCharging size={14} /> Battery Level
+                      <BatteryCharging size={14} /> Target Device Battery
                     </div>
-                    <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
-                      {batteryPct !== null ? `${batteryPct}%` : 'Not reported'}
+                    <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+                      {batteryPct !== null ? `Device battery: ${batteryPct}%` : 'Device battery unavailable'}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      {activeDevice.batteryTelemetryIsStale
-                        ? 'Last reading stale'
-                        : batteryPct !== null
-                        ? 'Verified hardware telemetry'
-                        : 'Awaiting live telemetry'}
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                      Source:{' '}
+                      {batteryPct !== null
+                        ? formatBatterySourceLabel(
+                            activeStatus?.telemetry?.sourceCategory ??
+                              activeDevice.latestBatterySource ??
+                              'UNAVAILABLE'
+                          )
+                        : 'Unavailable'}
+                      {activeDevice.batteryTelemetryIsStale ||
+                      activeStatus?.telemetry?.freshness === 'STALE'
+                        ? ' • Stale'
+                        : ''}
                     </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                      {activeStatus?.telemetry?.reportedAt ?? activeDevice.batteryTelemetryReportedAt
+                        ? `Last updated: ${formatSyncTime(
+                            activeStatus?.telemetry?.reportedAt ?? activeDevice.batteryTelemetryReportedAt
+                          )}`
+                        : 'No verified target battery reading'}
+                    </div>
+                  </div>
+
+                  <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Activity size={14} /> Live Electrical &amp; Thermal
+                    </div>
+                    {(() => {
+                      const live = activeDevice.liveElectrical ?? activeHealth?.liveElectrical ?? null;
+                      const volt = live?.voltageV ?? (activeHealth?.metrics?.outputVoltage?.available ? activeHealth.metrics.outputVoltage.value : null);
+                      const curr = live?.currentA ?? (activeHealth?.metrics?.outputCurrent?.available ? activeHealth.metrics.outputCurrent.value : null);
+                      const calcW = live?.calculatedPowerW ?? (activeHealth?.metrics?.computedOutputPower?.available ? activeHealth.metrics.computedOutputPower.value : null);
+                      const tempC = live?.chargerTempC ?? (activeHealth?.metrics?.controllerTemperature?.available ? activeHealth.metrics.controllerTemperature.value : null);
+                      const connTempC = live?.connectorTempC ?? null;
+                      const isElecStale = Boolean(live?.isStale) || !isHardwareOnline;
+
+                      return (
+                        <>
+                          <div style={{ fontSize: 15, fontWeight: 700, marginTop: 6 }}>
+                            {volt !== null ? `${volt} V` : 'V N/A'} •{' '}
+                            {curr !== null ? `${curr} A` : 'A N/A'} •{' '}
+                            {calcW !== null ? `${calcW} W` : 'W N/A'}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                            Verified Cap:{' '}
+                            {activeDevice.chargingCapability?.maxVerifiedPowerW !== null &&
+                            activeDevice.chargingCapability?.maxVerifiedPowerW !== undefined
+                              ? `${activeDevice.chargingCapability.maxVerifiedPowerW} W`
+                              : 'Unverified'}{' '}
+                            • Protocol: {formatChargingProtocolLabel(activeDevice.chargingCapability?.detectedProtocol)}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                            Energy:{' '}
+                            {live?.energyWh !== null && live?.energyWh !== undefined
+                              ? `${live.energyWh.toFixed(2)} Wh (${
+                                  live.energyMethod === 'hardware_counter' ? 'HW Counter' : 'Calculated'
+                                })`
+                              : 'Unavailable'}{' '}
+                            • Charger Temp: {tempC !== null ? `${tempC}°C` : 'Unavailable'}
+                            {connTempC !== null ? ` • Connector: ${connTempC}°C` : ''}
+                          </div>
+                          <div style={{ fontSize: 11, color: live?.thermalState === 'CRITICAL' ? 'var(--danger)' : isElecStale ? 'var(--warning)' : 'var(--text-muted)', marginTop: 2 }}>
+                            Thermal: {live?.thermalState ?? 'UNAVAILABLE'}
+                            {isElecStale ? ' • Stale / Offline Link' : live?.lastTelemetryAt ? ` • ${formatSyncTime(live.lastTelemetryAt)}` : ''}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>

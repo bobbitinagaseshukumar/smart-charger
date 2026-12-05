@@ -93,3 +93,29 @@ export const adminRateLimiter = rateLimit({
     timestamp: new Date().toISOString(),
   },
 });
+
+export const telemetryRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many telemetry updates submitted in a short interval.',
+    code: 'TELEMETRY_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});
+
+export const pushTokenRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many push token updates requested. Please try again shortly.',
+    code: 'PUSH_TOKEN_RATE_LIMIT_EXCEEDED',
+    timestamp: new Date().toISOString(),
+  },
+});

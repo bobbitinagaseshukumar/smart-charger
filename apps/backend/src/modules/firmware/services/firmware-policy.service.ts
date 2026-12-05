@@ -56,6 +56,148 @@ export function isBootloaderCompatible(
   return compareSemVer(deviceBootloaderVersion, minBootloaderVersion) >= 0;
 }
 
+export function isCurrentFirmwareCompatible(
+  minCurrentVersion: string | null | undefined,
+  deviceCurrentVersion: string | null | undefined
+): boolean {
+  if (!minCurrentVersion) return true;
+  if (!deviceCurrentVersion) return false;
+  return compareSemVer(deviceCurrentVersion, minCurrentVersion) >= 0;
+}
+
+export function isFlashCapacitySufficient(
+  requiredFlashKb: number | null | undefined,
+  deviceFlashKb: number | null | undefined
+): boolean {
+  if (!requiredFlashKb || requiredFlashKb <= 0) return true;
+  if (deviceFlashKb === null || deviceFlashKb === undefined || !Number.isFinite(deviceFlashKb)) {
+    return false;
+  }
+  return deviceFlashKb >= requiredFlashKb;
+}
+
+export function hasRequiredFeatures(
+  requiredFeatures: string[] | null | undefined,
+  deviceFeatures: string[] | null | undefined
+): boolean {
+  if (!requiredFeatures || requiredFeatures.length === 0) return true;
+  if (!deviceFeatures || deviceFeatures.length === 0) return false;
+  const available = new Set(deviceFeatures.map((f) => f.trim().toLowerCase()).filter(Boolean));
+  return requiredFeatures.every((req) => available.has(req.trim().toLowerCase()));
+}
+
+export const OTA_TERMINAL_STATUSES = [
+  'completed',
+  'failed',
+  'cancelled',
+  'recovery_required',
+] as const;
+
+const OTA_ALLOWED_TRANSITIONS: Record<string, ReadonlyArray<string>> = {
+  pending: ['pending', 'downloading', 'transferring', 'verifying', 'installing', 'failed', 'cancelled'],
+  downloading: [
+    'downloading',
+    'transferring',
+    'verifying',
+    'installing',
+    'rebooting',
+    'verifying_installation',
+    'completed',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+  transferring: [
+    'transferring',
+    'verifying',
+    'installing',
+    'rebooting',
+    'verifying_installation',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+  verifying: [
+    'verifying',
+    'installing',
+    'rebooting',
+    'verifying_installation',
+    'completed',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+  installing: [
+    'installing',
+    'rebooting',
+    'verifying_installation',
+    'completed',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+  rebooting: [
+    'rebooting',
+    'verifying_installation',
+    'completed',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+  verifying_installation: [
+    'verifying_installation',
+    'completed',
+    'failed',
+    'cancelled',
+    'recovery_required',
+  ],
+};
+
+export function canTransitionOtaStatus(
+  fromStatus: string,
+  toStatus: string,
+  options?: { allowRejectedSpoofRecovery?: boolean }
+): boolean {
+  if (fromStatus === 'failed' && toStatus === 'completed' && options?.allowRejectedSpoofRecovery) {
+    return true;
+  }
+  if ((OTA_TERMINAL_STATUSES as readonly string[]).includes(fromStatus)) {
+    return false;
+  }
+  const allowed = OTA_ALLOWED_TRANSITIONS[fromStatus];
+  if (!allowed) return false;
+  return allowed.includes(toStatus);
+}
+
+export function deriveOtaPhaseLabel(status: string, progressPercent: number): string {
+  switch (status) {
+    case 'pending':
+      return 'Queued — awaiting controller acknowledgement';
+    case 'downloading':
+      return progressPercent > 0 ? `Downloading firmware (${progressPercent}%)` : 'Downloading signed package';
+    case 'transferring':
+      return progressPercent > 0 ? `Transferring via BLE (${progressPercent}%)` : 'Transferring firmware chunks';
+    case 'verifying':
+      return 'Verifying SHA-256 & Ed25519 signature';
+    case 'installing':
+      return 'Writing inactive OTA flash partition';
+    case 'rebooting':
+      return 'Rebooting controller into staged partition';
+    case 'verifying_installation':
+      return 'Verifying booted firmware health';
+    case 'completed':
+      return 'Completed — controller verified new firmware';
+    case 'failed':
+      return 'Failed — controller retained fallback state';
+    case 'cancelled':
+      return 'Cancelled before completion';
+    case 'recovery_required':
+      return 'Recovery required — manual inspection needed';
+    default:
+      return status;
+  }
+}
+
 export function isDeviceInRollout(
   releaseId: string,
   deviceId: string,

@@ -6,7 +6,7 @@ export const deviceCloudRepository = {
     const { data: device } = await admin
       .from('devices')
       .select(
-        'id, owner_id, device_identifier, device_status, provisioning_status, connection_status, connection_type, relay_state, firmware_version, last_seen_at'
+        'id, owner_id, device_identifier, device_status, provisioning_status, connection_status, connection_state, connection_type, relay_state, firmware_version, firmware_health_state, last_seen_at, last_heartbeat_at, last_telemetry_at, last_command_ack_at, last_disconnect_reason'
       )
       .eq('device_identifier', deviceIdentifier)
       .is('deleted_at', null)
@@ -16,7 +16,7 @@ export const deviceCloudRepository = {
 
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('device_auth_hash, rotated_at')
+      .select('device_auth_hash, rotated_at, revoked_at, credential_version')
       .eq('device_id', device.id)
       .maybeSingle();
 
@@ -27,10 +27,15 @@ export const deviceCloudRepository = {
     deviceId: string,
     patch: {
       connection_status: 'online' | 'offline' | 'reconnecting';
+      connection_state?: 'ONLINE' | 'CONNECTING' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN';
       connection_type?: 'none' | 'wifi' | 'ble' | 'both';
       relay_state?: 'ON' | 'OFF' | 'FAULT' | 'UNKNOWN';
       firmware_version?: string;
+      firmware_health_state?: string;
       last_seen_at: string;
+      last_heartbeat_at?: string;
+      last_disconnect_reason?: string | null;
+      missed_heartbeat_count?: number;
     }
   ) {
     const admin = createSupabaseAdminClient();
@@ -58,8 +63,8 @@ export const deviceCloudRepository = {
     const admin = createSupabaseAdminClient();
     const { data } = await admin
       .from('devices')
-      .select('id, owner_id, device_identifier, connection_status, last_seen_at')
-      .eq('connection_status', 'online')
+      .select('id, owner_id, device_identifier, connection_status, connection_state, last_seen_at, last_heartbeat_at')
+      .in('connection_status', ['online', 'reconnecting'])
       .is('deleted_at', null);
     return data ?? [];
   },

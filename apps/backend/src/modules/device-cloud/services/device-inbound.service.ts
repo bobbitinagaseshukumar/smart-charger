@@ -14,6 +14,8 @@ import {
 import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
 import type { NotificationEventType } from '../../notifications/domain/notification.enums.js';
 import { firmwareService } from '../../firmware/services/firmware.service.js';
+import { usbPdNegotiationService } from './usb-pd-negotiation.service.js';
+import { chargingProtocolCompatibilityService } from './charging-protocol-compatibility.service.js';
 
 const DEVICE_EVENT_NOTIFICATION_MAP: Record<string, NotificationEventType> = {
   bluetooth_disconnected: 'bluetooth_disconnected',
@@ -78,6 +80,33 @@ export const deviceInboundService = {
       await automationSyncService.handleControllerSyncAck(
         payload as unknown as ControllerAutomationAckPayload
       );
+      return;
+    }
+
+    if (msgType === 'USB_PD_NEGOTIATION' || msgType === 'PD_CONTRACT_EVENT') {
+      await usbPdNegotiationService
+        .processControllerPdEvent({
+          deviceId: device.id,
+          ownerId: device.owner_id,
+          rawPayload: payload,
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    if (
+      msgType === 'PROTOCOL_EVENT' ||
+      msgType === 'PROTOCOL_CAPABILITY_REPORT' ||
+      msgType === 'PROTOCOL_FALLBACK'
+    ) {
+      await chargingProtocolCompatibilityService
+        .processControllerProtocolEvent({
+          deviceId: device.id,
+          ownerId: device.owner_id,
+          rawPayload: payload,
+          authProvenance: 'hmac_device_gateway',
+        })
+        .catch(() => undefined);
       return;
     }
 

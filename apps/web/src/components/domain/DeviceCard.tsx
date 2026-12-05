@@ -1,6 +1,10 @@
 import React from 'react';
 import { Bluetooth, ChevronRight, Cpu, FolderKanban, Wifi } from 'lucide-react';
-import type { SmartSwitchDevice } from '@smart-switch/shared-types';
+import {
+  formatBatterySourceLabel,
+  formatTargetDeviceCategoryLabel,
+  type SmartSwitchDevice,
+} from '@smart-switch/shared-types';
 import { DeviceStatusBadge } from './DeviceStatusBadge';
 import { ConnectionIndicator } from './ConnectionIndicator';
 
@@ -78,11 +82,26 @@ export const DeviceCard: React.FC<DeviceCardProps> = ({
           </span>
         )}
         <span className="badge badge-neutral">Mode: {device.activeMode}</span>
+        {device.activeTargetProfile && (
+          <span className="badge badge-neutral">
+            Target: {device.activeTargetProfile.displayName} (
+            {formatTargetDeviceCategoryLabel(device.activeTargetProfile.category)})
+          </span>
+        )}
         {device.latestBatteryPercent !== null &&
           device.latestBatteryPercent !== undefined &&
-          !device.batteryTelemetryIsStale && (
-            <span className="badge badge-info">Phone: {device.latestBatteryPercent}%</span>
+          !device.batteryTelemetryIsStale &&
+          device.latestBatterySource !== 'UNAVAILABLE' && (
+            <span className="badge badge-info">
+              {device.latestBatterySource
+                ? formatBatterySourceLabel(device.latestBatterySource)
+                : 'Device battery'}
+              : {device.latestBatteryPercent}%
+            </span>
           )}
+        {device.batteryTelemetryIsStale && (
+          <span className="badge badge-warning">Battery Telemetry Stale</span>
+        )}
         {renderHealthPill(device.healthStatus)}
       </div>
 

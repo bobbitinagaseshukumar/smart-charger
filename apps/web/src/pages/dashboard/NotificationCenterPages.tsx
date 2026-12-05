@@ -451,7 +451,7 @@ export const NotificationDetailPage: React.FC = () => {
                 <strong>{device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : 'Never'}</strong>
               </div>
               <div>
-                Phone Battery Telemetry:{' '}
+                Target Device Battery Telemetry:{' '}
                 <strong>
                   {latestTelemetry?.batteryPercentage !== null &&
                   latestTelemetry?.batteryPercentage !== undefined
@@ -632,6 +632,9 @@ export const CriticalAlertsPage: React.FC = () => {
                       Acknowledge Alert
                     </AppButton>
                   )}
+                  <Link to={`/app/devices/${encodeURIComponent(alert.deviceId)}/safety`} className="btn btn-outline btn-sm">
+                    Safety &amp; Recovery
+                  </Link>
                   <Link to={`/app/devices/${encodeURIComponent(alert.deviceId)}`} className="btn btn-ghost btn-sm">
                     Inspect Device
                   </Link>
@@ -905,7 +908,25 @@ export const NotificationSettingsPage: React.FC = () => {
                   })
                 }
               />
-              Charging Activity Notifications
+              Charging &amp; Threshold Notifications
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: 20 }}>
+              <input
+                type="checkbox"
+                checked={prefs.automationUpdatesEnabled ?? true}
+                onChange={(e) =>
+                  setPrefs({
+                    ...prefs,
+                    automationUpdatesEnabled: e.target.checked,
+                    categories: {
+                      ...prefs.categories,
+                      SCHEDULE_STARTED: e.target.checked,
+                      SCHEDULE_COMPLETED: e.target.checked,
+                    },
+                  })
+                }
+              />
+              Schedule &amp; Timer Notifications
             </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: 20 }}>
               <input

@@ -1,5 +1,8 @@
-import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useEffect } from 'react';
+import {
+  createNavigationContainerRef,
+  NavigationContainer,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -61,6 +64,13 @@ import {
   DeviceFirmwareScreen,
   FirmwareHistoryScreen,
 } from './src/screens/FirmwareScreens';
+import { DeviceSafetyScreen } from './src/screens/DeviceSafetyScreen';
+import { DevicePdCapabilityScreen } from './src/screens/DevicePdCapabilityScreen';
+import { DeviceProtocolCompatibilityScreen } from './src/screens/DeviceProtocolCompatibilityScreen';
+import { ChargingOptimizationScreen } from './src/screens/ChargingOptimizationScreen';
+import { EnergyManagementScreen } from './src/screens/EnergyManagementScreen';
+import { TariffChargingPlannerScreen } from './src/screens/TariffChargingPlannerScreen';
+import { DeviceDiagnosticsScreen } from './src/screens/DeviceDiagnosticsScreen';
 import {
   CriticalAlertsScreen,
   NotificationDetailScreen,
@@ -132,8 +142,39 @@ const MainTabs: React.FC = () => {
   );
 };
 
+const navigationRef = createNavigationContainerRef<AppStackParamList>();
+
 const RootNavigator: React.FC = () => {
-  const { palette, theme, bootstrapping, isAuthenticated } = useMobileApp();
+  const {
+    palette,
+    theme,
+    bootstrapping,
+    isAuthenticated,
+    pendingTapTarget,
+    consumePendingTapTarget,
+  } = useMobileApp();
+
+  useEffect(() => {
+    if (!isAuthenticated || !pendingTapTarget || !navigationRef.isReady()) {
+      return;
+    }
+
+    if (pendingTapTarget.screen === 'NotificationDetail') {
+      navigationRef.navigate('NotificationDetail', pendingTapTarget.params);
+    } else if (pendingTapTarget.screen === 'ChargingControl') {
+      navigationRef.navigate('ChargingControl', pendingTapTarget.params);
+    } else if (pendingTapTarget.screen === 'DeviceDetails') {
+      navigationRef.navigate('DeviceDetails', pendingTapTarget.params);
+    } else if (pendingTapTarget.screen === 'CriticalAlerts') {
+      navigationRef.navigate('CriticalAlerts');
+    } else if (pendingTapTarget.screen === 'AccountSecurity') {
+      navigationRef.navigate('AccountSecurity');
+    } else {
+      navigationRef.navigate('Notifications');
+    }
+
+    consumePendingTapTarget();
+  }, [isAuthenticated, pendingTapTarget, consumePendingTapTarget]);
 
   if (bootstrapping) {
     return <SplashScreen />;
@@ -142,7 +183,7 @@ const RootNavigator: React.FC = () => {
   return (
     <>
       <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
-      <NavigationContainer>
+      <NavigationContainer ref={navigationRef}>
         {isAuthenticated ? (
           <AppStack.Navigator
             screenOptions={{
@@ -162,6 +203,13 @@ const RootNavigator: React.FC = () => {
             <AppStack.Screen name="DevicePairing" component={DevicePairingScreen} options={{ title: 'Verify Pairing' }} />
             <AppStack.Screen name="WifiProvisioning" component={WifiProvisioningScreen} options={{ title: 'Wi-Fi Setup' }} />
             <AppStack.Screen name="DeviceDetails" component={OwnershipDeviceDetailsScreen} options={{ title: 'Device Details' }} />
+            <AppStack.Screen name="DeviceSafety" component={DeviceSafetyScreen} options={{ title: 'Safety & Protection' }} />
+            <AppStack.Screen name="DevicePdCapability" component={DevicePdCapabilityScreen} options={{ title: 'USB-C PD & Power Limits' }} />
+            <AppStack.Screen name="DeviceProtocolCompatibility" component={DeviceProtocolCompatibilityScreen} options={{ title: 'Charging Protocols' }} />
+            <AppStack.Screen name="ChargingOptimization" component={ChargingOptimizationScreen} options={{ title: 'Charging Optimization' }} />
+            <AppStack.Screen name="EnergyManagement" component={EnergyManagementScreen} options={{ title: 'Energy & Electricity Cost' }} />
+            <AppStack.Screen name="TariffChargingPlanner" component={TariffChargingPlannerScreen} options={{ title: 'Tariff Charging Planner' }} />
+            <AppStack.Screen name="DeviceDiagnostics" component={DeviceDiagnosticsScreen} options={{ title: 'Device Diagnostics' }} />
             <AppStack.Screen name="DeviceFirmware" component={DeviceFirmwareScreen} options={{ title: 'Firmware & OTA' }} />
             <AppStack.Screen name="FirmwareHistory" component={FirmwareHistoryScreen} options={{ title: 'Firmware History' }} />
             <AppStack.Screen name="DeviceRooms" component={DeviceRoomsScreen} options={{ title: 'Rooms & Groups' }} />

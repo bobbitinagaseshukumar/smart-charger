@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { deviceService } from '../services/device.service.js';
 import { ownershipService } from '../services/ownership.service.js';
+import { targetProfileService } from '../services/target-profile.service.js';
 import { deviceReconciliationService } from '../modules/device-cloud/services/device-reconciliation.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -103,5 +104,58 @@ export const deviceController = {
       deviceIdentifier: device.device_identifier,
     });
     sendSuccess(res, result, 'Device cloud reconciliation executed.');
+  }),
+
+  listTargetProfiles: asyncHandler(async (req: Request, res: Response) => {
+    const includeArchived = req.query.includeArchived === 'true';
+    const profiles = await targetProfileService.listProfiles(
+      req.auth!,
+      req.params.deviceId,
+      includeArchived
+    );
+    sendSuccess(res, profiles, 'Target device profiles retrieved.');
+  }),
+
+  createTargetProfile: asyncHandler(async (req: Request, res: Response) => {
+    const profile = await targetProfileService.createProfile(
+      req.auth!,
+      req.params.deviceId,
+      req.body
+    );
+    sendSuccess(res, profile, 'Target device profile saved.', 201);
+  }),
+
+  updateTargetProfile: asyncHandler(async (req: Request, res: Response) => {
+    const profile = await targetProfileService.updateProfile(
+      req.auth!,
+      req.params.deviceId,
+      req.params.profileId,
+      req.body
+    );
+    sendSuccess(res, profile, 'Target device profile updated.');
+  }),
+
+  activateTargetProfile: asyncHandler(async (req: Request, res: Response) => {
+    const outcome = await targetProfileService.activateProfile(
+      req.auth!,
+      req.params.deviceId,
+      req.params.profileId,
+      req.body ?? {}
+    );
+    sendSuccess(
+      res,
+      outcome,
+      outcome.message,
+      outcome.status === 'AWAITING_STOP_CONFIRMATION' ? 202 : 200
+    );
+  }),
+
+  archiveTargetProfile: asyncHandler(async (req: Request, res: Response) => {
+    const result = await targetProfileService.archiveProfile(
+      req.auth!,
+      req.params.deviceId,
+      req.params.profileId
+    );
+    sendSuccess(res, result, 'Target device profile archived.');
   }),
 };

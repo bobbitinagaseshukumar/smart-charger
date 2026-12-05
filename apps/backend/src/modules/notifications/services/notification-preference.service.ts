@@ -45,7 +45,9 @@ export function resolveEnabledChannelsForEvent(
   severity: NotificationSeverity,
   options?: ChannelResolutionOptions
 ): DeliveryChannel[] {
-  const mandatory = Boolean(options?.mandatory);
+  const mandatory =
+    Boolean(options?.mandatory) ||
+    (category === 'SAFETY_FAULT' && severity === 'critical');
   const priority = options?.priority;
   const devicePref = options?.deviceId ? prefs.device_preferences?.[options.deviceId] : undefined;
 
@@ -59,7 +61,7 @@ export function resolveEnabledChannelsForEvent(
       : category === 'SAFETY_FAULT'
       ? severity === 'warning'
         ? prefs.safety_warnings && (devicePref?.warning_emails ?? true)
-        : prefs.fault_notifications
+        : mandatory || prefs.fault_notifications
       : category === 'SECURITY' || category === 'ACCOUNT'
       ? prefs.account_security_emails ?? true
       : true;

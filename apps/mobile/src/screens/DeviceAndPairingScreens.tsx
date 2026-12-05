@@ -18,6 +18,8 @@ import { useBleScanner } from '../modules/ble/hooks/useBleScanner';
 import { useBleConnection } from '../modules/ble/hooks/useBleConnection';
 import { useBleDeviceStatus } from '../modules/ble/hooks/useBleDeviceStatus';
 import { bleCommandService } from '../modules/ble/services/ble-command.service';
+import { bleConnectionService } from '../modules/ble/services/ble-connection.service';
+import { deviceProvisioning } from '../features/devices/services/deviceProvisioning';
 import {
   AppButton,
   AppCard,
@@ -263,12 +265,17 @@ export const BluetoothPairingScreen: React.FC<
               ID: {d.id} • RSSI: {d.rssi ?? '—'} dBm • Services: {d.serviceUuids.length}
             </Text>
             <AppButton
-              title={conn.connectedPeripheralId === d.id ? 'Connected' : 'Connect'}
+              title={conn.connectedPeripheralId === d.id ? 'Connected' : 'Connect & Validate GATT'}
               size="sm"
               onPress={async () => {
                 setLocalError(null);
                 try {
                   await conn.connect(d.id);
+                  if (route.params?.publicDeviceId) {
+                    await bleConnectionService.verifyConnectedDeviceIdentity(
+                      route.params.publicDeviceId
+                    );
+                  }
                 } catch (err) {
                   setLocalError(err instanceof Error ? err.message : 'Failed to connect.');
                 }
@@ -283,7 +290,7 @@ export const BluetoothPairingScreen: React.FC<
 
 export const WifiProvisioningScreen: React.FC<
   NativeStackScreenProps<AppStackParamList, 'WifiProvisioning'>
-> = () => {
+> = ({ route }) => {
   const { palette } = useMobileApp();
   const [ssid, setSsid] = useState('');
   const [password, setPassword] = useState('');
@@ -293,14 +300,19 @@ export const WifiProvisioningScreen: React.FC<
   const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   const handleProvision = async () => {
+    if (busy) return;
     const controller = new AbortController();
     setAbortController(controller);
     setBusy(true);
-    setStep('SENDING_CREDENTIALS');
-    const res = await wifiProvisioningService.provisionWifi({
+    setStep('PROVISIONING');
+    const res = await deviceProvisioning.provisionWifiWithSession({
+      sessionId: route.params?.sessionId ?? null,
+      expectedDeviceIdentifier: route.params?.deviceName?.startsWith('sw_')
+        ? route.params.deviceName
+        : null,
       ssid,
-      password,
-      signal: controller.signal,
+      getPassword: () => password,
+      clearPasswordMemory: () => setPassword(''),
     });
     setBusy(false);
     setAbortController(null);
@@ -386,6 +398,9 @@ export const DeviceDetailsScreen: React.FC<
   const { palette, refreshDashboard } = useMobileApp();
   const [detail, setDetail] = useState<DeviceDetailBundle | null>(null);
   const [rename, setRename] = useState('');
+  const [transferEmail, setTransferEmail] = useState('');
+  const [transferProof, setTransferProof] = useState('');
+  const [mgmtMsg, setMgmtMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -420,14 +435,33 @@ export const DeviceDetailsScreen: React.FC<
           <Text style={{ fontSize: 20, fontWeight: '800', color: palette.textPrimary }}>
             {detail.device.name}
           </Text>
-          <DeviceStatusBadge relayState={detail.device.relayState} isOnline={detail.device.isOnline} />
+          <DeviceStatusBadge
+            relayState={detail.device.relayState}
+            isOnline={detail.device.isOnline}
+            connectionState={detail.device.connectionState}
+          />
         </View>
         <Text style={{ fontSize: 13, color: palette.textMuted, marginTop: 6 }}>
-          ID: {detail.device.publicDeviceId} • Transport: {detail.device.transport}
+          ID: {detail.device.publicDeviceId} • State: {detail.device.connectionState ?? (detail.device.isOnline ? 'ONLINE' : 'OFFLINE')} • Transport: {detail.device.transport}
         </Text>
         <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
-          Firmware: {detail.device.firmwareVersion ?? 'Not reported by hardware'}
+          Firmware: {detail.device.firmwareVersion ?? 'Not reported by hardware'} ({detail.device.firmwareHealthState ?? 'UNKNOWN'})
         </Text>
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 4 }}>
+          Last Seen: {detail.device.lastSeenAt ? new Date(detail.device.lastSeenAt).toLocaleString() : 'Unavailable'}
+          {'\n'}Last Telemetry: {detail.device.lastTelemetryAt ? new Date(detail.device.lastTelemetryAt).toLocaleString() : 'Unavailable'}
+          {'\n'}Last ACK: {detail.device.lastCommandAckAt ? new Date(detail.device.lastCommandAckAt).toLocaleString() : 'Unavailable'}
+        </Text>
+        {detail.device.lastDisconnectReason && (
+          <Text style={{ fontSize: 12, color: palette.danger, marginTop: 4 }}>
+            Last Disconnect: {detail.device.lastDisconnectReason}
+          </Text>
+        )}
+        {!detail.device.isOnline && (
+          <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4 }}>
+            Offline: Remote power ON is unavailable until cloud heartbeat or local BLE connects.
+          </Text>
+        )}
       </AppCard>
 
       <AppCard>
@@ -444,10 +478,74 @@ export const DeviceDetailsScreen: React.FC<
         />
       </AppCard>
 
+      <AppCard>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+          Security &amp; Ownership Transfer
+        </Text>
+        <AppInput label="Recipient Email" value={transferEmail} onChangeText={setTransferEmail} />
+        <AppInput label="Hardware Transfer Proof (HMAC)" value={transferProof} onChangeText={setTransferProof} />
+        {mgmtMsg && <Text style={{ fontSize: 12, color: palette.info, marginBottom: 8 }}>{mgmtMsg}</Text>}
+        <View style={{ gap: 8 }}>
+          <AppButton
+            title="Transfer Ownership"
+            variant="outline"
+            onPress={async () => {
+              if (!transferEmail.trim() || !transferProof.trim()) return;
+              const res = await mobileServices.device.transferOwnership(detail.device.id, {
+                target_owner_email: transferEmail.trim(),
+                device_proof: transferProof.trim(),
+              });
+              if (res.ok) {
+                await refreshDashboard();
+                navigation.goBack();
+              } else {
+                setMgmtMsg(res.error.message);
+              }
+            }}
+          />
+          <AppButton
+            title="Rotate Device Credentials"
+            variant="outline"
+            onPress={async () => {
+              const res = await mobileServices.device.rotateCredentials(detail.device.id);
+              if (res.ok) {
+                setMgmtMsg(`Credentials rotated (v${res.data.credentialVersion ?? ''}). Device must re-authenticate.`);
+                await load();
+              } else {
+                setMgmtMsg(res.error.message);
+              }
+            }}
+          />
+          <AppButton
+            title="Revoke Device Access"
+            variant="danger"
+            onPress={async () => {
+              const res = await mobileServices.device.revokeDeviceAccess(detail.device.id);
+              if (res.ok) {
+                await refreshDashboard();
+                navigation.goBack();
+              } else {
+                setMgmtMsg(res.error.message);
+              }
+            }}
+          />
+        </View>
+      </AppCard>
+
       <View style={{ gap: 10 }}>
         <AppButton
           title="Open Charging Control"
           onPress={() => navigation.navigate('ChargingControl', { deviceId: detail.device.id })}
+        />
+        <AppButton
+          title="Charging Protocol Compatibility"
+          variant="outline"
+          onPress={() => navigation.navigate('DeviceProtocolCompatibility', { deviceId: detail.device.id })}
+        />
+        <AppButton
+          title="Adaptive Charging Optimization"
+          variant="outline"
+          onPress={() => navigation.navigate('ChargingOptimization', { deviceId: detail.device.id })}
         />
         <AppButton
           title="Remove Device from Account"
@@ -477,7 +575,7 @@ export const DeviceDetailsScreen: React.FC<
 
 export const ChargingControlScreen: React.FC<
   NativeStackScreenProps<AppStackParamList, 'ChargingControl'>
-> = () => {
+> = ({ navigation }) => {
   const { palette, selectedDevice, refreshDashboard } = useMobileApp();
   const bleStatus = useBleDeviceStatus();
   const [cmdStatus, setCmdStatus] = useState<CommandLifecycleStatus>('IDLE');
@@ -554,7 +652,29 @@ export const ChargingControlScreen: React.FC<
           {selectedDevice.name}
         </Text>
         <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
-          Confirmed Hardware State: {bleStatus.telemetry?.relayState ?? selectedDevice.relayState}
+          Confirmed Hardware State: {bleStatus.telemetry?.relayState ?? selectedDevice.relayState} •
+          Lifecycle: {selectedDevice.chargingLifecycleState ?? (selectedDevice.relayState === 'ON' ? 'CHARGING' : 'IDLE')}
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 3 }}>
+          Mode: {selectedDevice.activeMode} • Target:{' '}
+          {selectedDevice.activeTargetProfile?.displayName ?? 'None selected'}
+          {selectedDevice.remainingDurationSec !== null && selectedDevice.remainingDurationSec !== undefined
+            ? ` • Timer: ${Math.floor(selectedDevice.remainingDurationSec / 60)}m ${selectedDevice.remainingDurationSec % 60}s`
+            : ''}
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+          Negotiated:{' '}
+          {selectedDevice.chargingCapability?.negotiatedPowerW !== null &&
+          selectedDevice.chargingCapability?.negotiatedPowerW !== undefined
+            ? `${selectedDevice.chargingCapability.negotiatedVoltageV ?? '—'}V / ${
+                selectedDevice.chargingCapability.negotiatedCurrentA ?? '—'
+              }A (${selectedDevice.chargingCapability.negotiatedPowerW}W)`
+            : 'Unavailable'}{' '}
+          • Verified Cap:{' '}
+          {selectedDevice.chargingCapability?.maxVerifiedPowerW !== null &&
+          selectedDevice.chargingCapability?.maxVerifiedPowerW !== undefined
+            ? `${selectedDevice.chargingCapability.maxVerifiedPowerW}W`
+            : 'Unverified (conservative baseline)'}
         </Text>
         <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
           BLE State: {bleStatus.lifecycleState} • Sync: {bleStatus.syncStatus}
@@ -566,17 +686,45 @@ export const ChargingControlScreen: React.FC<
           Transport: {bleLocalReady && !selectedDevice.isOnline ? 'BLE (Offline Local)' : selectedDevice.transport} •
           Command Status: {cmdStatus}
         </Text>
+        {selectedDevice.pendingCommand && (
+          <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4 }}>
+            Pending ACK ({selectedDevice.pendingCommand.commandType}: {selectedDevice.pendingCommand.status}) — state is not final until controller confirms.
+          </Text>
+        )}
+        {selectedDevice.activeTargetProfile && !selectedDevice.activeTargetProfile.batteryTelemetryAvailable && (
+          <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 4 }}>
+            Battery threshold mode unavailable without verified target battery telemetry; use Timed or Manual charging.
+          </Text>
+        )}
         {isCloudTelemetryStale && (
           <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4 }}>
             Stale Cloud Data (&gt;90s since last heartbeat) — switch to BLE or verify device Wi-Fi.
           </Text>
         )}
-        {bleStatus.telemetry && (
+        {(bleStatus.telemetry || selectedDevice.liveElectrical) && (
           <Text style={{ fontSize: 12, color: palette.accent, marginTop: 4 }}>
-            Electrical Telemetry: {bleStatus.telemetry.outputVoltageV ?? '—'}V •{' '}
-            {bleStatus.telemetry.outputCurrentA ?? '—'}A • {bleStatus.telemetry.temperatureC ?? '—'}°C
+            Electrical:{' '}
+            {(bleStatus.telemetry?.outputVoltageV ?? selectedDevice.liveElectrical?.voltageV) ?? '—'}V •{' '}
+            {(bleStatus.telemetry?.outputCurrentA ?? selectedDevice.liveElectrical?.currentA) ?? '—'}A •{' '}
+            {selectedDevice.liveElectrical?.calculatedPowerW ?? '—'}W •{' '}
+            Charger {(bleStatus.telemetry?.temperatureC ?? selectedDevice.liveElectrical?.chargerTempC) ?? '—'}°C
+            {selectedDevice.liveElectrical?.connectorTempC !== null &&
+            selectedDevice.liveElectrical?.connectorTempC !== undefined
+              ? ` • Connector ${selectedDevice.liveElectrical.connectorTempC}°C`
+              : ''}{' '}
+            ({selectedDevice.liveElectrical?.thermalState ?? 'UNAVAILABLE'})
           </Text>
         )}
+        {selectedDevice.liveElectrical?.energyWh !== null &&
+          selectedDevice.liveElectrical?.energyWh !== undefined && (
+            <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 2 }}>
+              Session Energy: {selectedDevice.liveElectrical.energyWh.toFixed(2)} Wh (
+              {selectedDevice.liveElectrical.energyMethod === 'hardware_counter'
+                ? 'Measured counter'
+                : 'Calculated from V×I'}
+              )
+            </Text>
+          )}
         {autoStatus && (
           <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 6 }}>
             Phone Battery:{' '}
@@ -611,7 +759,13 @@ export const ChargingControlScreen: React.FC<
           title="Turn Power ON"
           variant="success"
           size="lg"
-          disabled={!canControl || cmdStatus === 'SENDING' || bleStatus.lifecycleState === 'HARDWARE_FAULT'}
+          disabled={
+            !canControl ||
+            cmdStatus === 'SENDING' ||
+            bleStatus.lifecycleState === 'HARDWARE_FAULT' ||
+            Boolean(autoStatus?.safetyLocked) ||
+            selectedDevice.relayState === 'FAULT'
+          }
           onPress={() => void issue('POWER_ON')}
         />
         <AppButton
@@ -627,6 +781,48 @@ export const ChargingControlScreen: React.FC<
           size="lg"
           disabled={!selectedDevice.isOnline || cmdStatus === 'SENDING'}
           onPress={() => void issue('SET_MODE')}
+        />
+        <AppButton
+          title="Safety & Protection Recovery"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('DeviceSafety', { deviceId: selectedDevice.id })}
+        />
+        <AppButton
+          title="USB-C PD Capabilities & Limits"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('DevicePdCapability', { deviceId: selectedDevice.id })}
+        />
+        <AppButton
+          title="Charging Protocol Compatibility"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('DeviceProtocolCompatibility', { deviceId: selectedDevice.id })}
+        />
+        <AppButton
+          title="Adaptive Charging Optimization"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('ChargingOptimization', { deviceId: selectedDevice.id })}
+        />
+        <AppButton
+          title="Energy & Electricity Cost"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('EnergyManagement')}
+        />
+        <AppButton
+          title="Tariff-Aware Charging Planner"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('TariffChargingPlanner', { deviceId: selectedDevice.id })}
+        />
+        <AppButton
+          title="Device Diagnostics & Troubleshooting"
+          variant="outline"
+          size="lg"
+          onPress={() => navigation.navigate('DeviceDiagnostics', { deviceId: selectedDevice.id })}
         />
       </View>
 

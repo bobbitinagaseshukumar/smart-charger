@@ -137,7 +137,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     render(
       <BatteryPercentageCard telemetry={null} hardwareRelayState="OFF" />
     );
-    expect(screen.getByText(/Phone battery reading unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(/Device battery unavailable/i)).toBeInTheDocument();
     expect(screen.getByText(/Hardware Switch State: OFF/i)).toBeInTheDocument();
   });
 
@@ -238,12 +238,13 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
       bluetoothState: 'disconnected',
       wifiState: 'connected',
       latestBatteryPercent: 74,
+      latestBatterySource: 'DEVICE_HARDWARE' as const,
       batteryTelemetryIsStale: false,
     };
 
     const { rerender } = render(<DeviceCard device={freshDevice} />);
     expect(screen.getByText('Bedroom')).toBeInTheDocument();
-    expect(screen.getByText('Phone: 74%')).toBeInTheDocument();
+    expect(screen.getByText('Hardware: 74%')).toBeInTheDocument();
 
     rerender(
       <DeviceCard
@@ -253,7 +254,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
         }}
       />
     );
-    expect(screen.queryByText('Phone: 74%')).not.toBeInTheDocument();
+    expect(screen.queryByText('Hardware: 74%')).not.toBeInTheDocument();
 
     render(
       <ThemeProvider>
@@ -316,7 +317,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
     expect(screen.getByText('Telemetry: STALE')).toBeInTheDocument();
     expect(screen.getByText('Fallback: PAUSE_AUTOMATION')).toBeInTheDocument();
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('Device battery unavailable')).toBeInTheDocument();
   });
 
   it('renders NotificationItem actions, CriticalAlertsPage safety lock guarantee, and protects /app/alerts', () => {
@@ -1124,7 +1125,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByRole('heading', { level: 2, name: /Office Switch/i })).toBeInTheDocument();
     expect(await screen.findByText(/Device Not Connected \(Offline\)/i)).toBeInTheDocument();
     expect(screen.getByText(/No Active Device Link/i)).toBeInTheDocument();
-    expect(screen.getByText(/Not reported/i)).toBeInTheDocument();
+    expect(screen.getByText(/Device battery unavailable/i)).toBeInTheDocument();
     expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('verified-ref-123');
 
     // Simulating reopening the app restores directly to /app in 1 refresh request

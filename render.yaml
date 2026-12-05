@@ -23,6 +23,10 @@ services:
         value: "false"
       - key: PG_CA_CERT_PEM
         sync: false
+      - key: APP_WEB_URL
+        sync: false
+      - key: SUPPORT_EMAIL
+        sync: false
       - key: FIRMWARE_SIGNING_PRIVATE_KEY_PEM
         sync: false
       - key: FIRMWARE_SIGNING_PUBLIC_KEY_PEM
@@ -36,6 +40,10 @@ services:
       - key: LOGIN_OTP_REQUIRED
         value: "true"
       - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: EXPO_PUSH_ENABLED
+        value: "false"
+      - key: EXPO_ACCESS_TOKEN
         sync: false
       - key: BREVO_API_KEY
         sync: false

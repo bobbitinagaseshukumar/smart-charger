@@ -17,6 +17,11 @@ export const commandIdParamSchema = z.object({
   commandId: z.string().uuid('Invalid command UUID.'),
 });
 
+export const profileIdParamSchema = z.object({
+  deviceId: z.string().uuid('Invalid device UUID.'),
+  profileId: z.string().uuid('Invalid target profile UUID.'),
+});
+
 export const registerDeviceSchema = z.object({
   device_identifier: z
     .string()
@@ -28,6 +33,16 @@ export const registerDeviceSchema = z.object({
   room_id: z.string().uuid().nullable().optional(),
 });
 
+const TARGET_DEVICE_KIND_ENUM = z.enum([
+  'unverified',
+  'controller_phone',
+  'laptop',
+  'tablet',
+  'earbuds',
+  'smartwatch',
+  'other',
+]);
+
 export const updateDeviceSchema = z
   .object({
     device_name: z.string().trim().min(1).max(80).optional(),
@@ -37,6 +52,10 @@ export const updateDeviceSchema = z
     roomId: z.string().uuid().nullable().optional(),
     wifi_ssid: z.string().trim().min(1).max(64).nullable().optional(),
     wifiSsid: z.string().trim().min(1).max(64).nullable().optional(),
+    target_device_kind: TARGET_DEVICE_KIND_ENUM.optional(),
+    targetDeviceKind: TARGET_DEVICE_KIND_ENUM.optional(),
+    paired_phone_client_id: z.string().trim().min(8).max(128).nullable().optional(),
+    pairedPhoneClientId: z.string().trim().min(8).max(128).nullable().optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
@@ -116,3 +135,65 @@ export const pairingConfirmSchema = z
   .refine((d) => Boolean((d.publicDeviceId || d.device_identifier) && (d.claimCode || d.pairingToken)), {
     message: 'Device identifier and claim verification token are required.',
   });
+
+export const TARGET_DEVICE_CATEGORY_ENUM = z.enum([
+  'smartphone',
+  'laptop',
+  'tablet',
+  'earbuds',
+  'smartwatch',
+  'other',
+]);
+
+const CHARGING_MODE_ENUM = z.enum([
+  'MANUAL_ON',
+  'MANUAL_OFF',
+  'AUTO_SOC',
+  'SCHEDULE',
+  'DURATION',
+  'PAUSED',
+]);
+
+export const createTargetProfileSchema = z
+  .object({
+    category: TARGET_DEVICE_CATEGORY_ENUM,
+    displayName: z.string().trim().min(1).max(80).optional(),
+    manufacturer: z.string().trim().max(80).nullable().optional(),
+    model: z.string().trim().max(80).nullable().optional(),
+    isControllerPhone: z.boolean().optional(),
+    pairedPhoneClientId: z.string().trim().min(8).max(128).nullable().optional(),
+    preferredMode: CHARGING_MODE_ENUM.optional(),
+    startPercent: z.number().int().min(0).max(99).optional(),
+    stopPercent: z.number().int().min(1).max(100).optional(),
+    durationMinutes: z.number().int().min(1).max(720).optional(),
+    notificationsEnabled: z.boolean().optional(),
+    automationPreferences: z.record(z.unknown()).optional(),
+    activateNow: z.boolean().optional(),
+  })
+  .strict();
+
+export const updateTargetProfileSchema = z
+  .object({
+    category: TARGET_DEVICE_CATEGORY_ENUM.optional(),
+    displayName: z.string().trim().min(1).max(80).optional(),
+    manufacturer: z.string().trim().max(80).nullable().optional(),
+    model: z.string().trim().max(80).nullable().optional(),
+    isControllerPhone: z.boolean().optional(),
+    pairedPhoneClientId: z.string().trim().min(8).max(128).nullable().optional(),
+    preferredMode: CHARGING_MODE_ENUM.optional(),
+    startPercent: z.number().int().min(0).max(99).optional(),
+    stopPercent: z.number().int().min(1).max(100).optional(),
+    durationMinutes: z.number().int().min(1).max(720).optional(),
+    notificationsEnabled: z.boolean().optional(),
+    automationPreferences: z.record(z.unknown()).optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'Provide at least one profile field to update.',
+  });
+
+export const activateTargetProfileSchema = z
+  .object({
+    stopActiveCharging: z.boolean().optional(),
+  })
+  .optional();

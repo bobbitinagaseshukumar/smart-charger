@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createSupabaseAdminClient } from '../config/supabase.js';
-import { getEnv } from '../config/env.js';
+import { websocketGateway } from '../integrations/websocket/websocket.server.js';
 import { ApiError } from '../utils/ApiError.js';
 import { computeHmacSignature, hashSecret, timingSafeCompareHex } from '../utils/commandId.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
@@ -58,20 +58,22 @@ export const ownershipService = {
       throw new ApiError(403, 'FORBIDDEN', 'Only the current device owner can transfer ownership.');
     }
 
-    // Verify hardware control proof before permitting ownership transfer
+    // Fail-closed per-device HMAC credential verification (never falls back to shared global secret)
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('device_auth_hash')
+      .select('device_auth_hash, revoked_at, credential_version')
       .eq('device_id', device.id)
       .maybeSingle();
 
-    const signingKey = creds?.device_auth_hash || getEnv().DEVICE_COMMAND_HMAC_SECRET;
-    if (!signingKey) {
+    if (creds?.revoked_at) {
+      throw new ApiError(403, 'CREDENTIALS_REVOKED', 'Device credentials have been revoked; rotate before transfer.');
+    }
+    if (!creds?.device_auth_hash) {
       throw new ApiError(503, 'CREDENTIALS_UNAVAILABLE', 'Device authentication credentials unavailable.');
     }
 
     const expectedProof = computeHmacSignature(
-      signingKey,
+      creds.device_auth_hash,
       `transfer:${device.id}:${input.target_owner_email.toLowerCase()}`
     );
     if (!timingSafeCompareHex(expectedProof, input.device_proof)) {
@@ -107,6 +109,9 @@ export const ownershipService = {
       .update({
         owner_id: targetProfile.id,
         provisioning_status: 'REGISTERED',
+        connection_status: 'offline',
+        connection_state: 'OFFLINE',
+        last_disconnect_reason: 'Ownership transferred; awaiting re-authentication',
         ownership_transferred_at: nowIso,
       })
       .eq('id', device.id)
@@ -117,15 +122,24 @@ export const ownershipService = {
       throw new ApiError(500, 'TRANSFER_FAILED', 'Unable to transfer device ownership.');
     }
 
+    websocketGateway.disconnectDevice(String(device.id), 'Ownership transferred; re-authenticate');
+
     // Disable previous owner's active configurations & schedules
     await admin.from('charging_configurations').update({ enabled: false }).eq('device_id', device.id);
     await admin.from('charging_schedules').update({ enabled: false }).eq('device_id', device.id);
 
     // Rotate device cloud auth credential hash on transfer
     const rotatedAuthHash = hashSecret(crypto.randomBytes(32).toString('hex'));
+    const nextVersion = typeof creds.credential_version === 'number' ? creds.credential_version + 1 : 2;
     await admin
       .from('device_internal_credentials')
-      .update({ device_auth_hash: rotatedAuthHash, rotated_at: nowIso })
+      .update({
+        device_auth_hash: rotatedAuthHash,
+        revoked_at: null,
+        revoked_by_user_id: null,
+        credential_version: nextVersion,
+        rotated_at: nowIso,
+      })
       .eq('device_id', device.id);
 
     await admin.from('device_ownership_history').insert({
@@ -143,7 +157,7 @@ export const ownershipService = {
       resource_type: 'device',
       resource_id: device.id,
       result: 'success',
-      metadata: { new_owner_id: targetProfile.id },
+      metadata: { new_owner_id: targetProfile.id, credential_version: nextVersion },
     });
 
     const transferMeta = {
@@ -194,6 +208,8 @@ export const ownershipService = {
     }
 
     const nowIso = new Date().toISOString();
+    websocketGateway.disconnectDevice(String(device.id), 'Device credentials revoked');
+
     await admin
       .from('devices')
       .update({
@@ -201,6 +217,8 @@ export const ownershipService = {
         device_status: 'unclaimed',
         provisioning_status: 'OWNERSHIP_REVOKED',
         connection_status: 'offline',
+        connection_state: 'OFFLINE',
+        last_disconnect_reason: 'Device access revoked by owner',
         relay_state: 'OFF',
       })
       .eq('id', device.id);
@@ -213,6 +231,8 @@ export const ownershipService = {
       .update({
         device_auth_hash: null,
         ble_session_secret_encrypted: null,
+        revoked_at: nowIso,
+        revoked_by_user_id: auth.userId,
         rotated_at: nowIso,
       })
       .eq('device_id', device.id);
@@ -267,15 +287,50 @@ export const ownershipService = {
       throw new ApiError(403, 'FORBIDDEN', 'Only the device owner can rotate credentials.');
     }
 
+    const { data: currentCreds } = await admin
+      .from('device_internal_credentials')
+      .select('credential_version')
+      .eq('device_id', device.id)
+      .maybeSingle();
+
+    const nextVersion =
+      typeof currentCreds?.credential_version === 'number' ? currentCreds.credential_version + 1 : 2;
     const nowIso = new Date().toISOString();
     const newRawSecret = crypto.randomBytes(32).toString('hex');
+
     await admin
       .from('device_internal_credentials')
       .update({
         device_auth_hash: hashSecret(newRawSecret),
+        revoked_at: null,
+        revoked_by_user_id: null,
+        credential_version: nextVersion,
         rotated_at: nowIso,
       })
       .eq('device_id', device.id);
+
+    websocketGateway.disconnectDevice(String(device.id), 'Device credentials rotated; re-authenticate');
+
+    await admin
+      .from('devices')
+      .update({
+        connection_status: 'offline',
+        connection_state: 'OFFLINE',
+        last_disconnect_reason: 'Credentials rotated; awaiting controller re-authentication',
+      })
+      .eq('id', device.id);
+
+    try {
+      await admin.from('device_ownership_history').insert({
+        device_id: device.id,
+        previous_owner_id: auth.userId,
+        new_owner_id: auth.userId,
+        event_type: 'CREDENTIALS_ROTATED',
+        authorized_by_user_id: auth.userId,
+      });
+    } catch {
+      // Optional audit extension when minimal mock restricts enum
+    }
 
     await admin.from('security_audit_logs').insert({
       user_id: auth.userId,
@@ -284,12 +339,13 @@ export const ownershipService = {
       resource_type: 'device_internal_credentials',
       resource_id: device.id,
       result: 'success',
-      metadata: { rotated_at: nowIso },
+      metadata: { rotated_at: nowIso, credential_version: nextVersion },
     });
 
     return {
       rotated: true,
       rotatedAt: nowIso,
+      credentialVersion: nextVersion,
     };
   },
 };

@@ -2,7 +2,13 @@ export type AuthStackParamList = {
   Welcome: undefined;
   Login: undefined;
   Register: undefined;
-  EmailVerification: { email: string };
+  EmailVerification: {
+    email: string;
+    challengeToken: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+    resendCooldownSeconds?: number;
+  };
   ForgotPassword: undefined;
   ResetPassword: { token?: string };
 };
@@ -23,6 +29,13 @@ export type AppStackParamList = {
   DevicePairing: { publicDeviceId: string; sessionId: string; bleChallengeToken: string };
   WifiProvisioning: { deviceName?: string; sessionId?: string } | undefined;
   DeviceDetails: { deviceId: string };
+  DeviceSafety: { deviceId: string };
+  DevicePdCapability: { deviceId: string };
+  DeviceProtocolCompatibility: { deviceId: string };
+  ChargingOptimization: { deviceId?: string } | undefined;
+  EnergyManagement: undefined;
+  TariffChargingPlanner: { deviceId?: string } | undefined;
+  DeviceDiagnostics: { deviceId?: string } | undefined;
   DeviceFirmware: { deviceId: string };
   FirmwareHistory: { deviceId?: string } | undefined;
   DeviceRooms: undefined;

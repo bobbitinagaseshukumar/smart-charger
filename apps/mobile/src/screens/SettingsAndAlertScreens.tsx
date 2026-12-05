@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, ScrollView, Switch, Text, View } from 'react-native';
+import { Image, RefreshControl, ScrollView, Switch, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -16,7 +16,15 @@ import {
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
-import { AppButton, AppCard, AppInput, ConfirmationDialog, EmptyState } from '../components/MobileUI';
+import {
+  AppButton,
+  AppCard,
+  AppInput,
+  AppLoader,
+  ConfirmationDialog,
+  EmptyState,
+  ErrorState,
+} from '../components/MobileUI';
 import { NotificationItem } from '../components/MobileDomain';
 import type { AppStackParamList } from '../navigation/types';
 
@@ -26,26 +34,59 @@ export const NotificationsScreen: React.FC = () => {
     useMobileApp();
   const [filter, setFilter] = useState<NotificationFilterTab>('ALL');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [filteredItems, setFilteredItems] = useState<AppNotification[]>(notifications);
   const [confirmClear, setConfirmClear] = useState(false);
 
-  const loadFiltered = async () => {
+  const loadFiltered = async (targetPage = 1, append = false) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    setError(null);
+    const limit = 25;
     const res = await mobileServices.notification.listNotifications({
       filter,
       search: search.trim() || undefined,
-      limit: 30,
+      page: targetPage,
+      limit,
     });
-    if (res.ok) setFilteredItems(res.data.items);
+    if (append) setLoadingMore(false);
+    else setLoading(false);
+
+    if (res.ok) {
+      setPage(targetPage);
+      const nextItems = res.data.items;
+      setFilteredItems((prev) => {
+        if (!append) return nextItems;
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...nextItems.filter((n) => !seen.has(n.id))];
+      });
+      setHasMore(nextItems.length >= limit);
+    } else {
+      setError(res.error.message);
+    }
   };
 
   useEffect(() => {
-    void loadFiltered();
+    void loadFiltered(1, false);
   }, [filter, notifications]);
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
+      refreshControl={
+        <RefreshControl
+          refreshing={loading && filteredItems.length > 0}
+          onRefresh={() => {
+            void refreshNotifications();
+            void loadFiltered(1, false);
+          }}
+        />
+      }
     >
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>
@@ -77,7 +118,7 @@ export const NotificationsScreen: React.FC = () => {
         label="Search title or device"
         value={search}
         onChangeText={setSearch}
-        onSubmitEditing={() => void loadFiltered()}
+        onSubmitEditing={() => void loadFiltered(1, false)}
       />
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
@@ -104,7 +145,7 @@ export const NotificationsScreen: React.FC = () => {
               const res = await mobileServices.notification.markAllRead();
               if (res.ok) {
                 await refreshNotifications();
-                await loadFiltered();
+                await loadFiltered(1, false);
               }
             }}
           />
@@ -117,31 +158,47 @@ export const NotificationsScreen: React.FC = () => {
         </View>
       )}
 
-      {filteredItems.length === 0 ? (
+      {loading && filteredItems.length === 0 ? (
+        <AppLoader label="Loading notifications..." />
+      ) : error ? (
+        <ErrorState message={error} onRetry={() => void loadFiltered(1, false)} />
+      ) : filteredItems.length === 0 ? (
         <EmptyState
           title="No Notifications"
           description="Alerts for charging events, connectivity changes, and security updates appear here."
         />
       ) : (
-        filteredItems.map((n) => (
-          <NotificationItem
-            key={n.id}
-            item={n}
-            onOpen={() => nav.navigate('NotificationDetail', { notificationId: n.id })}
-            onMarkRead={async () => {
-              const res = await mobileServices.notification.markRead(n.id);
-              if (res.ok) await refreshNotifications();
-            }}
-            onMarkUnread={async () => {
-              const res = await mobileServices.notification.markUnread(n.id);
-              if (res.ok) await refreshNotifications();
-            }}
-            onDelete={async () => {
-              const res = await mobileServices.notification.deleteNotification(n.id);
-              if (res.ok) await refreshNotifications();
-            }}
-          />
-        ))
+        <>
+          {filteredItems.map((n) => (
+            <NotificationItem
+              key={n.id}
+              item={n}
+              onOpen={() => nav.navigate('NotificationDetail', { notificationId: n.id })}
+              onMarkRead={async () => {
+                const res = await mobileServices.notification.markRead(n.id);
+                if (res.ok) await refreshNotifications();
+              }}
+              onMarkUnread={async () => {
+                const res = await mobileServices.notification.markUnread(n.id);
+                if (res.ok) await refreshNotifications();
+              }}
+              onDelete={async () => {
+                const res = await mobileServices.notification.deleteNotification(n.id);
+                if (res.ok) await refreshNotifications();
+              }}
+            />
+          ))}
+          {hasMore && (
+            <View style={{ marginTop: 8, marginBottom: 16 }}>
+              <AppButton
+                title={loadingMore ? 'Loading more...' : 'Load Older Notifications'}
+                variant="outline"
+                disabled={loadingMore}
+                onPress={() => void loadFiltered(page + 1, true)}
+              />
+            </View>
+          )}
+        </>
       )}
 
       <ConfirmationDialog
@@ -161,16 +218,26 @@ export const NotificationsScreen: React.FC = () => {
 };
 
 export const NotificationSettingsScreen: React.FC = () => {
-  const { palette, devices } = useMobileApp();
+  const { palette, devices, pushStatus, enablePushNotifications } = useMobileApp();
   const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [testEmailStatus, setTestEmailStatus] = useState<string | null>(null);
   const [sendingTest, setSendingTest] = useState(false);
 
+  const loadPreferences = async () => {
+    setLoading(true);
+    setLoadError(null);
+    const res = await mobileServices.notification.getPreferences();
+    setLoading(false);
+    if (res.ok) setPrefs(res.data);
+    else setLoadError(res.error.message);
+  };
+
   useEffect(() => {
-    void mobileServices.notification.getPreferences().then((res) => {
-      if (res.ok) setPrefs(res.data);
-    });
+    void loadPreferences();
   }, []);
 
   const updateDevicePref = (deviceId: string, enabled: boolean) => {
@@ -193,13 +260,38 @@ export const NotificationSettingsScreen: React.FC = () => {
       style={{ flex: 1, backgroundColor: palette.background }}
       contentContainerStyle={{ padding: spacing.lg }}
     >
-      {!prefs ? (
-        <EmptyState
-          title="Preferences Unavailable"
-          description="Connect to the SMART SWITCH backend to load and update notification preferences."
+      {loading ? (
+        <AppLoader label="Loading notification preferences..." />
+      ) : loadError || !prefs ? (
+        <ErrorState
+          message={loadError ?? 'Unable to load saved notification preferences.'}
+          onRetry={() => void loadPreferences()}
         />
       ) : (
         <>
+          <AppCard>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary, marginBottom: 6 }}>
+              Device Push Registration
+            </Text>
+            <Text style={{ fontSize: 12.5, color: palette.textSecondary, marginBottom: 8 }}>
+              Status:{' '}
+              {pushStatus?.permissionStatus === 'granted'
+                ? 'Authorized & Registered'
+                : pushStatus?.permissionStatus === 'denied'
+                  ? 'Permission Denied (enable in OS Settings)'
+                  : pushStatus?.message ?? 'Native device build required for remote push'}
+            </Text>
+            <AppButton
+              title="Refresh Push Registration"
+              size="sm"
+              variant="outline"
+              onPress={async () => {
+                const outcome = await enablePushNotifications();
+                setMsg(outcome.message);
+              }}
+            />
+          </AppCard>
+
           <AppCard>
             <Text style={{ fontSize: 16, fontWeight: '800', color: palette.textPrimary, marginBottom: 6 }}>
               Email &amp; Push Notification Settings
@@ -216,7 +308,7 @@ export const NotificationSettingsScreen: React.FC = () => {
               />
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={{ color: palette.textPrimary }}>Push Notifications</Text>
+              <Text style={{ color: palette.textPrimary }}>Push Notifications (Android / iOS)</Text>
               <Switch
                 value={prefs.pushEnabled}
                 onValueChange={(v) => setPrefs({ ...prefs, pushEnabled: v })}
@@ -237,7 +329,7 @@ export const NotificationSettingsScreen: React.FC = () => {
               />
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={{ color: palette.textPrimary }}>Charging Updates</Text>
+              <Text style={{ color: palette.textPrimary }}>Charging &amp; Threshold Alerts</Text>
               <Switch
                 value={prefs.chargingUpdatesEnabled ?? prefs.categories?.CHARGING_STARTED ?? true}
                 onValueChange={(v) =>
@@ -255,7 +347,24 @@ export const NotificationSettingsScreen: React.FC = () => {
               />
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={{ color: palette.textPrimary }}>Device Connectivity</Text>
+              <Text style={{ color: palette.textPrimary }}>Schedule &amp; Timer Alerts</Text>
+              <Switch
+                value={prefs.automationUpdatesEnabled ?? prefs.categories?.SCHEDULE_STARTED ?? true}
+                onValueChange={(v) =>
+                  setPrefs({
+                    ...prefs,
+                    automationUpdatesEnabled: v,
+                    categories: {
+                      ...prefs.categories,
+                      SCHEDULE_STARTED: v,
+                      SCHEDULE_COMPLETED: v,
+                    },
+                  })
+                }
+              />
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+              <Text style={{ color: palette.textPrimary }}>Device Connection Alerts</Text>
               <Switch
                 value={prefs.deviceConnectivityEnabled ?? prefs.categories?.DEVICE_DISCONNECTED ?? true}
                 onValueChange={(v) =>
@@ -273,7 +382,7 @@ export const NotificationSettingsScreen: React.FC = () => {
               />
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={{ color: palette.textPrimary }}>Warning Emails</Text>
+              <Text style={{ color: palette.textPrimary }}>General Device Warnings</Text>
               <Switch
                 value={prefs.warningEmails ?? true}
                 onValueChange={(v) => setPrefs({ ...prefs, warningEmails: v })}
@@ -320,10 +429,18 @@ export const NotificationSettingsScreen: React.FC = () => {
 
             {msg && <Text style={{ color: palette.info, marginBottom: 10 }}>{msg}</Text>}
             <AppButton
-              title="Save Notification Preferences"
+              title={saving ? 'Saving Preferences...' : 'Save Notification Preferences'}
+              disabled={saving}
               onPress={async () => {
+                setSaving(true);
                 const res = await mobileServices.notification.updatePreferences(prefs);
-                setMsg(res.ok ? 'Email preferences saved.' : res.error.message);
+                setSaving(false);
+                if (res.ok) {
+                  setPrefs(res.data);
+                  setMsg('Notification preferences saved on server.');
+                } else {
+                  setMsg(res.error.message);
+                }
               }}
             />
 
@@ -565,8 +682,8 @@ export const ChangePasswordScreen: React.FC = () => {
           onChangeText={setNewPassword}
           hint={
             newPassword
-              ? `Strength: ${policy.label} — 12+ chars, upper, lower, number, symbol`
-              : 'Minimum 12 characters with upper, lower, number & symbol'
+              ? `Strength: ${policy.label} — minimum 6 characters (upper, lower, number, symbol boost strength)`
+              : 'Minimum 6 characters required'
           }
         />
         <AppInput

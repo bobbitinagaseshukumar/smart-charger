@@ -1,6 +1,8 @@
 import { ApiError } from '../../../utils/ApiError.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { connectivityMonitorService } from './connectivity-monitor.service.js';
+import { buildLiveElectricalSnapshot } from './electrical-telemetry.service.js';
+import type { LiveElectricalSnapshot } from '@smart-switch/shared-types';
 import { TELEMETRY_BOUNDS } from './telemetry-monitor.service.js';
 
 export interface DeviceHealthMeasurement<T> {
@@ -29,6 +31,7 @@ export interface DeviceHealthSnapshot {
   safetyLocked: boolean;
   safetyLockReason: string | null;
   activeFaultCount: number;
+  liveElectrical?: LiveElectricalSnapshot | null;
   metrics: {
     outputVoltage: DeviceHealthMeasurement<number>;
     outputCurrent: DeviceHealthMeasurement<number>;
@@ -65,7 +68,7 @@ export const deviceHealthService = {
       await Promise.all([
         auth.supabase
           .from('device_telemetry')
-          .select('voltage, current, temperature, source, reported_at')
+          .select('*')
           .eq('device_id', deviceId)
           .eq('source', 'hardware_sensor')
           .order('reported_at', { ascending: false })
@@ -73,7 +76,7 @@ export const deviceHealthService = {
           .maybeSingle(),
         auth.supabase
           .from('charging_configurations')
-          .select('last_synced_at, safety_locked, safety_lock_reason')
+          .select('last_synced_at, safety_locked, safety_lock_reason, thermal_warning_c, thermal_critical_c')
           .eq('device_id', deviceId)
           .eq('enabled', true)
           .maybeSingle(),
@@ -110,6 +113,20 @@ export const deviceHealthService = {
         ? Number((voltageVal * currentVal).toFixed(2))
         : null;
 
+    const liveElectrical = buildLiveElectricalSnapshot({
+      telemetryRow: latestHwTelemetry as Record<string, unknown> | null,
+      isOnline: connectivity.connectionStatus !== 'offline',
+      warningThresholdC:
+        typeof (activeConfig as Record<string, unknown> | null)?.thermal_warning_c === 'number'
+          ? Number((activeConfig as Record<string, unknown>).thermal_warning_c)
+          : null,
+      criticalThresholdC:
+        typeof (activeConfig as Record<string, unknown> | null)?.thermal_critical_c === 'number'
+          ? Number((activeConfig as Record<string, unknown>).thermal_critical_c)
+          : null,
+      nowMs,
+    });
+
     return {
       deviceId: device.id,
       deviceIdentifier: device.device_identifier,
@@ -127,6 +144,7 @@ export const deviceHealthService = {
       safetyLocked: Boolean(activeConfig?.safety_locked),
       safetyLockReason: activeConfig?.safety_lock_reason ?? null,
       activeFaultCount: activeFaultCount ?? 0,
+      liveElectrical,
       metrics: {
         outputVoltage: {
           value: voltageVal,

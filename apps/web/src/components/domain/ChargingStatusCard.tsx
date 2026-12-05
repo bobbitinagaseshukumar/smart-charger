@@ -51,12 +51,22 @@ export const ChargingStatusCard: React.FC<ChargingStatusCardProps> = ({
               : 'Never synchronized'}
           </p>
         </div>
-        <DeviceStatusBadge relayState={device.relayState} isOnline={device.isOnline} />
+        <DeviceStatusBadge
+          relayState={device.relayState}
+          isOnline={device.isOnline}
+          connectionState={device.connectionState}
+        />
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
         <ConnectionIndicator transport={device.transport} />
+        <span className="badge badge-neutral">
+          Lifecycle: {device.chargingLifecycleState ?? (device.relayState === 'ON' ? 'CHARGING' : 'IDLE')}
+        </span>
         <span className="badge badge-neutral">Active Mode: {device.activeMode}</span>
+        {device.activeTargetProfile && (
+          <span className="badge badge-neutral">Target: {device.activeTargetProfile.displayName}</span>
+        )}
         <span className="badge badge-neutral">Command: {commandStatus}</span>
         {isStaleData && (
           <span className="badge badge-warning">Telemetry Stale (&gt;90s)</span>

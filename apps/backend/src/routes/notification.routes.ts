@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { notificationController } from '../controllers/notification.controller.js';
 import { authenticateUser } from '../middleware/authenticate.js';
+import { pushTokenRateLimiter } from '../middleware/rateLimiter.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
 
 const notificationIdParam = z.object({
@@ -64,11 +65,24 @@ export const preferencesSchema = z.object({
 });
 
 const pushTokenSchema = z.object({
-  token: z.string().trim().min(16).max(512),
+  token: z
+    .string()
+    .trim()
+    .min(16, 'Push token must be at least 16 characters.')
+    .max(512)
+    .regex(/^[^\s]+$/, 'Push token cannot contain whitespace.'),
   platform: z.enum(['android', 'ios', 'web']),
   provider: z.enum(['expo', 'fcm', 'apns']).optional(),
   deviceLabel: z.string().trim().max(120).optional(),
+  installationId: z.string().trim().min(4).max(128).optional(),
 });
+
+const revokePushTokenSchema = z
+  .object({
+    token: z.string().trim().min(16).max(512).optional(),
+    installationId: z.string().trim().min(4).max(128).optional(),
+  })
+  .optional();
 
 const summaryTriggerSchema = z.object({
   period: z.enum(['daily', 'monthly']).optional(),
@@ -96,8 +110,18 @@ router.put('/preferences', validateBody(preferencesSchema), notificationControll
 router.post('/test-email', notificationController.sendTestEmail);
 router.get('/email-deliveries', notificationController.listEmailDeliveries);
 router.post('/summaries/trigger', validateBody(summaryTriggerSchema), notificationController.triggerSummary);
-router.post('/push-tokens', validateBody(pushTokenSchema), notificationController.registerPushToken);
-router.delete('/push-tokens', notificationController.revokePushToken);
+router.post(
+  '/push-tokens',
+  pushTokenRateLimiter,
+  validateBody(pushTokenSchema),
+  notificationController.registerPushToken
+);
+router.delete(
+  '/push-tokens',
+  pushTokenRateLimiter,
+  validateBody(revokePushTokenSchema),
+  notificationController.revokePushToken
+);
 
 router.get('/:notificationId', validateParams(notificationIdParam), notificationController.getOne);
 router.patch('/:notificationId/read', validateParams(notificationIdParam), notificationController.markRead);

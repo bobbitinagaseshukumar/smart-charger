@@ -1,13 +1,32 @@
+import {
+  computeVerifiedMaxPowerW,
+  type ChargingLifecycleState,
+  type ChargingProtocolType,
+  type LiveElectricalSnapshot,
+  type TargetDeviceProfile,
+  type UsbChargingCapabilitySnapshot,
+  type UsbConnectorType,
+} from '@smart-switch/shared-types';
+import { recoverLifecycleAfterRestart } from '../modules/automation/engine/charging.state-machine.js';
+import { buildLiveElectricalSnapshot } from '../modules/monitoring/services/electrical-telemetry.service.js';
+import crypto from 'node:crypto';
 import { createSupabaseAdminClient } from '../config/supabase.js';
+import { websocketGateway } from '../integrations/websocket/websocket.server.js';
 import { ApiError } from '../utils/ApiError.js';
 import { hashSecret, timingSafeCompareHex } from '../utils/commandId.js';
 import { chargingService } from './charging.service.js';
+import { targetProfileService } from './target-profile.service.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import { deviceHealthService } from '../modules/monitoring/services/device-health.service.js';
+import {
+  isSourceAllowedForTargetKind,
+  resolveBatterySourceCategory,
+  type BatterySourceCategory,
+} from './telemetry.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 const DEVICE_COLUMNS =
-  'id, owner_id, room_id, device_identifier, serial_number, manufacturing_identifier, device_name, device_model, hardware_revision, firmware_version, device_status, provisioning_status, connection_type, connection_status, bluetooth_state, wifi_state, cloud_state, wifi_ssid, relay_state, last_state_seq, last_seen_at, last_error_message, last_error_at, registered_at, updated_at, ownership_transferred_at';
+  'id, owner_id, room_id, device_identifier, serial_number, manufacturing_identifier, device_name, device_model, hardware_revision, firmware_version, device_status, provisioning_status, connection_type, connection_status, connection_state, bluetooth_state, wifi_state, cloud_state, wifi_ssid, relay_state, last_state_seq, last_seen_at, last_heartbeat_at, last_telemetry_at, last_command_ack_at, firmware_health_state, last_disconnect_reason, last_error_message, last_error_at, target_device_kind, paired_phone_client_id, connector_type, detected_protocol, negotiated_voltage_v, negotiated_current_a, negotiated_power_w, charger_max_power_w, cable_max_power_w, device_max_power_w, max_verified_power_w, registered_at, updated_at, ownership_transferred_at';
 
 const FALLBACK_DEVICE_COLUMNS =
   'id, owner_id, device_identifier, device_name, device_model, hardware_revision, firmware_version, device_status, connection_type, connection_status, relay_state, last_state_seq, last_seen_at, registered_at, updated_at';
@@ -20,18 +39,57 @@ function mapConnectionTransport(type: string, status: string) {
   return 'DISCONNECTED';
 }
 
+function deriveConnectionState(
+  row: Record<string, unknown>,
+  enrichment?: { telemetryStale?: boolean }
+): 'ONLINE' | 'CONNECTING' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN' {
+  const persisted = row.connection_state;
+  const connStatus = String(row.connection_status ?? '');
+  if (!row.last_seen_at && !row.last_heartbeat_at && connStatus !== 'online' && connStatus !== 'reconnecting') {
+    return 'UNKNOWN';
+  }
+  if (connStatus === 'reconnecting' || row.cloud_state === 'reconnecting') {
+    return 'CONNECTING';
+  }
+  if (connStatus === 'offline') {
+    return 'OFFLINE';
+  }
+  if (
+    connStatus === 'online' &&
+    (persisted === 'DEGRADED' ||
+      row.firmware_health_state === 'WARNING' ||
+      row.firmware_health_state === 'DEGRADED' ||
+      Boolean(enrichment?.telemetryStale) ||
+      Boolean(row.last_error_message))
+  ) {
+    return 'DEGRADED';
+  }
+  if (connStatus === 'online') {
+    return 'ONLINE';
+  }
+  if (
+    persisted === 'ONLINE' ||
+    persisted === 'CONNECTING' ||
+    persisted === 'DEGRADED' ||
+    persisted === 'OFFLINE'
+  ) {
+    return persisted;
+  }
+  return 'UNKNOWN';
+}
+
 function deriveConnectionLabel(row: Record<string, unknown>, activeFaultsCount: number) {
   if (activeFaultsCount > 0 || row.relay_state === 'FAULT' || row.device_status === 'fault') {
     return 'CRITICAL_FAULT' as const;
   }
   const prov = String(row.provisioning_status ?? '');
   if (prov === 'PAIRING' || row.bluetooth_state === 'pairing') return 'PAIRING' as const;
-  if (row.connection_status === 'reconnecting' || row.cloud_state === 'reconnecting') {
-    return 'CONNECTING' as const;
-  }
+  const state = deriveConnectionState(row);
+  if (state === 'CONNECTING') return 'CONNECTING' as const;
+  if (state === 'DEGRADED') return 'DEGRADED' as const;
   if (row.last_error_message) return 'WARNING' as const;
-  if (row.connection_status === 'online') return 'ONLINE' as const;
-  if (row.connection_status === 'offline') return 'OFFLINE' as const;
+  if (state === 'ONLINE') return 'ONLINE' as const;
+  if (state === 'OFFLINE') return 'OFFLINE' as const;
   return 'UNKNOWN' as const;
 }
 
@@ -44,14 +102,69 @@ export function mapDeviceRowToDto(
     lastSyncedAt?: string | null;
     remainingDurationSec?: number | null;
     latestBatteryPercent?: number | null;
+    latestBatterySource?: BatterySourceCategory | null;
     batteryTelemetryIsStale?: boolean;
     batteryTelemetryReportedAt?: string | null;
+    activeTargetProfile?: TargetDeviceProfile | null;
     activeFaultsCount?: number;
+    chargingLifecycleState?: ChargingLifecycleState;
+    liveElectrical?: LiveElectricalSnapshot | null;
+    pendingCommand?: {
+      commandId: string;
+      commandIdentifier: string;
+      commandType: string;
+      status: string;
+      expiresAt: string;
+    } | null;
   }
 ) {
   const connType = String(row.connection_type ?? 'none');
   const connStatus = String(row.connection_status ?? 'offline');
   const activeFaultsCount = enrichment?.activeFaultsCount ?? 0;
+
+  const chargerMaxW =
+    row.charger_max_power_w !== null && row.charger_max_power_w !== undefined
+      ? Number(row.charger_max_power_w)
+      : null;
+  const cableMaxW =
+    row.cable_max_power_w !== null && row.cable_max_power_w !== undefined
+      ? Number(row.cable_max_power_w)
+      : null;
+  const deviceMaxW =
+    row.device_max_power_w !== null && row.device_max_power_w !== undefined
+      ? Number(row.device_max_power_w)
+      : null;
+  const detectedProtocol = ((row.detected_protocol as ChargingProtocolType | undefined) ?? 'UNKNOWN');
+  const chargingCapability: UsbChargingCapabilitySnapshot = {
+    connectorType: ((row.connector_type as UsbConnectorType | undefined) ?? 'UNKNOWN'),
+    detectedProtocol,
+    supportedProtocols: [detectedProtocol],
+    negotiatedVoltageV:
+      row.negotiated_voltage_v !== null && row.negotiated_voltage_v !== undefined
+        ? Number(row.negotiated_voltage_v)
+        : null,
+    negotiatedCurrentA:
+      row.negotiated_current_a !== null && row.negotiated_current_a !== undefined
+        ? Number(row.negotiated_current_a)
+        : null,
+    negotiatedPowerW:
+      row.negotiated_power_w !== null && row.negotiated_power_w !== undefined
+        ? Number(row.negotiated_power_w)
+        : null,
+    maxVerifiedPowerW:
+      computeVerifiedMaxPowerW({
+        chargerMaxPowerW: chargerMaxW,
+        cableMaxPowerW: cableMaxW,
+        deviceMaxPowerW: deviceMaxW,
+      }) ??
+      (row.max_verified_power_w !== null && row.max_verified_power_w !== undefined
+        ? Number(row.max_verified_power_w)
+        : null),
+    chargerMaxPowerW: chargerMaxW,
+    cableMaxPowerW: cableMaxW,
+    deviceMaxPowerW: deviceMaxW,
+    lastNegotiatedAt: (row.last_seen_at as string | null) ?? null,
+  };
 
   return {
     // CamelCase SmartSwitchDevice properties for Web & Mobile
@@ -63,8 +176,16 @@ export function mapDeviceRowToDto(
     relayState: (row.relay_state as string) ?? 'UNKNOWN',
     activeMode: enrichment?.activeMode ?? 'AUTO_SOC',
     isOnline: connStatus === 'online',
+    connectionState: deriveConnectionState(row, {
+      telemetryStale: enrichment?.batteryTelemetryIsStale,
+    }),
     transport: mapConnectionTransport(connType, connStatus),
     lastSeenAt: (row.last_seen_at as string | null) ?? null,
+    lastHeartbeatAt: (row.last_heartbeat_at as string | null | undefined) ?? (row.last_seen_at as string | null) ?? null,
+    lastTelemetryAt: (row.last_telemetry_at as string | null | undefined) ?? enrichment?.batteryTelemetryReportedAt ?? null,
+    lastCommandAckAt: (row.last_command_ack_at as string | null | undefined) ?? null,
+    firmwareHealthState: (row.firmware_health_state as string | null | undefined) ?? 'UNKNOWN',
+    lastDisconnectReason: (row.last_disconnect_reason as string | null | undefined) ?? null,
     lastSynchronizedAt: enrichment?.lastSyncedAt ?? null,
     lastStateSeq: Number(row.last_state_seq ?? 0),
     pairedAt: String(row.registered_at ?? row.created_at ?? new Date().toISOString()),
@@ -88,8 +209,22 @@ export function mapDeviceRowToDto(
     deviceStatus: (row.device_status as string | undefined) ?? 'active',
     provisioningStatus: (row.provisioning_status as string | undefined) ?? 'REGISTERED',
     latestBatteryPercent: enrichment?.latestBatteryPercent ?? null,
+    latestBatterySource: enrichment?.latestBatterySource ?? 'UNAVAILABLE',
     batteryTelemetryIsStale: enrichment?.batteryTelemetryIsStale ?? false,
     batteryTelemetryReportedAt: enrichment?.batteryTelemetryReportedAt ?? null,
+    targetDeviceKind: (row.target_device_kind as string | undefined) ?? 'unverified',
+    pairedPhoneClientId: (row.paired_phone_client_id as string | null | undefined) ?? null,
+    activeTargetProfile: enrichment?.activeTargetProfile ?? null,
+    chargingCapability,
+    chargingLifecycleState:
+      enrichment?.chargingLifecycleState ??
+      recoverLifecycleAfterRestart({
+        isOnline: connStatus === 'online',
+        relayState: (row.relay_state as string) ?? 'UNKNOWN',
+        hasActiveTargetProfile: Boolean(enrichment?.activeTargetProfile),
+      }).lifecycleState,
+    liveElectrical: enrichment?.liveElectrical ?? null,
+    pendingCommand: enrichment?.pendingCommand ?? null,
     lastErrorMessage: (row.last_error_message as string | null | undefined) ?? null,
     lastErrorAt: (row.last_error_at as string | null | undefined) ?? null,
     // Preserve snake_case fields for backwards-compatibility with existing callers/tests
@@ -244,16 +379,28 @@ export const deviceService = {
     let groupIdsByDevice = new Map<string, string[]>();
     let configByDevice = new Map<string, Record<string, unknown>>();
     let faultCountByDevice = new Map<string, number>();
-    let batteryByDevice = new Map<string, { pct: number | null; stale: boolean; at: string | null }>();
+    let activeProfileByDevice = new Map<string, TargetDeviceProfile>();
+    let liveElectricalByDevice = new Map<string, LiveElectricalSnapshot>();
+    let batteryByDevice = new Map<
+      string,
+      { pct: number | null; source: BatterySourceCategory; stale: boolean; at: string | null }
+    >();
 
     try {
       const devIds = rows.map((r) => String(r.id));
-      const [roomsRes, membershipsRes, configsRes, faultsRes, telemetryRes] = await Promise.all([
+      const targetKindById = new Map(
+        rows.map((r) => [
+          String(r.id),
+          (r.target_device_kind as string | undefined) ?? 'unverified',
+        ])
+      );
+      const isOnlineById = new Map(rows.map((r) => [String(r.id), r.connection_status === 'online']));
+      const [roomsRes, membershipsRes, configsRes, faultsRes, telemetryRes, profilesRes, hwTelemetryRes] = await Promise.all([
         auth.supabase.from('device_rooms').select('id, name').eq('owner_id', auth.userId),
         auth.supabase.from('device_group_memberships').select('device_id, group_id').eq('owner_id', auth.userId),
         auth.supabase
           .from('charging_configurations')
-          .select('device_id, charging_mode, last_synced_at, stale_telemetry_timeout_sec')
+          .select('device_id, charging_mode, last_synced_at, stale_telemetry_timeout_sec, thermal_warning_c, thermal_critical_c')
           .eq('owner_id', auth.userId)
           .eq('enabled', true),
         auth.supabase
@@ -263,12 +410,37 @@ export const deviceService = {
           .eq('status', 'ACTIVE'),
         auth.supabase
           .from('device_telemetry')
-          .select('device_id, battery_percentage, reported_at')
+          .select('device_id, battery_percentage, source, device_association_verified, reported_at')
           .in('device_id', devIds)
           .not('battery_percentage', 'is', null)
           .order('reported_at', { ascending: false })
           .limit(devIds.length * 3),
+        auth.supabase
+          .from('target_device_profiles')
+          .select('*')
+          .eq('owner_id', auth.userId)
+          .eq('is_active', true),
+        auth.supabase
+          .from('device_telemetry')
+          .select('*')
+          .in('device_id', devIds)
+          .eq('source', 'hardware_sensor')
+          .order('reported_at', { ascending: false })
+          .limit(devIds.length * 2),
       ]);
+
+      const rowByDeviceId = new Map(rows.map((r) => [String(r.id), r]));
+      for (const p of (profilesRes?.data as Array<Record<string, unknown>> | null) ?? []) {
+        if (p.archived_at) continue;
+        const cId = String(p.charger_device_id);
+        if (activeProfileByDevice.has(cId)) continue;
+        activeProfileByDevice.set(
+          cId,
+          targetProfileService.mapProfileRow(p, {
+            chargerDevice: rowByDeviceId.get(cId) ?? null,
+          })
+        );
+      }
 
       roomMap = new Map(((roomsRes.data as Array<Record<string, unknown>> | null) ?? []).map((r) => [String(r.id), String(r.name)]));
       for (const m of (membershipsRes.data as Array<Record<string, unknown>> | null) ?? []) {
@@ -286,16 +458,33 @@ export const deviceService = {
       }
       for (const t of (telemetryRes.data as Array<Record<string, unknown>> | null) ?? []) {
         const dId = String(t.device_id);
-        if (!batteryByDevice.has(dId)) {
-          const reportedAt = t.reported_at ? String(t.reported_at) : null;
-          const staleSec = Number(configByDevice.get(dId)?.stale_telemetry_timeout_sec ?? 300);
-          const isStale = reportedAt ? Date.now() - new Date(reportedAt).getTime() > staleSec * 1000 : true;
-          batteryByDevice.set(dId, {
-            pct: typeof t.battery_percentage === 'number' ? t.battery_percentage : null,
-            stale: isStale,
-            at: reportedAt,
-          });
+        if (batteryByDevice.has(dId)) continue;
+        if (t.device_association_verified === false) continue;
+        const rawSource = t.source ? String(t.source) : null;
+        if (rawSource && !isSourceAllowedForTargetKind(rawSource, targetKindById.get(dId))) {
+          continue;
         }
+        const reportedAt = t.reported_at ? String(t.reported_at) : null;
+        const staleSec = Number(configByDevice.get(dId)?.stale_telemetry_timeout_sec ?? 300);
+        const isStale = reportedAt ? Date.now() - new Date(reportedAt).getTime() > staleSec * 1000 : true;
+        batteryByDevice.set(dId, {
+          pct: typeof t.battery_percentage === 'number' ? t.battery_percentage : null,
+          source: rawSource ? resolveBatterySourceCategory(rawSource) : 'UNAVAILABLE',
+          stale: isStale,
+          at: reportedAt,
+        });
+      }
+      for (const hw of (hwTelemetryRes?.data as Array<Record<string, unknown>> | null) ?? []) {
+        const dId = String(hw.device_id);
+        if (liveElectricalByDevice.has(dId)) continue;
+        const cfg = configByDevice.get(dId);
+        const snap = buildLiveElectricalSnapshot({
+          telemetryRow: hw,
+          isOnline: Boolean(isOnlineById.get(dId)),
+          warningThresholdC: typeof cfg?.thermal_warning_c === 'number' ? cfg.thermal_warning_c : null,
+          criticalThresholdC: typeof cfg?.thermal_critical_c === 'number' ? cfg.thermal_critical_c : null,
+        });
+        if (snap) liveElectricalByDevice.set(dId, snap);
       }
     } catch {
       // Optional enrichment failure on minimal test mocks must not break device listing
@@ -313,8 +502,11 @@ export const deviceService = {
         lastSyncedAt: (cfg?.last_synced_at as string | null) ?? null,
         activeFaultsCount: faultCountByDevice.get(id) ?? 0,
         latestBatteryPercent: isOnline && bat && !bat.stale ? bat.pct : null,
+        latestBatterySource: bat ? bat.source : 'UNAVAILABLE',
         batteryTelemetryIsStale: bat?.stale ?? false,
         batteryTelemetryReportedAt: bat?.at ?? null,
+        activeTargetProfile: activeProfileByDevice.get(id) ?? null,
+        liveElectrical: liveElectricalByDevice.get(id) ?? null,
       });
     });
   },
@@ -347,9 +539,22 @@ export const deviceService = {
 
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('claim_code_hash')
+      .select('claim_code_hash, device_auth_hash, revoked_at')
       .eq('device_id', device.id)
       .maybeSingle();
+
+    if (creds?.revoked_at) {
+      await admin.from('security_audit_logs').insert({
+        user_id: auth.userId,
+        device_id: device.id,
+        action: 'DEVICE_CLAIM_REJECTED_REVOKED',
+        resource_type: 'device',
+        resource_id: device.id,
+        result: 'denied',
+        metadata: { reason: 'credentials_revoked' },
+      });
+      throw new ApiError(403, 'CREDENTIALS_REVOKED', 'Device credentials have been revoked.');
+    }
 
     if (!creds || !timingSafeCompareHex(creds.claim_code_hash, hashSecret(input.claim_code))) {
       await admin.from('security_audit_logs').insert({
@@ -364,6 +569,7 @@ export const deviceService = {
       throw new ApiError(403, 'INVALID_CLAIM_CODE', 'Device claim code verification failed.');
     }
 
+    const nowIso = new Date().toISOString();
     const { data: updated, error: updateErr } = await admin
       .from('devices')
       .update({
@@ -373,7 +579,9 @@ export const deviceService = {
         room_id: input.room_id ?? null,
         device_status: 'active',
         provisioning_status: 'REGISTERED',
-        registered_at: new Date().toISOString(),
+        connection_status: 'offline',
+        connection_state: 'UNKNOWN',
+        registered_at: nowIso,
       })
       .eq('id', device.id)
       .is('owner_id', null)
@@ -382,6 +590,41 @@ export const deviceService = {
 
     if (updateErr || !updated) {
       throw new ApiError(500, 'DEVICE_CLAIM_FAILED', 'Unable to bind device to account.');
+    }
+
+    if (!creds.device_auth_hash) {
+      try {
+        await admin
+          .from('device_internal_credentials')
+          .update({
+            device_auth_hash: hashSecret(crypto.randomBytes(32).toString('hex')),
+            rotated_at: nowIso,
+          })
+          .eq('device_id', device.id);
+      } catch {
+        // Non-blocking on minimal mock tables
+      }
+    }
+
+    try {
+      await admin.from('device_ownership_history').insert({
+        device_id: updated.id,
+        previous_owner_id: null,
+        new_owner_id: auth.userId,
+        event_type: 'REGISTERED',
+        authorized_by_user_id: auth.userId,
+      });
+      await admin.from('security_audit_logs').insert({
+        user_id: auth.userId,
+        device_id: updated.id,
+        action: 'DEVICE_REGISTERED',
+        resource_type: 'device',
+        resource_id: updated.id,
+        result: 'success',
+        metadata: { device_identifier: updated.device_identifier },
+      });
+    } catch {
+      // Optional audit trail under minimal test mocks
     }
 
     await safeRecordDeviceEvent(String(updated.id), 'DEVICE_REGISTERED', 'user_action', {
@@ -506,7 +749,7 @@ export const deviceService = {
         .limit(15),
       auth.supabase
         .from('device_telemetry')
-        .select('battery_percentage, charging_state, power_state, connection_type, source, reported_at')
+        .select('battery_percentage, charging_state, power_state, connection_type, source, device_association_verified, reported_at')
         .eq('device_id', deviceId)
         .order('reported_at', { ascending: false })
         .limit(1)
@@ -572,7 +815,17 @@ export const deviceService = {
     const faults = (faultsRes.data as Array<Record<string, unknown>> | null) ?? [];
     const activeFaultsCount = faults.filter((f) => f.status === 'ACTIVE').length;
 
-    const tel = latestBatRes.data as Record<string, unknown> | null;
+    const rawTel = latestBatRes.data as Record<string, unknown> | null;
+    const rawTelSource = rawTel?.source ? String(rawTel.source) : null;
+    const targetKind = (row.target_device_kind as string | undefined) ?? 'unverified';
+    const telAllowed =
+      Boolean(rawTel) &&
+      rawTel?.device_association_verified !== false &&
+      (!rawTelSource || isSourceAllowedForTargetKind(rawTelSource, targetKind));
+    const tel = telAllowed ? rawTel : null;
+    const telSourceCategory = tel?.source
+      ? resolveBatterySourceCategory(String(tel.source))
+      : 'UNAVAILABLE';
     const staleSec = rule?.staleTelemetryTimeoutSec ?? 300;
     const reportedAt = tel?.reported_at ? String(tel.reported_at) : null;
     const telemetryStale = reportedAt ? Date.now() - new Date(reportedAt).getTime() > staleSec * 1000 : true;
@@ -588,9 +841,21 @@ export const deviceService = {
         isOnline && !telemetryStale && typeof tel?.battery_percentage === 'number'
           ? (tel.battery_percentage as number)
           : null,
+      latestBatterySource: telSourceCategory,
       batteryTelemetryIsStale: telemetryStale,
       batteryTelemetryReportedAt: reportedAt,
     });
+
+    let targetProfiles: TargetDeviceProfile[] = [];
+    try {
+      targetProfiles = await targetProfileService.listProfiles(auth, deviceId, false);
+    } catch {
+      targetProfiles = [];
+    }
+    const activeTargetProfile = targetProfiles.find((p) => p.isActive) ?? null;
+    if (activeTargetProfile) {
+      device.activeTargetProfile = activeTargetProfile;
+    }
 
     const commands = ((commandsRes.data as Array<Record<string, unknown>> | null) ?? []).map((c) => ({
       id: String(c.id),
@@ -606,6 +871,39 @@ export const deviceService = {
       expiresAt: String(c.expires_at),
       errorMessage: (c.error_message as string | null) ?? null,
     }));
+
+    const latestCmd = commands[0] ?? null;
+    const isLatestInFlight =
+      latestCmd !== null &&
+      (latestCmd.commandStatus === 'PENDING' ||
+        latestCmd.commandStatus === 'SENT' ||
+        latestCmd.commandStatus === 'ACKNOWLEDGED');
+    const recoveredLifecycle = recoverLifecycleAfterRestart({
+      isOnline,
+      relayState: (row.relay_state as string) ?? 'UNKNOWN',
+      safetyLocked: Boolean(cfgRow?.safety_locked),
+      latestCommand: latestCmd
+        ? {
+            commandType: latestCmd.commandType,
+            commandStatus: latestCmd.commandStatus,
+            expiresAt: latestCmd.expiresAt,
+          }
+        : null,
+      durationStatus: (cfgRow?.duration_status as string | null) ?? null,
+      hasActiveTargetProfile: Boolean(activeTargetProfile),
+    });
+    device.chargingLifecycleState = recoveredLifecycle.lifecycleState;
+    device.liveElectrical = healthSnapshot?.liveElectrical ?? null;
+    device.pendingCommand =
+      isLatestInFlight && !recoveredLifecycle.expiredInFlightCommand && latestCmd
+        ? {
+            commandId: latestCmd.id,
+            commandIdentifier: latestCmd.commandIdentifier,
+            commandType: latestCmd.commandType,
+            status: latestCmd.commandStatus,
+            expiresAt: latestCmd.expiresAt,
+          }
+        : null;
 
     const activity = ((eventsRes.data as Array<Record<string, unknown>> | null) ?? []).map((ev) => {
       const eventType = String(ev.event_type);
@@ -627,6 +925,8 @@ export const deviceService = {
       schedules,
       room,
       groups,
+      targetProfiles,
+      activeTargetProfile,
       commands,
       activity,
       health: healthSnapshot,
@@ -639,6 +939,7 @@ export const deviceService = {
             powerState: String(tel.power_state ?? 'UNKNOWN'),
             connectionType: String(tel.connection_type ?? 'none'),
             source: String(tel.source ?? 'unknown'),
+            sourceCategory: telSourceCategory,
             reportedAt,
             isStale: telemetryStale,
           }
@@ -657,6 +958,10 @@ export const deviceService = {
       roomId?: string | null;
       wifi_ssid?: string | null;
       wifiSsid?: string | null;
+      target_device_kind?: string;
+      targetDeviceKind?: string;
+      paired_phone_client_id?: string | null;
+      pairedPhoneClientId?: string | null;
     }
   ) {
     const existing = await this.getDeviceById(auth, deviceId);
@@ -666,6 +971,22 @@ export const deviceService = {
     const nextName = updates.device_name ?? updates.name;
     if (nextName !== undefined) dbPatch.device_name = nextName.trim();
     if (updates.device_status !== undefined) dbPatch.device_status = updates.device_status;
+
+    const nextTargetKind = updates.target_device_kind ?? updates.targetDeviceKind;
+    if (nextTargetKind !== undefined) {
+      dbPatch.target_device_kind = nextTargetKind;
+      if (nextTargetKind !== 'controller_phone') {
+        dbPatch.paired_phone_client_id = null;
+      }
+    }
+
+    const nextPairedPhone =
+      updates.paired_phone_client_id !== undefined
+        ? updates.paired_phone_client_id
+        : updates.pairedPhoneClientId;
+    if (nextPairedPhone !== undefined) {
+      dbPatch.paired_phone_client_id = nextPairedPhone ? nextPairedPhone.trim() : null;
+    }
 
     const nextRoomId = updates.room_id !== undefined ? updates.room_id : updates.roomId;
     if (nextRoomId !== undefined) {
@@ -857,6 +1178,8 @@ export const deviceService = {
     // Verify ownership via RLS first
     const existing = await this.getDeviceById(auth, deviceId);
 
+    websocketGateway.disconnectDevice(deviceId, 'Device removed from owner account');
+
     const admin = createSupabaseAdminClient();
     const { error } = await admin
       .from('devices')
@@ -864,7 +1187,10 @@ export const deviceService = {
         owner_id: null,
         room_id: null,
         device_status: 'unclaimed',
+        provisioning_status: 'UNREGISTERED',
         connection_status: 'offline',
+        connection_state: 'OFFLINE',
+        last_disconnect_reason: 'Device removed by owner',
         relay_state: 'OFF',
       })
       .eq('id', deviceId)
@@ -872,6 +1198,26 @@ export const deviceService = {
 
     if (error) {
       throw new ApiError(500, 'DEVICE_DELETE_FAILED', 'Unable to remove device from account.');
+    }
+
+    try {
+      await admin.from('device_ownership_history').insert({
+        device_id: deviceId,
+        previous_owner_id: auth.userId,
+        new_owner_id: null,
+        event_type: 'REVOKED',
+        authorized_by_user_id: auth.userId,
+      });
+      await admin.from('security_audit_logs').insert({
+        user_id: auth.userId,
+        device_id: deviceId,
+        action: 'DEVICE_UNPAIRED',
+        resource_type: 'device',
+        resource_id: deviceId,
+        result: 'success',
+      });
+    } catch {
+      // Optional audit trail under minimal mocks
     }
 
     try {

@@ -42,7 +42,7 @@ export const automationRepository = {
     const { data, error } = await client
       .from('devices')
       .select(
-        'id, owner_id, device_identifier, device_name, connection_status, relay_state, last_seen_at'
+        'id, owner_id, device_identifier, device_name, connection_status, relay_state, last_seen_at, target_device_kind, paired_phone_client_id'
       )
       .eq('id', deviceId)
       .eq('owner_id', userId)
@@ -106,15 +106,38 @@ export const automationRepository = {
   },
 
   async getLatestPhoneTelemetry(client: SupabaseClient, deviceId: string) {
-    const { data } = await client
+    const baseQuery = client
       .from('device_telemetry')
-      .select('battery_percentage, reported_at, source, received_at')
+      .select(
+        'battery_percentage, reported_at, source, received_at, battery_source_category, device_association_verified'
+      )
       .eq('device_id', deviceId)
-      .in('source', ['phone_os_android', 'phone_os_ios', 'phone_shortcut_ios'])
+      .in('source', [
+        'phone_os_android',
+        'phone_os_ios',
+        'phone_shortcut_ios',
+        'mobile_local',
+        'hardware_sensor',
+        'os_integration',
+        'cloud_sync',
+      ]);
+    const filteredQuery =
+      typeof (baseQuery as unknown as { not?: unknown }).not === 'function'
+        ? (baseQuery as unknown as {
+            not: (col: string, op: string, val: unknown) => typeof baseQuery;
+          }).not('battery_percentage', 'is', null)
+        : baseQuery;
+    const { data } = await filteredQuery
       .order('reported_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    return data ?? null;
+    if (!data || data.battery_percentage === null || data.battery_percentage === undefined) {
+      return null;
+    }
+    if ((data as { device_association_verified?: boolean | null }).device_association_verified === false) {
+      return null;
+    }
+    return data;
   },
 
   async listActiveDurationConfigs() {

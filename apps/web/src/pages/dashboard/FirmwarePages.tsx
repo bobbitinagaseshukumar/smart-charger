@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
-import type { FirmwareUpdateCheckDto, FirmwareUpdateJobDto } from '@smart-switch/shared-types';
+import type {
+  FirmwareUpdateCheckDto,
+  FirmwareUpdateEventDto,
+  FirmwareUpdateJobDto,
+} from '@smart-switch/shared-types';
 import { AppButton, AppHeader, AppLoader, ConfirmationDialog, EmptyState, ErrorState } from '../../components';
 import { webServices } from '../../services/webServices';
 
@@ -9,6 +13,7 @@ export const DeviceFirmwarePage: React.FC = () => {
   const { deviceId } = useParams<{ deviceId: string }>();
   const [check, setCheck] = useState<FirmwareUpdateCheckDto | null>(null);
   const [history, setHistory] = useState<FirmwareUpdateJobDto[]>([]);
+  const [activeJobEvents, setActiveJobEvents] = useState<FirmwareUpdateEventDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmStartOpen, setConfirmStartOpen] = useState(false);
@@ -29,7 +34,17 @@ export const DeviceFirmwarePage: React.FC = () => {
       return;
     }
     setCheck(chkRes.data);
-    if (histRes.ok) setHistory(Array.isArray(histRes.data) ? histRes.data : []);
+    const jobs = histRes.ok && Array.isArray(histRes.data) ? histRes.data : [];
+    if (histRes.ok) setHistory(jobs);
+    const active = jobs.find((j) =>
+      ['pending', 'downloading', 'verifying', 'transferring', 'installing', 'rebooting', 'verifying_installation'].includes(j.status)
+    );
+    if (active) {
+      const detail = await webServices.firmware.getUpdateJobDetail(deviceId, active.id);
+      if (detail.ok) setActiveJobEvents(detail.data.events);
+    } else {
+      setActiveJobEvents([]);
+    }
   };
 
   useEffect(() => {
@@ -43,6 +58,7 @@ export const DeviceFirmwarePage: React.FC = () => {
     const res = await webServices.firmware.startDeviceUpdate(deviceId, {
       releaseId: check.compatibleRelease.id,
       method: 'wifi',
+      idempotencyKey: `web-${deviceId.slice(0, 8)}-${check.compatibleRelease.id.slice(0, 8)}-${Date.now()}`,
     });
     setStarting(false);
     setNotice(res.ok ? res.data.note : res.error.message);
@@ -54,6 +70,9 @@ export const DeviceFirmwarePage: React.FC = () => {
 
   const activeJob = history.find((j) =>
     ['pending', 'downloading', 'verifying', 'transferring', 'installing', 'rebooting', 'verifying_installation'].includes(j.status)
+  );
+  const latestRecoveryJob = history.find(
+    (j) => j.status === 'failed' || j.status === 'recovery_required'
   );
 
   return (
@@ -80,7 +99,29 @@ export const DeviceFirmwarePage: React.FC = () => {
           <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
             Hardware Revision: <strong>{check.hardwareRevision ?? 'Unreported'}</strong> • OTA Transport: <strong>{check.otaTransport.toUpperCase()}</strong> • Rollback: <strong>{check.rollbackSupported ? 'Dual A/B Supported' : 'Not Supported'}</strong>
           </p>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            Flash Capacity: <strong>{check.flashSizeKb ? `${check.flashSizeKb} KB` : 'Unreported'}</strong>
+            {check.lastFirmwareCheckAt ? ` • Last Checked: ${new Date(check.lastFirmwareCheckAt).toLocaleString()}` : ''}
+          </p>
           <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>{check.architectureNote}</p>
+
+          {check.compatibilityReasons && check.compatibilityReasons.length > 0 && !check.updateAvailable && (
+            <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-subtle)', fontSize: 12, marginBottom: 10 }}>
+              <strong>Compatibility Evaluation:</strong>
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {check.compatibilityReasons.map((r, i) => <li key={i}>{r}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {latestRecoveryJob && !activeJob && (
+            <div style={{ padding: 10, borderRadius: 8, background: 'var(--warning-soft, rgba(245,158,11,0.12))', fontSize: 12, marginBottom: 10 }}>
+              <strong>Recovery Status ({latestRecoveryJob.status.toUpperCase()}):</strong>{' '}
+              {check.rollbackSupported
+                ? 'Dual A/B rollback is supported by controller hardware when an image fails verification.'
+                : 'Controller does not report automatic dual-partition rollback support; verify mains power and reflash over USB/SWD if recovery mode is active.'}
+            </div>
+          )}
 
           {check.safetyBlockReasons.length > 0 && (
             <div style={{ padding: 10, borderRadius: 8, background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 12 }}>
@@ -98,7 +139,10 @@ export const DeviceFirmwarePage: React.FC = () => {
           {check.updateAvailable && check.compatibleRelease ? (
             <>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong style={{ fontSize: 20 }}>v{check.compatibleRelease.version}</strong>
+                <strong style={{ fontSize: 20 }}>
+                  v{check.compatibleRelease.version}
+                  {check.compatibleRelease.isMandatory ? ' (Mandatory)' : ''}
+                </strong>
                 <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--success)' }}>
                   <ShieldCheck size={14} style={{ verticalAlign: 'middle' }} /> Signed ({check.compatibleRelease.releaseChannel.toUpperCase()})
                 </span>
@@ -106,6 +150,8 @@ export const DeviceFirmwarePage: React.FC = () => {
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{check.compatibleRelease.releaseNotes}</p>
               <div style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--text-muted)', marginBottom: 12 }}>
                 Size: {check.compatibleRelease.fileSizeBytes} bytes • SHA-256: {check.compatibleRelease.checksumSha256.slice(0, 16)}...
+                {check.compatibleRelease.minBootloaderVersion ? ` • Min Bootloader: ${check.compatibleRelease.minBootloaderVersion}` : ''}
+                {check.compatibleRelease.minCurrentVersion ? ` • Min FW: ${check.compatibleRelease.minCurrentVersion}` : ''}
               </div>
               <AppButton
                 disabled={!check.safetyReady || Boolean(activeJob)}
@@ -139,8 +185,18 @@ export const DeviceFirmwarePage: React.FC = () => {
             </AppButton>
           </div>
           <p style={{ fontSize: 13, marginTop: 8 }}>
-            Status: <strong>{activeJob.status.toUpperCase()}</strong> • Controller Reported Progress: <strong>{activeJob.progressPercent}%</strong>
+            Phase: <strong>{activeJob.currentPhaseLabel ?? activeJob.status.toUpperCase()}</strong>
+            {activeJob.progressPercent > 0 ? ` • Controller Progress: ${activeJob.progressPercent}%` : ' • Awaiting controller progress telemetry'}
           </p>
+          {activeJobEvents.length > 0 && (
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--text-secondary)' }}>
+              {activeJobEvents.slice(-5).map((ev) => (
+                <li key={ev.id}>
+                  <strong>{ev.stage.toUpperCase()}</strong> ({ev.source}): {ev.message}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

@@ -11,9 +11,79 @@ export type RelayState = 'ON' | 'OFF' | 'FAULT' | 'UNKNOWN';
 export type ConnectionTransport = 'WIFI_CLOUD' | 'BLE' | 'BOTH' | 'DISCONNECTED';
 
 export type BatteryReadingSource =
+  | 'DEVICE_HARDWARE'
+  | 'MOBILE_LOCAL'
+  | 'OS_INTEGRATION'
   | 'LIVE_OS'
   | 'LAST_REPORTED'
   | 'UNAVAILABLE';
+
+export type CanonicalBatterySource =
+  | 'DEVICE_HARDWARE'
+  | 'MOBILE_LOCAL'
+  | 'OS_INTEGRATION'
+  | 'UNAVAILABLE';
+
+export type TargetDeviceKind =
+  | 'unverified'
+  | 'controller_phone'
+  | 'laptop'
+  | 'tablet'
+  | 'earbuds'
+  | 'smartwatch'
+  | 'other';
+
+export function normalizeBatterySourceCategory(
+  rawSource: string | null | undefined
+): CanonicalBatterySource {
+  if (!rawSource) return 'UNAVAILABLE';
+  switch (rawSource) {
+    case 'DEVICE_HARDWARE':
+    case 'hardware_sensor':
+      return 'DEVICE_HARDWARE';
+    case 'OS_INTEGRATION':
+    case 'os_integration':
+    case 'cloud_sync':
+      return 'OS_INTEGRATION';
+    case 'MOBILE_LOCAL':
+    case 'mobile_local':
+    case 'phone_os_android':
+    case 'phone_os_ios':
+    case 'phone_shortcut_ios':
+    case 'LIVE_OS':
+    case 'LAST_REPORTED':
+      return 'MOBILE_LOCAL';
+    default:
+      return 'UNAVAILABLE';
+  }
+}
+
+export function formatBatterySourceLabel(
+  rawSource: string | null | undefined
+): string {
+  switch (normalizeBatterySourceCategory(rawSource)) {
+    case 'DEVICE_HARDWARE':
+      return 'Hardware';
+    case 'OS_INTEGRATION':
+      return 'OS Integration';
+    case 'MOBILE_LOCAL':
+      return 'Mobile Phone (Local)';
+    default:
+      return 'Unavailable';
+  }
+}
+
+export type ChargingLifecycleState =
+  | 'DISCONNECTED'
+  | 'IDLE'
+  | 'READY'
+  | 'STARTING'
+  | 'CHARGING'
+  | 'STOPPING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'SAFETY_LOCKED'
+  | 'AWAITING_HARDWARE_ACK';
 
 export type CommandLifecycleStatus =
   | 'IDLE'
@@ -27,17 +97,50 @@ export type CommandLifecycleStatus =
 export interface BatteryTelemetrySnapshot {
   percentage: number | null;
   source: BatteryReadingSource;
+  sourceCategory?: CanonicalBatterySource;
+  sourceLabel?: string;
   platform: 'ANDROID' | 'IOS' | 'WEB' | 'UNKNOWN';
+  deviceId?: string | null;
+  chargingState?: 'charging' | 'not_charging' | 'idle' | 'fault' | 'unknown';
   recordedAt: string | null;
+  isValid?: boolean;
   isStale: boolean;
 }
 
 export type DeviceHealthStatus = 'HEALTHY' | 'WARNING' | 'CRITICAL' | 'UNKNOWN';
 
+export type DeviceConnectionState = 'ONLINE' | 'CONNECTING' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN';
+
+export const BLE_GATT_VERSION = 1 as const;
+
+export const BLE_SERVICE_UUID = '7b4c0001-8f2a-4c11-9d10-5a2e3f010000';
+
+export const BLE_CHARACTERISTICS = {
+  DEVICE_INFO: '7b4c0010-8f2a-4c11-9d10-5a2e3f010000',
+  DEVICE_IDENTITY: '7b4c0011-8f2a-4c11-9d10-5a2e3f010000',
+  AUTH_CHALLENGE: '7b4c0012-8f2a-4c11-9d10-5a2e3f010000',
+  AUTH_RESPONSE: '7b4c0013-8f2a-4c11-9d10-5a2e3f010000',
+  WIFI_PROVISIONING: '7b4c0003-8f2a-4c11-9d10-5a2e3f010000',
+  COMMAND_REQUEST: '7b4c0014-8f2a-4c11-9d10-5a2e3f010000',
+  COMMAND_RESPONSE: '7b4c0015-8f2a-4c11-9d10-5a2e3f010000',
+  DEVICE_STATUS: '7b4c0016-8f2a-4c11-9d10-5a2e3f010000',
+  TELEMETRY_NOTIFY: '7b4c0017-8f2a-4c11-9d10-5a2e3f010000',
+  AUTOMATION_CONFIG: '7b4c0018-8f2a-4c11-9d10-5a2e3f010000',
+  CONFIG_ACK: '7b4c0019-8f2a-4c11-9d10-5a2e3f010000',
+  SAFETY_FAULT_STATUS: '7b4c001a-8f2a-4c11-9d10-5a2e3f010000',
+} as const;
+
+export const BLE_PROVISIONING_REQUIRED_CHARACTERISTICS = [
+  BLE_CHARACTERISTICS.DEVICE_IDENTITY,
+  BLE_CHARACTERISTICS.WIFI_PROVISIONING,
+  BLE_CHARACTERISTICS.DEVICE_STATUS,
+] as const;
+
 export type DeviceConnectionLabel =
   | 'ONLINE'
   | 'OFFLINE'
   | 'CONNECTING'
+  | 'DEGRADED'
   | 'PAIRING'
   | 'UPDATING'
   | 'WARNING'
@@ -53,8 +156,14 @@ export interface SmartSwitchDevice {
   relayState: RelayState;
   activeMode: ChargingMode;
   isOnline: boolean;
+  connectionState?: DeviceConnectionState;
   transport: ConnectionTransport;
   lastSeenAt: string | null;
+  lastHeartbeatAt?: string | null;
+  lastTelemetryAt?: string | null;
+  lastCommandAckAt?: string | null;
+  firmwareHealthState?: string | null;
+  lastDisconnectReason?: string | null;
   lastSynchronizedAt: string | null;
   lastStateSeq: number;
   pairedAt: string;
@@ -71,8 +180,22 @@ export interface SmartSwitchDevice {
   deviceStatus?: string;
   provisioningStatus?: string;
   latestBatteryPercent?: number | null;
+  latestBatterySource?: CanonicalBatterySource | null;
   batteryTelemetryIsStale?: boolean;
   batteryTelemetryReportedAt?: string | null;
+  targetDeviceKind?: TargetDeviceKind;
+  pairedPhoneClientId?: string | null;
+  activeTargetProfile?: TargetDeviceProfile | null;
+  chargingCapability?: UsbChargingCapabilitySnapshot | null;
+  chargingLifecycleState?: ChargingLifecycleState;
+  liveElectrical?: LiveElectricalSnapshot | null;
+  pendingCommand?: {
+    commandId: string;
+    commandIdentifier: string;
+    commandType: string;
+    status: string;
+    expiresAt: string;
+  } | null;
   lastErrorMessage?: string | null;
   lastErrorAt?: string | null;
 }
@@ -104,6 +227,7 @@ export interface ChargingRuleConfig {
 export interface ChargingSchedule {
   id: string;
   deviceId: string;
+  targetProfileId?: string | null;
   label: string;
   startTimeLocal: string; // HH:mm
   endTimeLocal: string;   // HH:mm
@@ -116,6 +240,10 @@ export interface ChargingSchedule {
   scheduleAction?: 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY';
   priority?: number;
   conflictsWithIds?: string[];
+  nextRunAt?: string | null;
+  lastExecutedAt?: string | null;
+  lastMissedAt?: string | null;
+  archivedAt?: string | null;
 }
 
 export interface ChargingHistoryEntry {
@@ -193,6 +321,8 @@ export interface ParsedQrPayload {
   publicDeviceId: string;
   claimCode: string;
   bleNamePrefix?: string;
+  pairingReference?: string;
+  expiresAt?: string;
 }
 
 export interface ValidationResult {
@@ -290,6 +420,24 @@ export function parsePairingQrPayload(raw: string): {
   }
 
   try {
+    const lowerRaw = trimmed.toLowerCase();
+    const forbiddenKeys = [
+      'wifi_password',
+      'psk',
+      'private_key',
+      'access_token',
+      'refresh_token',
+      'service_role_key',
+      'hmac_secret',
+      'device_auth_hash',
+      'device_secret',
+    ];
+    for (const forbidden of forbiddenKeys) {
+      if (lowerRaw.includes(forbidden)) {
+        return { ok: false, error: `Rejected insecure QR code containing forbidden field (${forbidden}).` };
+      }
+    }
+
     let record: Record<string, unknown>;
     if (trimmed.startsWith('smartswitch://')) {
       const url = new URL(trimmed);
@@ -298,21 +446,31 @@ export function parsePairingQrPayload(raw: string): {
         pid: url.searchParams.get('pid'),
         claim_code: url.searchParams.get('claim'),
         ble_name: url.searchParams.get('ble') ?? undefined,
-        wifi_password: url.searchParams.get('wifi_password') ?? undefined,
-        psk: url.searchParams.get('psk') ?? undefined,
+        ref: url.searchParams.get('ref') ?? undefined,
+        exp: url.searchParams.get('exp') ?? undefined,
       };
     } else {
       record = JSON.parse(trimmed) as Record<string, unknown>;
     }
 
-    if ('wifi_password' in record && record.wifi_password !== undefined) {
-      return { ok: false, error: 'Rejected insecure QR code containing Wi-Fi credentials.' };
-    }
-    if ('psk' in record && record.psk !== undefined) {
-      return { ok: false, error: 'Rejected insecure QR code containing network secrets.' };
+    const version = Number(record.v ?? 1);
+    if (!Number.isInteger(version) || version < 1 || version > 2) {
+      return { ok: false, error: 'Unsupported SMART SWITCH QR protocol version.' };
     }
 
-    const version = Number(record.v ?? 1);
+    const expRaw = typeof record.exp === 'string' || typeof record.exp === 'number' ? String(record.exp) : null;
+    let expiresAtIso: string | undefined;
+    if (expRaw) {
+      const expMs = /^\d+$/.test(expRaw) ? Number(expRaw) * 1000 : new Date(expRaw).getTime();
+      if (!Number.isFinite(expMs)) {
+        return { ok: false, error: 'QR code contains an invalid expiration timestamp.' };
+      }
+      if (expMs <= Date.now()) {
+        return { ok: false, error: 'QR pairing code has expired. Generate or print a fresh pairing label.' };
+      }
+      expiresAtIso = new Date(expMs).toISOString();
+    }
+
     const pid = typeof record.pid === 'string' ? record.pid.trim() : '';
     const claimCode = typeof record.claim_code === 'string' ? record.claim_code.trim() : '';
 
@@ -326,10 +484,12 @@ export function parsePairingQrPayload(raw: string): {
     return {
       ok: true,
       payload: {
-        version: Number.isFinite(version) ? version : 1,
+        version,
         publicDeviceId: pid,
         claimCode,
         bleNamePrefix: typeof record.ble_name === 'string' ? record.ble_name : undefined,
+        pairingReference: typeof record.ref === 'string' ? record.ref.trim() : undefined,
+        expiresAt: expiresAtIso,
       },
     };
   } catch {
@@ -622,4 +782,374 @@ export function resolveEffectiveAdminPermissions(
   }
   return Array.from(merged);
 }
+
+// ---------------------------------------------------------------------------
+// Universal Target Device Categories, Capabilities & Independent Profiles
+// ---------------------------------------------------------------------------
+
+export type TargetDeviceCategory =
+  | 'smartphone'
+  | 'laptop'
+  | 'tablet'
+  | 'earbuds'
+  | 'smartwatch'
+  | 'other';
+
+export type UsbConnectorType = 'USB_C' | 'USB_A' | 'UNKNOWN';
+
+export type ChargingProtocolType =
+  | 'UNKNOWN'
+  | 'USB_DEFAULT_5V'
+  | 'USB_PD'
+  | 'USB_PD_3_0'
+  | 'USB_PD_3_1_EPR'
+  | 'UNSUPPORTED';
+
+export const TARGET_DEVICE_CATEGORY_OPTIONS: ReadonlyArray<{
+  value: TargetDeviceCategory;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'smartphone',
+    label: 'Smartphone',
+    description: 'Supports local phone OS battery sync only when explicitly bound.',
+  },
+  {
+    value: 'laptop',
+    label: 'Laptop',
+    description: 'Uses timer/manual controls unless a verified OS/hardware integration reports battery.',
+  },
+  {
+    value: 'tablet',
+    label: 'Tablet',
+    description: 'Battery telemetry depends on genuine hardware or supported tablet integration.',
+  },
+  {
+    value: 'earbuds',
+    label: 'Earbuds',
+    description: 'Battery % is unavailable unless a genuine charger/device integration reports it.',
+  },
+  {
+    value: 'smartwatch',
+    label: 'Smartwatch',
+    description: 'Uses conservative timer/manual charging unless verified telemetry exists.',
+  },
+  {
+    value: 'other',
+    label: 'Other USB Device',
+    description: 'Unidentified or generic USB-powered load with conservative capability defaults.',
+  },
+];
+
+export function isValidTargetDeviceCategory(value: unknown): value is TargetDeviceCategory {
+  return (
+    typeof value === 'string' &&
+    (value === 'smartphone' ||
+      value === 'laptop' ||
+      value === 'tablet' ||
+      value === 'earbuds' ||
+      value === 'smartwatch' ||
+      value === 'other')
+  );
+}
+
+export function formatTargetDeviceCategoryLabel(category: string | null | undefined): string {
+  switch (category) {
+    case 'smartphone':
+    case 'controller_phone':
+      return 'Smartphone';
+    case 'laptop':
+      return 'Laptop';
+    case 'tablet':
+      return 'Tablet';
+    case 'earbuds':
+      return 'Earbuds';
+    case 'smartwatch':
+      return 'Smartwatch';
+    case 'other':
+      return 'Other USB Device';
+    default:
+      return 'Unidentified Device';
+  }
+}
+
+export function formatChargingProtocolLabel(protocol: ChargingProtocolType | string | null | undefined): string {
+  switch (protocol) {
+    case 'USB_DEFAULT_5V':
+      return 'USB Default (5V)';
+    case 'USB_PD':
+      return 'USB Power Delivery';
+    case 'USB_PD_3_0':
+      return 'USB PD 3.0';
+    case 'USB_PD_3_1_EPR':
+      return 'USB PD 3.1 EPR';
+    case 'UNSUPPORTED':
+      return 'Unsupported / Proprietary';
+    default:
+      return 'Unknown Protocol';
+  }
+}
+
+/**
+ * Computes conservative verified power ceiling bounded by every reported component limit
+ * (charger output, USB cable rating, and target device sink capability).
+ * Returns null if no component limits have been verified — never assumes 240W.
+ */
+export function computeVerifiedMaxPowerW(limits: {
+  supplyMaxPowerW?: number | null;
+  controllerMaxPowerW?: number | null;
+  powerStageMaxPowerW?: number | null;
+  connectorMaxPowerW?: number | null;
+  firmwareMaxPowerW?: number | null;
+  chargerMaxPowerW?: number | null;
+  cableMaxPowerW?: number | null;
+  deviceMaxPowerW?: number | null;
+}): number | null {
+  const candidates = [
+    limits.supplyMaxPowerW,
+    limits.controllerMaxPowerW,
+    limits.powerStageMaxPowerW,
+    limits.connectorMaxPowerW,
+    limits.firmwareMaxPowerW,
+    limits.chargerMaxPowerW,
+    limits.cableMaxPowerW,
+    limits.deviceMaxPowerW,
+  ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+
+  if (candidates.length === 0) return null;
+  return Number(Math.min(...candidates, 240).toFixed(2));
+}
+
+export interface UsbChargingCapabilitySnapshot {
+  connectorType: UsbConnectorType;
+  detectedProtocol: ChargingProtocolType;
+  supportedProtocols: ChargingProtocolType[];
+  negotiatedVoltageV: number | null;
+  negotiatedCurrentA: number | null;
+  negotiatedPowerW: number | null;
+  maxVerifiedPowerW: number | null;
+  chargerMaxPowerW: number | null;
+  cableMaxPowerW: number | null;
+  deviceMaxPowerW: number | null;
+  lastNegotiatedAt: string | null;
+}
+
+export interface TargetDeviceProfile {
+  id: string;
+  chargerDeviceId: string;
+  ownerId: string;
+  category: TargetDeviceCategory;
+  displayName: string;
+  manufacturer: string | null;
+  model: string | null;
+  isControllerPhone: boolean;
+  pairedPhoneClientId: string | null;
+  isActive: boolean;
+  connectionStatus: 'connected' | 'disconnected' | 'unknown';
+  batteryTelemetryAvailable: boolean;
+  batteryTelemetrySource: CanonicalBatterySource;
+  chargingCapability: UsbChargingCapabilitySnapshot;
+  preferredMode: ChargingMode;
+  startPercent: number;
+  stopPercent: number;
+  durationMinutes: number;
+  notificationsEnabled: boolean;
+  automationPreferences: {
+    autoRevertToAuto?: boolean;
+    staleTelemetryPolicy?: StaleTelemetryPolicy;
+  };
+  lastConnectedAt: string | null;
+  lastCommunicationAt: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Authoritative transition map for the hardware-backed charging lifecycle state machine.
+ */
+export const VALID_CHARGING_LIFECYCLE_TRANSITIONS: Record<
+  ChargingLifecycleState,
+  readonly ChargingLifecycleState[]
+> = {
+  DISCONNECTED: [
+    'IDLE',
+    'READY',
+    'STARTING',
+    'STOPPING',
+    'SAFETY_LOCKED',
+    'AWAITING_HARDWARE_ACK',
+    'FAILED',
+  ],
+  IDLE: ['DISCONNECTED', 'READY', 'STARTING', 'AWAITING_HARDWARE_ACK', 'SAFETY_LOCKED', 'FAILED'],
+  READY: ['DISCONNECTED', 'IDLE', 'STARTING', 'AWAITING_HARDWARE_ACK', 'SAFETY_LOCKED', 'FAILED'],
+  STARTING: [
+    'AWAITING_HARDWARE_ACK',
+    'CHARGING',
+    'STOPPING',
+    'FAILED',
+    'SAFETY_LOCKED',
+    'DISCONNECTED',
+    'READY',
+    'IDLE',
+  ],
+  AWAITING_HARDWARE_ACK: [
+    'CHARGING',
+    'STOPPING',
+    'COMPLETED',
+    'IDLE',
+    'READY',
+    'FAILED',
+    'SAFETY_LOCKED',
+    'DISCONNECTED',
+  ],
+  CHARGING: ['STOPPING', 'AWAITING_HARDWARE_ACK', 'COMPLETED', 'SAFETY_LOCKED', 'FAILED', 'DISCONNECTED'],
+  STOPPING: ['COMPLETED', 'IDLE', 'READY', 'FAILED', 'SAFETY_LOCKED', 'DISCONNECTED'],
+  COMPLETED: ['READY', 'IDLE', 'STARTING', 'AWAITING_HARDWARE_ACK', 'SAFETY_LOCKED', 'DISCONNECTED'],
+  FAILED: ['READY', 'IDLE', 'STARTING', 'AWAITING_HARDWARE_ACK', 'STOPPING', 'SAFETY_LOCKED', 'DISCONNECTED'],
+  SAFETY_LOCKED: ['STOPPING', 'IDLE', 'READY', 'FAILED', 'DISCONNECTED'],
+};
+
+/**
+ * Checks whether transitioning between two charging lifecycle states is permitted.
+ */
+export function isValidChargingLifecycleTransition(
+  from: ChargingLifecycleState,
+  to: ChargingLifecycleState
+): boolean {
+  if (from === to) return true;
+  return VALID_CHARGING_LIFECYCLE_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+/**
+ * Formats a charging lifecycle state into human-readable status copy.
+ */
+export function formatChargingLifecycleLabel(
+  state: ChargingLifecycleState | string | null | undefined
+): string {
+  switch (state) {
+    case 'CHARGING':
+      return 'Charging (Confirmed)';
+    case 'STARTING':
+      return 'Starting (Pending Hardware)';
+    case 'AWAITING_HARDWARE_ACK':
+      return 'Awaiting Hardware ACK';
+    case 'STOPPING':
+      return 'Stopping (Pending Hardware)';
+    case 'COMPLETED':
+      return 'Completed';
+    case 'FAILED':
+      return 'Command / Session Failed';
+    case 'SAFETY_LOCKED':
+      return 'Safety Locked';
+    case 'DISCONNECTED':
+      return 'Disconnected';
+    case 'READY':
+      return 'Ready';
+    case 'IDLE':
+    default:
+      return 'Idle';
+  }
+}
+
+export interface PowerValidationInput {
+  chargerMaxPowerW?: number | null;
+  cableMaxPowerW?: number | null;
+  deviceMaxPowerW?: number | null;
+  negotiatedVoltageV?: number | null;
+  negotiatedCurrentA?: number | null;
+  negotiatedPowerW?: number | null;
+  requestedPowerW?: number | null;
+  detectedProtocol?: ChargingProtocolType | string | null;
+  connectorType?: UsbConnectorType | string | null;
+}
+
+export interface PowerValidationResult {
+  allowed: boolean;
+  code:
+    | 'OK'
+    | 'INVALID_POWER_REQUEST'
+    | 'POWER_LIMIT_EXCEEDED'
+    | 'POWER_LIMIT_UNVERIFIED'
+    | 'UNSUPPORTED_PROTOCOL';
+  reason: string;
+  maxVerifiedPowerW: number | null;
+  limitingComponent: 'charger' | 'cable' | 'device' | 'baseline_usb' | null;
+  isVerifiedCap: boolean;
+}
+
+export type ElectricalCalibrationStatus =
+  | 'calibrated'
+  | 'uncalibrated'
+  | 'factory_default'
+  | 'fault'
+  | 'unknown';
+
+export type EnergyMeasurementMethod =
+  | 'hardware_counter'
+  | 'calculated_trapezoidal'
+  | 'unavailable';
+
+export type ThermalSeverityState =
+  | 'NORMAL'
+  | 'WARNING'
+  | 'CRITICAL'
+  | 'UNAVAILABLE'
+  | 'SENSOR_FAULT'
+  | 'STALE';
+
+/**
+ * Snapshot of live hardware electrical and thermal measurements without substituting
+ * negotiated or theoretical values when real sensors are unavailable.
+ */
+export interface LiveElectricalSnapshot {
+  voltageV: number | null;
+  currentA: number | null;
+  calculatedPowerW: number | null;
+  reportedPowerW: number | null;
+  energyWh: number | null;
+  energyMethod: EnergyMeasurementMethod;
+  chargerTempC: number | null;
+  connectorTempC: number | null;
+  thermalState: ThermalSeverityState;
+  sensorId: string | null;
+  calibrationStatus: ElectricalCalibrationStatus;
+  measurementValid: boolean;
+  telemetrySeq: number | null;
+  targetProfileId: string | null;
+  chargingSessionId: string | null;
+  lastTelemetryAt: string | null;
+  isStale: boolean;
+}
+
+export interface ElectricalTelemetrySample {
+  deviceId: string;
+  targetProfileId: string | null;
+  chargingSessionId: string | null;
+  reportedAt: string;
+  voltageV: number | null;
+  currentA: number | null;
+  calculatedPowerW: number | null;
+  reportedPowerW: number | null;
+  energyWh: number | null;
+  energyMethod: EnergyMeasurementMethod;
+  chargerTemperatureC: number | null;
+  connectorTemperatureC: number | null;
+  sensorId: string | null;
+  measurementSource: string;
+  measurementValid: boolean;
+  calibrationStatus: ElectricalCalibrationStatus;
+  negotiatedProtocol: ChargingProtocolType;
+  negotiatedVoltageV: number | null;
+  negotiatedCurrentA: number | null;
+  negotiatedPowerW: number | null;
+  maxVerifiedPowerW: number | null;
+  telemetrySeq: number | null;
+  thermalState: ThermalSeverityState;
+  isStale: boolean;
+}
+
+
+
 

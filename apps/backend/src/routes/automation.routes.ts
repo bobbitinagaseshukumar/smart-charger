@@ -31,6 +31,7 @@ deviceAutomationRouter.delete('/manual-override', automationController.clearManu
 deviceAutomationRouter.get('/status', automationController.getStatus);
 deviceAutomationRouter.get('/history', automationController.history);
 deviceAutomationRouter.get('/rules', automationController.list);
+deviceAutomationRouter.get('/rules/executions', automationController.listExecutions);
 deviceAutomationRouter.post('/rules', validateBody(createAutomationRuleSchema), automationController.create);
 
 export const automationRuleRouter = Router();
@@ -41,6 +42,7 @@ automationRuleRouter.patch(
   validateBody(updateAutomationRuleSchema),
   automationController.update
 );
+automationRuleRouter.post('/:ruleId/archive', validateParams(ruleIdParamSchema), automationController.archive);
 automationRuleRouter.delete('/:ruleId', validateParams(ruleIdParamSchema), automationController.remove);
 automationRuleRouter.post('/:ruleId/enable', validateParams(ruleIdParamSchema), automationController.enable);
 automationRuleRouter.post('/:ruleId/disable', validateParams(ruleIdParamSchema), automationController.disable);

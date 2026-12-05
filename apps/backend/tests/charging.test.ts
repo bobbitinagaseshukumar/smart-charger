@@ -20,6 +20,7 @@ vi.mock('../src/config/supabase.js', () => ({
 }));
 
 import { createApp } from '../src/app.js';
+import { resetEnvCacheForTests } from '../src/config/env.js';
 
 const DEVICE_UUID = '11111111-1111-4111-8111-111111111111';
 
@@ -28,6 +29,8 @@ describe('Charging Commands & Configuration Validation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.DEVICE_COMMAND_HMAC_SECRET = 'test-charging-hmac-secret-0001';
+    resetEnvCacheForTests();
     mocks.getUser.mockResolvedValue({
       data: { user: { id: 'user-1', email: 'alice@example.com' } },
       error: null,

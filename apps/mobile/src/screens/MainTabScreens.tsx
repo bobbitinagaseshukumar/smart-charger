@@ -4,6 +4,8 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import {
+  formatBatterySourceLabel,
+  formatChargingProtocolLabel,
   resolveAnalyticsDateRange,
   spacing,
   validateDurationMinutes,
@@ -38,6 +40,9 @@ export const HomeScreen: React.FC = () => {
     devices,
     selectedDevice,
     battery,
+    isSelectedDeviceBoundToPhone,
+    bindPhoneToDevice,
+    unbindPhoneFromDevice,
     unreadCount,
     activeCriticalAlertsCount,
     wsState,
@@ -142,6 +147,8 @@ export const HomeScreen: React.FC = () => {
       <BatteryPercentageCard
         battery={battery}
         hardwareRelayState={selectedDevice?.relayState ?? 'UNKNOWN'}
+        selectedDeviceName={selectedDevice?.name ?? null}
+        isBoundToPhone={isSelectedDeviceBoundToPhone}
       />
 
       {selectedDevice ? (
@@ -153,6 +160,106 @@ export const HomeScreen: React.FC = () => {
             Relay: {selectedDevice.relayState} • Mode: {selectedDevice.activeMode} • Command:{' '}
             {quickCmdStatus}
           </Text>
+          {(() => {
+            const live = selectedDevice.liveElectrical;
+            const cap = selectedDevice.chargingCapability;
+            const isElecStale = Boolean(live?.isStale) || !selectedDevice.isOnline || wsState !== 'CONNECTED';
+            return (
+              <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: palette.surface }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary }}>
+                  Live Electrical: {live?.voltageV !== null && live?.voltageV !== undefined ? `${live.voltageV}V` : 'V N/A'} •{' '}
+                  {live?.currentA !== null && live?.currentA !== undefined ? `${live.currentA}A` : 'A N/A'} •{' '}
+                  {live?.calculatedPowerW !== null && live?.calculatedPowerW !== undefined
+                    ? `${live.calculatedPowerW}W`
+                    : 'W N/A'}
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+                  Verified Cap:{' '}
+                  {cap?.maxVerifiedPowerW !== null && cap?.maxVerifiedPowerW !== undefined
+                    ? `${cap.maxVerifiedPowerW}W`
+                    : 'Unverified'}{' '}
+                  • Protocol: {formatChargingProtocolLabel(cap?.detectedProtocol)}
+                  {cap?.negotiatedPowerW !== null && cap?.negotiatedPowerW !== undefined
+                    ? ` (${cap.negotiatedVoltageV ?? '—'}V/${cap.negotiatedCurrentA ?? '—'}A)`
+                    : ''}
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+                  Session Energy:{' '}
+                  {live?.energyWh !== null && live?.energyWh !== undefined
+                    ? `${live.energyWh.toFixed(2)} Wh (${
+                        live.energyMethod === 'hardware_counter' ? 'HW Counter' : 'Calculated'
+                      })`
+                    : 'Unavailable'}{' '}
+                  • Charger Temp:{' '}
+                  {live?.chargerTempC !== null && live?.chargerTempC !== undefined
+                    ? `${live.chargerTempC}°C`
+                    : 'Unavailable'}
+                  {live?.connectorTempC !== null && live?.connectorTempC !== undefined
+                    ? ` • Connector: ${live.connectorTempC}°C`
+                    : ''}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color:
+                      live?.thermalState === 'CRITICAL'
+                        ? palette.danger
+                        : live?.thermalState === 'WARNING' || isElecStale
+                        ? palette.warning
+                        : palette.textMuted,
+                    marginTop: 2,
+                  }}
+                >
+                  Target: {selectedDevice.activeTargetProfile?.displayName ?? 'None selected'} • Thermal:{' '}
+                  {live?.thermalState ?? 'UNAVAILABLE'}
+                  {isElecStale
+                    ? ' • Telemetry Stale / Disconnected'
+                    : live?.lastTelemetryAt
+                    ? ` • ${new Date(live.lastTelemetryAt).toLocaleTimeString()}`
+                    : ''}
+                </Text>
+              </View>
+            );
+          })()}
+          <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: palette.surfaceMuted }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary }}>
+              {selectedDevice.latestBatteryPercent !== null &&
+              selectedDevice.latestBatteryPercent !== undefined
+                ? `Device battery: ${selectedDevice.latestBatteryPercent}%${
+                    selectedDevice.batteryTelemetryIsStale ? ' (Stale)' : ''
+                  }`
+                : 'Device battery unavailable'}
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+              Source: {formatBatterySourceLabel(selectedDevice.latestBatterySource)}
+              {selectedDevice.batteryTelemetryReportedAt
+                ? ` • Last updated: ${new Date(selectedDevice.batteryTelemetryReportedAt).toLocaleTimeString()}`
+                : ''}
+            </Text>
+            <View style={{ marginTop: 8 }}>
+              <AppButton
+                title={
+                  isSelectedDeviceBoundToPhone
+                    ? 'Unbind This Phone from Charger'
+                    : 'Use This Phone as Charging Target'
+                }
+                variant="outline"
+                size="sm"
+                onPress={async () => {
+                  const res = isSelectedDeviceBoundToPhone
+                    ? await unbindPhoneFromDevice(selectedDevice.id)
+                    : await bindPhoneToDevice(selectedDevice.id);
+                  setQuickMsg(
+                    res.ok
+                      ? isSelectedDeviceBoundToPhone
+                        ? 'Phone unbound. Local phone battery will not sync to this charger.'
+                        : 'Phone bound cleanly as charging target.'
+                      : res.error.message
+                  );
+                }}
+              />
+            </View>
+          </View>
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
             <View style={{ flex: 1 }}>
               <AppButton
@@ -430,9 +537,16 @@ export const AutomationScreen: React.FC = () => {
                 {statusSummary.sync.configurationVersion}) • Telemetry:{' '}
                 {statusSummary.telemetry.freshness}{' '}
                 {statusSummary.telemetry.percentage !== null
-                  ? `(${statusSummary.telemetry.percentage}%)`
+                  ? `(${statusSummary.telemetry.percentage}% • Source: ${formatBatterySourceLabel(
+                      statusSummary.telemetry.sourceCategory ?? selectedDevice.latestBatterySource
+                    )})`
                   : '(Unavailable)'}
               </Text>
+              {mode === 'AUTO_SOC' && statusSummary.telemetry.freshness !== 'FRESH' && (
+                <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4 }}>
+                  Threshold automation requires fresh verified battery telemetry ({statusSummary.telemetry.reason}). Timer (DURATION) and Manual controls still operate independently.
+                </Text>
+              )}
               {statusSummary.safetyLocked && (
                 <Text style={{ fontSize: 12, color: palette.danger, marginTop: 4, fontWeight: '700' }}>
                   Safety Lock Active: {statusSummary.safetyLockReason ?? 'Protected shutdown enforced'}
@@ -526,31 +640,47 @@ export const HistoryScreen: React.FC = () => {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
   const [selectedFilterDeviceId, setSelectedFilterDeviceId] = useState<string | undefined>(undefined);
+  const [categoryFilter, setCategoryFilter] = useState<string | undefined>(undefined);
+  const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [showingCachedOffline, setShowingCachedOffline] = useState(false);
   const [sessions, setSessions] = useState<ChargingSessionRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const resolvedRange = resolveAnalyticsDateRange(preset, timezone);
 
-  const fetchHistory = async () => {
+  const fetchHistory = async (targetPage = 1, append = false) => {
     setLoading(true);
     setError(null);
     const res = await mobileServices.analytics.listSessions({
       deviceId: selectedFilterDeviceId,
+      category: categoryFilter,
+      search: searchQuery.trim() || undefined,
       status: statusFilter,
       from: resolvedRange.fromIso,
       to: resolvedRange.toIso,
-      limit: 30,
+      page: targetPage,
+      limit: 20,
     });
     setLoading(false);
-    if (res.ok) setSessions(res.data.items);
-    else setError(res.error.message);
+    if (res.ok) {
+      setShowingCachedOffline(false);
+      setPage(targetPage);
+      setHasMore(res.data.items.length >= 20);
+      setSessions((prev) => (append ? [...prev, ...res.data.items] : res.data.items));
+    } else if (sessions.length > 0 && res.error.code === 'NETWORK_UNAVAILABLE') {
+      setShowingCachedOffline(true);
+    } else {
+      setError(res.error.message);
+    }
   };
 
   useEffect(() => {
-    void fetchHistory();
-  }, [preset, selectedFilterDeviceId, statusFilter]);
+    void fetchHistory(1, false);
+  }, [preset, selectedFilterDeviceId, categoryFilter, searchQuery, statusFilter]);
 
   const durations = sessions.filter((e) => e.durationSeconds !== null).slice(0, 7);
   const maxDur = Math.max(1, ...durations.map((d) => d.durationSeconds ?? 0));
@@ -595,6 +725,31 @@ export const HistoryScreen: React.FC = () => {
           />
         ))}
       </View>
+
+      <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+        {[undefined, 'smartphone', 'laptop', 'tablet', 'earbuds', 'smartwatch'].map((cat) => (
+          <AppButton
+            key={cat ?? 'all-cat'}
+            title={cat ? cat.charAt(0).toUpperCase() + cat.slice(1) : 'All Categories'}
+            size="sm"
+            variant={categoryFilter === cat ? 'primary' : 'outline'}
+            onPress={() => setCategoryFilter(cat)}
+          />
+        ))}
+      </View>
+
+      <AppInput
+        label="Search Target or Stop Reason"
+        placeholder="Laptop, User Stopped, etc."
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+      />
+
+      {showingCachedOffline && (
+        <Text style={{ fontSize: 12, color: palette.warning, marginBottom: 8 }}>
+          Offline: displaying previously fetched charging history.
+        </Text>
+      )}
 
       {devices.length > 0 && (
         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
@@ -664,23 +819,44 @@ export const HistoryScreen: React.FC = () => {
                     {s.sessionStatus}
                   </Text>
                 </View>
+                {s.targetDisplayName && (
+                  <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 2 }}>
+                    Target: {s.targetDisplayName}{s.targetCategory ? ` (${s.targetCategory})` : ''}
+                  </Text>
+                )}
                 <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
                   {new Date(s.startedAt).toLocaleString()} •{' '}
                   {s.durationSeconds !== null ? `${Math.round(s.durationSeconds / 60)} min` : 'In progress'}
                 </Text>
                 <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4 }}>
-                  Mode: {(s.automationMode ?? s.triggerMode).replace(/_/g, ' ')} •{' '}
-                  {s.startPercent !== null || s.endPercent !== null
-                    ? `${s.startPercent ?? '—'}% → ${s.endPercent ?? '—'}%`
-                    : 'Battery % unavailable'}
+                  Mode: {(s.automationMode ?? s.triggerMode).replace(/_/g, ' ')} • Stop: {s.stopReason ?? '—'}
                 </Text>
                 <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
-                  Energy: {s.measuredEnergyWh !== null ? `${s.measuredEnergyWh.toFixed(1)} Wh` : 'Not measured'} •{' '}
-                  Tap for diagnostics →
+                  Energy: {s.measuredEnergyWh !== null ? `${s.measuredEnergyWh.toFixed(1)} Wh` : 'Not measured'}
+                  {s.peakPowerW !== null && s.peakPowerW !== undefined ? ` • Peak ${s.peakPowerW}W` : ''}
+                  {s.averagePowerW !== null && s.averagePowerW !== undefined ? ` • Avg ${s.averagePowerW}W` : ''}
+                </Text>
+                {(s.faultCount ?? 0) > 0 && (
+                  <Text style={{ fontSize: 11, color: palette.danger, marginTop: 2 }}>
+                    Faults recorded during session: {s.faultCount}
+                  </Text>
+                )}
+                <Text style={{ fontSize: 11, color: palette.accent, marginTop: 2 }}>
+                  Tap for electrical timeline &amp; diagnostics →
                 </Text>
               </AppCard>
             </TouchableOpacity>
           ))}
+          {hasMore && (
+            <View style={{ marginTop: 6, marginBottom: 16 }}>
+              <AppButton
+                title={loading ? 'Loading...' : 'Load More Sessions'}
+                variant="outline"
+                disabled={loading}
+                onPress={() => void fetchHistory(page + 1, true)}
+              />
+            </View>
+          )}
         </>
       )}
     </ScrollView>

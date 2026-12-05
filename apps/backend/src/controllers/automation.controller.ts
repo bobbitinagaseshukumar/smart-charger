@@ -47,12 +47,28 @@ export const automationController = {
         desiredState: bundle.evaluation.desiredState,
         actualRelayState: bundle.device.relay_state,
         machineState: bundle.evaluation.machineState,
+        chargingLifecycleState: bundle.chargingLifecycleState,
         winningRule: bundle.evaluation.winningRule,
         reason: bundle.evaluation.reason,
         mode: bundle.rule.mode,
         startPercentage: bundle.rule.startPercent,
         stopPercentage: bundle.rule.stopPercent,
         activeScheduleId: bundle.evaluation.activeScheduleId,
+        activeCustomRuleId: bundle.activeCustomRuleId ?? null,
+        blockedReason: bundle.blockedReason ?? null,
+        nextScheduledRunAt: bundle.nextScheduledRunAt ?? null,
+        targetTelemetryBlocked: bundle.targetTelemetryBlocked ?? false,
+        manualOverride: bundle.configuration?.override_state
+          ? {
+              state: bundle.configuration.override_state,
+              policy: bundle.configuration.override_policy ?? 'UNTIL_CANCELLED',
+              startedAt:
+                bundle.configuration.override_started_at ??
+                bundle.configuration.updated_at,
+              expiresAt: bundle.configuration.override_expires_at ?? null,
+              reason: bundle.configuration.override_reason ?? null,
+            }
+          : null,
         safetyLocked: Boolean(bundle.configuration?.safety_locked),
         safetyLockReason: bundle.configuration?.safety_lock_reason ?? null,
         durationExpiresAt: bundle.configuration?.duration_expires_at ?? null,
@@ -94,8 +110,25 @@ export const automationController = {
   }),
 
   list: asyncHandler(async (req: Request, res: Response) => {
-    const rules = await automationService.listRules(req.auth!, req.params.deviceId);
+    const includeArchived = req.query.includeArchived === 'true';
+    const rules = await automationService.listRules(req.auth!, req.params.deviceId, {
+      includeArchived,
+    });
     sendSuccess(res, rules, 'Automation rules retrieved.');
+  }),
+
+  listExecutions: asyncHandler(async (req: Request, res: Response) => {
+    const ruleId = typeof req.query.ruleId === 'string' ? req.query.ruleId : undefined;
+    const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : 30;
+    const executions = await automationService.listRuleExecutions(
+      req.auth!,
+      req.params.deviceId,
+      {
+        ruleId,
+        limit: Number.isFinite(limit) ? limit : 30,
+      }
+    );
+    sendSuccess(res, executions, 'Automation rule execution history retrieved.');
   }),
 
   create: asyncHandler(async (req: Request, res: Response) => {
@@ -106,6 +139,11 @@ export const automationController = {
   update: asyncHandler(async (req: Request, res: Response) => {
     const rule = await automationService.updateRule(req.auth!, req.params.ruleId, req.body);
     sendSuccess(res, rule, 'Automation rule updated.');
+  }),
+
+  archive: asyncHandler(async (req: Request, res: Response) => {
+    const rule = await automationService.archiveRule(req.auth!, req.params.ruleId);
+    sendSuccess(res, rule, 'Automation rule archived cleanly while preserving history.');
   }),
 
   remove: asyncHandler(async (req: Request, res: Response) => {

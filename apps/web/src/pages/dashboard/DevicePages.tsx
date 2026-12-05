@@ -12,11 +12,17 @@ import {
   Trash2,
   Wifi,
 } from 'lucide-react';
-import type {
-  DeviceDetailBundle,
-  DeviceGroup,
-  DeviceRoom,
-  SmartSwitchDevice,
+import {
+  formatBatterySourceLabel,
+  formatChargingProtocolLabel,
+  formatTargetDeviceCategoryLabel,
+  TARGET_DEVICE_CATEGORY_OPTIONS,
+  type ChargingMode,
+  type DeviceDetailBundle,
+  type DeviceGroup,
+  type DeviceRoom,
+  type SmartSwitchDevice,
+  type TargetDeviceCategory,
 } from '@smart-switch/shared-types';
 import {
   AppButton,
@@ -386,6 +392,15 @@ export const DeviceDetailPage: React.FC = () => {
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ error?: boolean; text: string } | null>(null);
 
+  const [newCategory, setNewCategory] = useState<TargetDeviceCategory>('smartphone');
+  const [newTargetName, setNewTargetName] = useState('');
+  const [newManufacturer, setNewManufacturer] = useState('');
+  const [newModel, setNewModel] = useState('');
+  const [newPreferredMode, setNewPreferredMode] = useState<ChargingMode>('DURATION');
+  const [newDurationMin, setNewDurationMin] = useState(60);
+  const [savingTarget, setSavingTarget] = useState(false);
+  const [switchingTargetId, setSwitchingTargetId] = useState<string | null>(null);
+
   const loadDetail = async () => {
     if (!deviceId) return;
     setLoading(true);
@@ -484,7 +499,64 @@ export const DeviceDetailPage: React.FC = () => {
     );
   }
 
-  const { device, rule, health, faults = [], commands = [], activity = [], latestTelemetry } = bundle;
+  const {
+    device,
+    rule,
+    health,
+    faults = [],
+    commands = [],
+    activity = [],
+    targetProfiles = [],
+    activeTargetProfile = null,
+    latestTelemetry,
+  } = bundle;
+  const capability = device.chargingCapability;
+
+  const handleAddTargetProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deviceId || savingTarget) return;
+    setSavingTarget(true);
+    setFeedback(null);
+    const res = await webServices.device.createTargetProfile(deviceId, {
+      category: newCategory,
+      displayName: newTargetName.trim() || undefined,
+      manufacturer: newManufacturer.trim() || null,
+      model: newModel.trim() || null,
+      preferredMode: newPreferredMode,
+      durationMinutes: Math.min(720, Math.max(1, Number(newDurationMin) || 60)),
+      activateNow: false,
+    });
+    setSavingTarget(false);
+    if (res.ok) {
+      setNewTargetName('');
+      setNewManufacturer('');
+      setNewModel('');
+      setFeedback({
+        text: `Saved profile "${res.data.displayName}" (${formatTargetDeviceCategoryLabel(
+          res.data.category
+        )}). No charging command was triggered.`,
+      });
+      await loadDetail();
+    } else {
+      setFeedback({ error: true, text: res.error.message });
+    }
+  };
+
+  const handleActivateTarget = async (profileId: string) => {
+    if (!deviceId || switchingTargetId) return;
+    setSwitchingTargetId(profileId);
+    setFeedback(null);
+    const res = await webServices.device.activateTargetProfile(deviceId, profileId, {
+      stopActiveCharging: device.relayState === 'ON',
+    });
+    setSwitchingTargetId(null);
+    if (res.ok) {
+      setFeedback({ text: res.data.message });
+      await Promise.all([loadDetail(), refreshOverview()]);
+    } else {
+      setFeedback({ error: true, text: res.error.message });
+    }
+  };
 
   return (
     <div>
@@ -493,6 +565,48 @@ export const DeviceDetailPage: React.FC = () => {
         subtitle={`Public ID: ${device.publicDeviceId} • Model: ${device.model}`}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/safety`)}
+            >
+              Safety &amp; Recovery
+            </AppButton>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/usb-pd`)}
+            >
+              USB-C PD &amp; Limits
+            </AppButton>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/protocols`)}
+            >
+              Protocols &amp; Compatibility
+            </AppButton>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/optimization`)}
+            >
+              Charging Optimization
+            </AppButton>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/tariff-planner`)}
+            >
+              Tariff Planner
+            </AppButton>
+            <AppButton
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/app/devices/${device.id}/diagnostics`)}
+            >
+              Diagnostics &amp; Support
+            </AppButton>
             <AppButton
               variant="outline"
               size="sm"
@@ -540,20 +654,32 @@ export const DeviceDetailPage: React.FC = () => {
         <div className="card">
           <div className="card-header">
             <h2 className="card-title">Overview &amp; Connection</h2>
-            <DeviceStatusBadge relayState={device.relayState} isOnline={device.isOnline} />
+            <DeviceStatusBadge
+              relayState={device.relayState}
+              isOnline={device.isOnline}
+              connectionState={device.connectionState}
+            />
           </div>
           <div style={{ display: 'grid', gap: 8, fontSize: 13.5 }}>
+            <div>Connection State: <strong>{device.connectionState ?? (device.isOnline ? 'ONLINE' : 'OFFLINE')}</strong></div>
             <div>Transport: <ConnectionIndicator transport={device.transport} /></div>
             <div>Bluetooth State: <strong>{device.bluetoothState ?? 'disconnected'}</strong></div>
             <div>Wi-Fi State: <strong>{device.wifiState ?? (device.isOnline ? 'connected' : 'disconnected')}</strong></div>
             <div>Cloud State: <strong>{device.cloudState ?? (device.isOnline ? 'connected' : 'disconnected')}</strong></div>
-            <div>Current Room: <strong>{device.roomName ?? 'Unassigned'}</strong></div>
-            <div>Firmware Version: <strong>{device.firmwareVersion ?? 'Not reported by hardware'}</strong></div>
-            <div>Registered: {new Date(device.pairedAt).toLocaleString()}</div>
-            <div>Last Communication: {device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : 'Unavailable'}</div>
+            <div>Firmware Version: <strong>{device.firmwareVersion ?? 'Not reported by hardware'}</strong> ({device.firmwareHealthState ?? 'UNKNOWN'})</div>
+            <div>Last Heartbeat: {device.lastHeartbeatAt || device.lastSeenAt ? new Date(device.lastHeartbeatAt ?? device.lastSeenAt!).toLocaleString() : 'Unavailable'}</div>
+            <div>Last Telemetry: {device.lastTelemetryAt ? new Date(device.lastTelemetryAt).toLocaleString() : 'Unavailable'}</div>
+            <div>Last Command ACK: {device.lastCommandAckAt ? new Date(device.lastCommandAckAt).toLocaleString() : 'Unavailable'}</div>
             <div>Last Cloud Sync: {device.lastSynchronizedAt ? new Date(device.lastSynchronizedAt).toLocaleString() : 'Unavailable'}</div>
-            {device.lastErrorMessage && (
-              <div style={{ color: 'var(--danger)' }}>Last Connection Error: {device.lastErrorMessage}</div>
+            {(device.lastDisconnectReason || device.lastErrorMessage) && (
+              <div style={{ color: 'var(--danger)' }}>
+                Disconnect / Error Notice: {device.lastDisconnectReason ?? device.lastErrorMessage}
+              </div>
+            )}
+            {!device.isOnline && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                Reconnect Guidance: Verify 2.4 GHz Wi-Fi power on hardware, or use Mobile App BLE provisioning to update credentials.
+              </div>
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
@@ -569,28 +695,25 @@ export const DeviceDetailPage: React.FC = () => {
         <AutomationCard rule={rule} onEdit={() => navigate('/app/automation')} />
       </div>
 
-      {/* Distinct Phone Battery vs Hardware Electrical Telemetry */}
+      {/* Distinct Target Device Battery vs Hardware Electrical Telemetry */}
       <div className="grid-2" style={{ marginBottom: 20 }}>
         <div className="card">
           <div className="card-header">
-            <h2 className="card-title">Phone-Reported Battery Telemetry</h2>
+            <h2 className="card-title">Target Device Battery Telemetry</h2>
             {latestTelemetry?.isStale && <span className="badge badge-warning">Stale</span>}
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 0 }}>
-            Source: Paired smartphone OS battery service (kept separate from hardware electrical sensors).
+            Source: {formatBatterySourceLabel(latestTelemetry?.source ?? device.latestBatterySource)} (kept separate from hardware electrical sensors).
           </p>
           <div style={{ display: 'grid', gap: 8, fontSize: 14 }}>
             <div>
-              Latest Phone Battery %:{' '}
-              <strong>
-                {latestTelemetry?.batteryPercentage !== null && latestTelemetry?.batteryPercentage !== undefined
-                  ? `${latestTelemetry.batteryPercentage}%`
-                  : 'Unavailable'}
-              </strong>
+              {latestTelemetry?.batteryPercentage !== null && latestTelemetry?.batteryPercentage !== undefined
+                ? <>Device battery: <strong>{latestTelemetry.batteryPercentage}%</strong></>
+                : <strong>Device battery unavailable</strong>}
             </div>
             <div>Reported State: <strong>{latestTelemetry?.chargingState ?? 'unknown'}</strong></div>
             <div>
-              Telemetry Timestamp:{' '}
+              Last updated:{' '}
               {latestTelemetry?.reportedAt ? new Date(latestTelemetry.reportedAt).toLocaleString() : 'Unavailable'}
             </div>
             {rule && (
@@ -654,6 +777,198 @@ export const DeviceDetailPage: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* USB Charging Capabilities & Connected Target Device Profiles (One Active At A Time) */}
+      <div className="grid-2" style={{ marginBottom: 20 }}>
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Connected Target Devices (1 Active)</h2>
+            <span className="badge badge-neutral">
+              {activeTargetProfile
+                ? `Active: ${activeTargetProfile.displayName}`
+                : 'No Active Target'}
+            </span>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 0 }}>
+            One charging output supports one connected target device at a time. Target device profiles remain independent from the Smart Switch hardware controller.
+          </p>
+
+          <div style={{ padding: 10, borderRadius: 8, background: 'var(--surface)', border: '1px solid var(--border)', marginBottom: 12, fontSize: 12.5 }}>
+            <div>
+              Connector &amp; Protocol:{' '}
+              <strong>
+                {capability?.connectorType ?? 'UNKNOWN'} •{' '}
+                {formatChargingProtocolLabel(capability?.detectedProtocol)}
+              </strong>
+            </div>
+            <div>
+              Negotiated Output:{' '}
+              <strong>
+                {capability?.negotiatedVoltageV !== null && capability?.negotiatedVoltageV !== undefined
+                  ? `${capability.negotiatedVoltageV}V`
+                  : 'Unknown'}{' '}
+                /{' '}
+                {capability?.negotiatedCurrentA !== null && capability?.negotiatedCurrentA !== undefined
+                  ? `${capability.negotiatedCurrentA}A`
+                  : 'Unknown'}{' '}
+                /{' '}
+                {capability?.negotiatedPowerW !== null && capability?.negotiatedPowerW !== undefined
+                  ? `${capability.negotiatedPowerW}W`
+                  : 'Unknown'}
+              </strong>
+            </div>
+            <div>
+              Max Verified Capability:{' '}
+              <strong>
+                {capability?.maxVerifiedPowerW !== null && capability?.maxVerifiedPowerW !== undefined
+                  ? `${capability.maxVerifiedPowerW} W`
+                  : 'Unknown (never assumed 240W)'}
+              </strong>
+            </div>
+          </div>
+
+          {targetProfiles.length === 0 ? (
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              No target devices registered on this charger yet. Add a Smartphone, Laptop, Tablet, Earbuds, Smartwatch, or Other USB device.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              {targetProfiles.map((tp) => (
+                <div
+                  key={tp.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    border: `1.5px solid ${tp.isActive ? 'var(--accent)' : 'var(--border)'}`,
+                    background: tp.isActive ? 'var(--accent-soft)' : 'var(--surface)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div>
+                      <strong>{tp.displayName}</strong>{' '}
+                      <span className="badge badge-neutral">
+                        {formatTargetDeviceCategoryLabel(tp.category)}
+                      </span>
+                    </div>
+                    <span className={`badge ${tp.isActive ? 'badge-success' : 'badge-neutral'}`}>
+                      {tp.isActive ? 'Active Target' : 'Standby'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                    Model: {tp.manufacturer || tp.model ? `${tp.manufacturer ?? ''} ${tp.model ?? ''}`.trim() : 'Unidentified / Unknown'} •{' '}
+                    Preferred Mode: <strong>{tp.preferredMode}</strong> ({tp.durationMinutes}m)
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Battery Telemetry:{' '}
+                    {tp.batteryTelemetryAvailable
+                      ? `Available (${formatBatterySourceLabel(tp.batteryTelemetrySource)}) • Thresholds ${tp.startPercent}%–${tp.stopPercent}%`
+                      : 'Unavailable (battery thresholds disabled; Timer & Manual active)'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                    {!tp.isActive && (
+                      <AppButton
+                        size="sm"
+                        variant="outline"
+                        loading={switchingTargetId === tp.id}
+                        onClick={() => void handleActivateTarget(tp.id)}
+                      >
+                        {device.relayState === 'ON' ? 'Stop Charging & Switch Here' : 'Set Active Target'}
+                      </AppButton>
+                    )}
+                    <AppButton
+                      size="sm"
+                      variant="outline"
+                      disabled={tp.isActive && device.relayState === 'ON'}
+                      onClick={async () => {
+                        if (!deviceId) return;
+                        const aRes = await webServices.device.archiveTargetProfile(deviceId, tp.id);
+                        if (aRes.ok) {
+                          setFeedback({ text: `Archived ${tp.displayName}; historical sessions preserved.` });
+                          await loadDetail();
+                        } else {
+                          setFeedback({ error: true, text: aRes.error.message });
+                        }
+                      }}
+                    >
+                      Archive
+                    </AppButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <form className="card" onSubmit={handleAddTargetProfile}>
+          <h2 className="card-title" style={{ marginBottom: 8 }}>Onboard / Add Target Device Profile</h2>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 0 }}>
+            Unknown manufacturers/models are allowed safely. Selecting a category never turns on power automatically.
+          </p>
+          <div className="field">
+            <label htmlFor="target-category" className="field-label">Device Category</label>
+            <select
+              id="target-category"
+              className="select"
+              value={newCategory}
+              onChange={(e) => setNewCategory(e.target.value as TargetDeviceCategory)}
+            >
+              {TARGET_DEVICE_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <AppInput
+            label="Target Display Name (Optional)"
+            value={newTargetName}
+            onChange={(e) => setNewTargetName(e.target.value)}
+            placeholder="e.g., Work Laptop or Unknown USB Device"
+          />
+          <div className="grid-2" style={{ gap: 10 }}>
+            <AppInput
+              label="Manufacturer (Optional)"
+              value={newManufacturer}
+              onChange={(e) => setNewManufacturer(e.target.value)}
+              placeholder="Leave blank if unknown"
+            />
+            <AppInput
+              label="Model (Optional)"
+              value={newModel}
+              onChange={(e) => setNewModel(e.target.value)}
+              placeholder="Leave blank if unknown"
+            />
+          </div>
+          <div className="grid-2" style={{ gap: 10 }}>
+            <div className="field">
+              <label htmlFor="target-mode" className="field-label">Preferred Charging Mode</label>
+              <select
+                id="target-mode"
+                className="select"
+                value={newPreferredMode}
+                onChange={(e) => setNewPreferredMode(e.target.value as ChargingMode)}
+              >
+                <option value="DURATION">Timed Duration (Works for any USB load)</option>
+                <option value="MANUAL_OFF">Manual OFF (Safe standby)</option>
+                <option value="MANUAL_ON">Manual ON</option>
+                <option value="SCHEDULE">Scheduled</option>
+              </select>
+            </div>
+            <AppInput
+              label="Default Timer (Minutes)"
+              type="number"
+              value={String(newDurationMin)}
+              onChange={(e) => setNewDurationMin(Number(e.target.value))}
+            />
+          </div>
+          <p style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+            Battery % threshold automation (`AUTO_SOC`) stays disabled until verified battery telemetry is connected for this specific device.
+          </p>
+          <AppButton type="submit" loading={savingTarget}>
+            Save Target Profile
+          </AppButton>
+        </form>
       </div>
 
       {/* Rename, Room Assignment & Safe Network Display */}
@@ -750,6 +1065,41 @@ export const DeviceDetailPage: React.FC = () => {
             >
               <Send size={13} /> Transfer Ownership
             </AppButton>
+
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <AppButton
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  if (!deviceId) return;
+                  const rotRes = await webServices.device.rotateCredentials(deviceId);
+                  if (rotRes.ok) {
+                    setFeedback({ text: `Device credentials rotated (v${rotRes.data.credentialVersion ?? ''}). Controller must re-authenticate.` });
+                    await loadDetail();
+                  } else {
+                    setFeedback({ error: true, text: rotRes.error.message });
+                  }
+                }}
+              >
+                Rotate Device Credentials
+              </AppButton>
+              <AppButton
+                variant="danger"
+                size="sm"
+                onClick={async () => {
+                  if (!deviceId) return;
+                  const revRes = await webServices.device.revokeDeviceAccess(deviceId);
+                  if (revRes.ok) {
+                    await refreshOverview();
+                    navigate('/app/devices');
+                  } else {
+                    setFeedback({ error: true, text: revRes.error.message });
+                  }
+                }}
+              >
+                Revoke Access &amp; Credentials
+              </AppButton>
+            </div>
           </div>
         </div>
       </div>

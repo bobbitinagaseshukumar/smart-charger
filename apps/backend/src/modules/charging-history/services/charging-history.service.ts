@@ -5,7 +5,8 @@ import { estimateEnergyFromTelemetry } from '../../analytics/services/energy-est
 
 function mapSessionRow(
   row: Record<string, unknown>,
-  devMap: Map<string, { name: string; publicId: string }>
+  devMap: Map<string, { name: string; publicId: string }>,
+  faultCountMap?: Map<string, number>
 ) {
   const devId = String(row.device_id);
   const dev = devMap.get(devId);
@@ -14,11 +15,18 @@ function mapSessionRow(
     statusRaw === 'completed' ||
     statusRaw === 'interrupted' ||
     statusRaw === 'failed' ||
+    statusRaw === 'incomplete' ||
     statusRaw === 'active'
       ? statusRaw
       : statusRaw === 'aborted'
         ? 'failed'
         : 'unknown';
+
+  const toNum = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
 
   return {
     ...row,
@@ -26,6 +34,9 @@ function mapSessionRow(
     deviceId: devId,
     deviceName: dev?.name ?? 'SMART SWITCH',
     publicDeviceId: dev?.publicId ?? null,
+    targetProfileId: (row.target_profile_id as string | null) ?? null,
+    targetCategory: (row.target_category_snapshot as string | null) ?? null,
+    targetDisplayName: (row.target_display_name_snapshot as string | null) ?? null,
     startedAt: String(row.started_at),
     stoppedAt: (row.stopped_at as string | null) ?? null,
     durationSeconds:
@@ -38,6 +49,29 @@ function mapSessionRow(
       typeof row.ending_battery_percentage === 'number'
         ? row.ending_battery_percentage
         : null,
+    startThresholdPercent: toNum(row.start_threshold_percent),
+    stopThresholdPercent: toNum(row.stop_threshold_percent),
+    requestedPowerW: toNum(row.requested_power_w),
+    negotiatedProtocol: (row.negotiated_protocol as string | null) ?? null,
+    negotiatedVoltageV: toNum(row.negotiated_voltage_v),
+    negotiatedCurrentA: toNum(row.negotiated_current_a),
+    negotiatedPowerW: toNum(row.negotiated_power_w),
+    maxAllowedPowerW: toNum(row.max_allowed_power_w),
+    eprStateSnapshot: (row.epr_state_snapshot as string | null) ?? null,
+    ppsStateSnapshot: (row.pps_state_snapshot as string | null) ?? null,
+    capabilityVerificationSource: (row.capability_verification_source as string | null) ?? null,
+    powerLimitExplanation: (row.power_limit_explanation as string | null) ?? null,
+    peakPowerW: toNum(row.peak_power_w),
+    averagePowerW: toNum(row.average_power_w),
+    peakChargerTempC: toNum(row.peak_temperature_c),
+    peakConnectorTempC: toNum(row.peak_connector_temperature_c),
+    energyMethod: (row.energy_method as string | null) ?? null,
+    incompleteTelemetry: Boolean(row.incomplete_telemetry),
+    telemetrySampleCount:
+      typeof row.telemetry_sample_count === 'number' ? row.telemetry_sample_count : 0,
+    startCommandId: (row.start_command_id as string | null) ?? null,
+    stopCommandId: (row.stop_command_id as string | null) ?? null,
+    faultCount: faultCountMap?.get(String(row.id)) ?? 0,
     triggerMode: String(row.trigger_mode ?? 'automatic'),
     automationMode: (row.automation_mode as string | null) ?? null,
     startReason: (row.start_trigger as string | null) ?? null,
@@ -59,8 +93,8 @@ function mapSessionRow(
 }
 
 /**
- * Queries authorized charging sessions with device/date/mode/status/reason filtering,
- * pagination, sorting, electrical telemetry integration, and session-level fault/automation correlation.
+ * Queries authorized charging sessions with device/target/category/date/mode/status/search filtering,
+ * whitelisted sorting, pagination, electrical telemetry isolation, and fault/command audit timelines.
  */
 export const chargingHistoryService = {
   async listDeviceSessions(
@@ -69,7 +103,15 @@ export const chargingHistoryService = {
     query: Record<string, unknown>
   ) {
     const { page, limit, from, to } = parsePagination(query);
-    const sortOrder = query.sort === 'asc';
+    const sortAsc = query.sort === 'asc';
+    const sortColumn =
+      query.sortBy === 'duration'
+        ? 'duration_seconds'
+        : query.sortBy === 'energy'
+        ? 'estimated_energy_wh'
+        : query.sortBy === 'peak_power'
+        ? 'peak_power_w'
+        : 'started_at';
 
     let q = auth.supabase
       .from('charging_sessions')
@@ -77,13 +119,19 @@ export const chargingHistoryService = {
       .eq('owner_id', auth.userId);
 
     if (deviceId) q = q.eq('device_id', deviceId);
+    if (typeof query.targetProfileId === 'string' && query.targetProfileId) {
+      q = q.eq('target_profile_id', query.targetProfileId);
+    }
+    if (typeof query.category === 'string' && query.category) {
+      q = q.eq('target_category_snapshot', query.category.toLowerCase());
+    }
     if (typeof query.from === 'string' && query.from) q = q.gte('started_at', query.from);
     if (typeof query.to === 'string' && query.to) q = q.lte('started_at', query.to);
     if (typeof query.mode === 'string' && query.mode) q = q.eq('trigger_mode', query.mode);
     if (typeof query.status === 'string' && query.status) q = q.eq('session_status', query.status);
     if (typeof query.stopReason === 'string' && query.stopReason) q = q.eq('stop_reason', query.stopReason);
 
-    q = q.order('started_at', { ascending: sortOrder }).range(from, to);
+    q = q.order(sortColumn, { ascending: sortAsc }).range(from, to);
 
     const { data, count, error } = await q;
 
@@ -108,8 +156,21 @@ export const chargingHistoryService = {
       // Minimal unit test mocks without devices lookup degrade cleanly
     }
 
+    let mapped = (data ?? []).map((row) => mapSessionRow(row as Record<string, unknown>, devMap));
+    if (typeof query.search === 'string' && query.search.trim()) {
+      const term = query.search.trim().toLowerCase();
+      mapped = mapped.filter(
+        (s) =>
+          s.id.toLowerCase().includes(term) ||
+          s.deviceName.toLowerCase().includes(term) ||
+          (s.targetDisplayName ?? '').toLowerCase().includes(term) ||
+          (s.targetCategory ?? '').toLowerCase().includes(term) ||
+          (s.stopReason ?? '').toLowerCase().includes(term)
+      );
+    }
+
     return {
-      items: (data ?? []).map((row) => mapSessionRow(row as Record<string, unknown>, devMap)),
+      items: mapped,
       page,
       limit,
       total: count ?? null,
@@ -168,7 +229,7 @@ export const chargingHistoryService = {
     try {
       let telQ = auth.supabase
         .from('device_telemetry')
-        .select('voltage, current, temperature, reported_at, source')
+        .select('*')
         .eq('device_id', deviceId)
         .gte('reported_at', session.started_at)
         .order('reported_at', { ascending: true })
@@ -229,7 +290,18 @@ export const chargingHistoryService = {
       // Optional enrichment degrades cleanly under minimal test mocks
     }
 
-    const hwSamples = telemetryRows.filter((r) => r.voltage !== null || r.current !== null);
+    // Isolate telemetry strictly to matching session/target profile; reject stale samples from other targets
+    const sessionTargetId = (session as Record<string, unknown>).target_profile_id as string | null | undefined;
+    const hwSamples = telemetryRows.filter((r) => {
+      if (r.voltage === null && r.current === null) return false;
+      if (r.measurement_valid === false) return false;
+      if (r.charging_session_id && String(r.charging_session_id) !== sessionId) return false;
+      if (sessionTargetId && r.target_profile_id && String(r.target_profile_id) !== sessionTargetId) {
+        return false;
+      }
+      return true;
+    });
+
     const energy = estimateEnergyFromTelemetry(
       hwSamples.map((r) => ({
         voltageV: r.voltage !== null && r.voltage !== undefined ? Number(r.voltage) : null,
@@ -250,6 +322,13 @@ export const chargingHistoryService = {
     const temps = hwSamples
       .map((s) => (s.temperature !== null && s.temperature !== undefined ? Number(s.temperature) : null))
       .filter((v): v is number => v !== null && Number.isFinite(v));
+    const connTemps = hwSamples
+      .map((s) =>
+        s.connector_temperature_c !== null && s.connector_temperature_c !== undefined
+          ? Number(s.connector_temperature_c)
+          : null
+      )
+      .filter((v): v is number => v !== null && Number.isFinite(v));
     const powers = hwSamples
       .map((s) =>
         s.voltage !== null && s.current !== null ? Number((Number(s.voltage) * Number(s.current)).toFixed(3)) : null
@@ -260,6 +339,13 @@ export const chargingHistoryService = {
     const stopCmd = [...commandRows].reverse().find((c) => c.command_type === 'POWER_OFF') ?? null;
 
     const mappedSession = mapSessionRow(session as Record<string, unknown>, devMap);
+    const resolvedEnergyMethod =
+      mappedSession.energyMethod === 'hardware_counter' ||
+      mappedSession.energyMethod === 'calculated_trapezoidal'
+        ? mappedSession.energyMethod
+        : mappedSession.measuredEnergyWh !== null || energy.estimatedEnergyWh !== null
+        ? 'calculated_trapezoidal'
+        : 'unavailable';
 
     return {
       session: mappedSession,
@@ -273,12 +359,22 @@ export const chargingHistoryService = {
       electrical: {
         avgVoltageV: avgOf(voltages),
         avgCurrentA: avgOf(currents),
-        avgPowerW: energy.averagePowerW ?? avgOf(powers),
-        peakPowerW: powers.length > 0 ? Math.max(...powers) : null,
+        avgPowerW: mappedSession.averagePowerW ?? energy.averagePowerW ?? avgOf(powers),
+        peakPowerW: mappedSession.peakPowerW ?? (powers.length > 0 ? Math.max(...powers) : null),
         avgTemperatureC: avgOf(temps),
+        avgConnectorTempC: avgOf(connTemps),
+        peakTemperatureC:
+          mappedSession.peakChargerTempC ?? (temps.length > 0 ? Math.max(...temps) : null),
+        peakConnectorTempC:
+          mappedSession.peakConnectorTempC ?? (connTemps.length > 0 ? Math.max(...connTemps) : null),
         measuredEnergyWh: mappedSession.measuredEnergyWh ?? energy.estimatedEnergyWh,
-        isEstimated: energy.isEstimated,
-        sampleCount: energy.measuredSamplesCount,
+        energyMethod: resolvedEnergyMethod,
+        isEstimated: resolvedEnergyMethod !== 'hardware_counter',
+        incompleteTelemetry:
+          mappedSession.incompleteTelemetry ||
+          hwSamples.length === 0 ||
+          energy.skippedGapCount > 0,
+        sampleCount: energy.measuredSamplesCount || hwSamples.length,
         skippedGapCount: energy.skippedGapCount,
         methodologyNote: energy.methodologyNote,
         samples: hwSamples.slice(-60).map((s) => ({
@@ -290,15 +386,21 @@ export const chargingHistoryService = {
               ? Number((Number(s.voltage) * Number(s.current)).toFixed(3))
               : null,
           temperatureC: s.temperature !== null && s.temperature !== undefined ? Number(s.temperature) : null,
+          connectorTempC:
+            s.connector_temperature_c !== null && s.connector_temperature_c !== undefined
+              ? Number(s.connector_temperature_c)
+              : null,
         })),
       },
       automation: {
         triggeringRule:
           mappedSession.startReason ?? (configRow?.last_winning_rule as string | null) ?? null,
         startThresholdPercent:
-          typeof configRow?.start_percentage === 'number' ? configRow.start_percentage : null,
+          mappedSession.startThresholdPercent ??
+          (typeof configRow?.start_percentage === 'number' ? configRow.start_percentage : null),
         stopThresholdPercent:
-          typeof configRow?.stop_percentage === 'number' ? configRow.stop_percentage : null,
+          mappedSession.stopThresholdPercent ??
+          (typeof configRow?.stop_percentage === 'number' ? configRow.stop_percentage : null),
         startCommand: startCmd
           ? {
               id: String(startCmd.id),

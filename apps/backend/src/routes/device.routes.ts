@@ -9,13 +9,17 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { pairingService } from '../services/pairing.service.js';
 import { deviceService } from '../services/device.service.js';
 import {
+  activateTargetProfileSchema,
   commandIdParamSchema,
+  createTargetProfileSchema,
   deviceIdParamSchema,
   pairingClaimIntentSchema,
   pairingConfirmSchema,
+  profileIdParamSchema,
   registerDeviceSchema,
   transferOwnershipSchema,
   updateDeviceSchema,
+  updateTargetProfileSchema,
 } from '../schemas/device.schema.js';
 
 const router = Router();
@@ -39,6 +43,7 @@ router.post(
       claim_code: claimCode,
       pairing_method: 'qr',
       ttl_seconds: 600,
+      provisioning_reference: parsedQr?.pairingReference,
     });
     sendSuccess(
       res,
@@ -70,7 +75,7 @@ router.post(
 );
 
 router.get('/', authenticateUser, deviceController.list);
-router.post('/', authenticateUser, validateBody(registerDeviceSchema), deviceController.register);
+router.post('/', authenticateUser, pairingRateLimiter, validateBody(registerDeviceSchema), deviceController.register);
 router.get(
   '/:deviceId',
   authenticateUser,
@@ -145,6 +150,7 @@ router.get(
 router.post(
   '/:deviceId/transfer-ownership',
   authenticateUser,
+  pairingRateLimiter,
   validateParams(deviceIdParamSchema),
   requireDeviceOwnership,
   validateBody(transferOwnershipSchema),
@@ -153,6 +159,7 @@ router.post(
 router.post(
   '/:deviceId/revoke',
   authenticateUser,
+  pairingRateLimiter,
   validateParams(deviceIdParamSchema),
   requireDeviceOwnership,
   deviceController.revokeAccess
@@ -160,6 +167,7 @@ router.post(
 router.post(
   '/:deviceId/rotate-credentials',
   authenticateUser,
+  pairingRateLimiter,
   validateParams(deviceIdParamSchema),
   requireDeviceOwnership,
   deviceController.rotateCredentials
@@ -170,6 +178,45 @@ router.post(
   validateParams(deviceIdParamSchema),
   requireDeviceOwnership,
   deviceController.reconcileCloud
+);
+
+router.get(
+  '/:deviceId/profiles',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.listTargetProfiles
+);
+router.post(
+  '/:deviceId/profiles',
+  authenticateUser,
+  validateParams(deviceIdParamSchema),
+  requireDeviceOwnership,
+  validateBody(createTargetProfileSchema),
+  deviceController.createTargetProfile
+);
+router.patch(
+  '/:deviceId/profiles/:profileId',
+  authenticateUser,
+  validateParams(profileIdParamSchema),
+  requireDeviceOwnership,
+  validateBody(updateTargetProfileSchema),
+  deviceController.updateTargetProfile
+);
+router.post(
+  '/:deviceId/profiles/:profileId/activate',
+  authenticateUser,
+  validateParams(profileIdParamSchema),
+  requireDeviceOwnership,
+  validateBody(activateTargetProfileSchema),
+  deviceController.activateTargetProfile
+);
+router.delete(
+  '/:deviceId/profiles/:profileId',
+  authenticateUser,
+  validateParams(profileIdParamSchema),
+  requireDeviceOwnership,
+  deviceController.archiveTargetProfile
 );
 
 export default router;

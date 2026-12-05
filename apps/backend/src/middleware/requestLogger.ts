@@ -2,11 +2,15 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { pinoHttp } from 'pino-http';
 import { logger } from '../config/logger.js';
+import { operationalMetrics } from '../utils/operationalMetrics.js';
 
 export function attachRequestId(req: Request, res: Response, next: NextFunction): void {
   const id = (req.headers['x-request-id'] as string | undefined) || crypto.randomUUID();
   req.requestId = id;
   res.setHeader('X-Request-Id', id);
+  res.once('finish', () => {
+    operationalMetrics.recordHttpResponse(res.statusCode);
+  });
   next();
 }
 

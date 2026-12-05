@@ -50,10 +50,20 @@ export const pushChannel = {
       headers.Authorization = `Bearer ${env.EXPO_ACCESS_TOKEN}`;
     }
 
-    const messages = tokens.map((row) => ({
+    const channelId = input.severity === 'critical' ? 'safety-critical' : 'charging-alerts';
+    const seenTokens = new Set<string>();
+    const uniqueTokens = tokens.filter((row) => {
+      if (seenTokens.has(row.token)) return false;
+      seenTokens.add(row.token);
+      return true;
+    });
+
+    const messages = uniqueTokens.map((row) => ({
       to: row.token,
       title: input.title,
       body: input.message,
+      sound: 'default',
+      channelId,
       priority: input.severity === 'critical' ? 'high' : 'default',
       data: {
         notificationId: input.notificationId,

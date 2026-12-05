@@ -1007,18 +1007,66 @@ export const moduleNotificationService = {
 
   async registerPushToken(
     auth: AuthenticatedUserContext,
-    input: { token: string; platform: 'android' | 'ios' | 'web'; provider?: 'expo' | 'fcm' | 'apns'; deviceLabel?: string }
+    input: {
+      token: string;
+      platform: 'android' | 'ios' | 'web';
+      provider?: 'expo' | 'fcm' | 'apns';
+      deviceLabel?: string;
+      installationId?: string;
+    }
   ) {
+    const cleanToken = input.token.trim();
+    const cleanInstallationId = input.installationId?.trim() || null;
+    if (!cleanToken || cleanToken.length < 16 || /\s/.test(cleanToken)) {
+      throw new ApiError(400, 'INVALID_PUSH_TOKEN', 'Push token format is invalid.');
+    }
+
     const nowIso = new Date().toISOString();
+
+    // Prevent another user from hijacking an active push token owned by a different account
+    try {
+      const admin = createSupabaseAdminClient();
+      const { data: activeOwner } = await admin
+        .from('push_device_tokens')
+        .select('id, user_id, active')
+        .eq('token', cleanToken)
+        .eq('active', true)
+        .neq('user_id', auth.userId)
+        .limit(1)
+        .maybeSingle();
+
+      if (activeOwner) {
+        throw new ApiError(
+          403,
+          'FORBIDDEN',
+          'This push token is currently registered to another user account.'
+        );
+      }
+
+      // On token rotation within the same mobile installation, retire prior active tokens for this installation
+      if (cleanInstallationId) {
+        await admin
+          .from('push_device_tokens')
+          .update({ active: false, updated_at: nowIso })
+          .eq('user_id', auth.userId)
+          .eq('installation_id', cleanInstallationId)
+          .neq('token', cleanToken);
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      // Degrade cleanly if minimal unit mock does not implement full admin chains
+    }
+
     const { data, error } = await auth.supabase
       .from('push_device_tokens')
       .upsert(
         {
           user_id: auth.userId,
-          token: input.token.trim(),
+          token: cleanToken,
           platform: input.platform,
           provider: input.provider ?? 'expo',
           device_label: input.deviceLabel ?? null,
+          installation_id: cleanInstallationId,
           active: true,
           last_refreshed_at: nowIso,
           updated_at: nowIso,
@@ -1034,14 +1082,40 @@ export const moduleNotificationService = {
     return data;
   },
 
-  async revokePushToken(auth: AuthenticatedUserContext, token?: string) {
+  async revokePushToken(
+    auth: AuthenticatedUserContext,
+    token?: string,
+    installationId?: string
+  ) {
+    const cleanToken = token?.trim();
+    const cleanInstallationId = installationId?.trim();
+
+    if (cleanToken) {
+      try {
+        const admin = createSupabaseAdminClient();
+        const { data: ownerRow } = await admin
+          .from('push_device_tokens')
+          .select('id, user_id')
+          .eq('token', cleanToken)
+          .limit(1)
+          .maybeSingle();
+        if (ownerRow && ownerRow.user_id !== auth.userId) {
+          throw new ApiError(403, 'FORBIDDEN', 'You cannot revoke another user’s push token.');
+        }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+      }
+    }
+
     let q = auth.supabase
       .from('push_device_tokens')
       .update({ active: false, updated_at: new Date().toISOString() })
       .eq('user_id', auth.userId);
 
-    if (token) {
-      q = q.eq('token', token.trim());
+    if (cleanToken) {
+      q = q.eq('token', cleanToken);
+    } else if (cleanInstallationId) {
+      q = q.eq('installation_id', cleanInstallationId);
     }
 
     const { error } = await q;

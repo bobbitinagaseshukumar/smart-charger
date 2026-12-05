@@ -287,6 +287,26 @@ export const AutomationPage: React.FC = () => {
                       Safety Lock Active: {statusSummary.safetyLockReason ?? 'Charging disabled by protection guard'}
                     </div>
                   )}
+                  {statusSummary.targetTelemetryBlocked && (
+                    <div style={{ color: 'var(--warning)', fontWeight: 600 }}>
+                      Target Battery Telemetry Unavailable/Stale: battery threshold auto-start is safely paused.
+                    </div>
+                  )}
+                  {statusSummary.blockedReason && !statusSummary.safetyLocked && (
+                    <div style={{ color: 'var(--warning)' }}>
+                      Rule Notice: {statusSummary.blockedReason}
+                    </div>
+                  )}
+                  {statusSummary.manualOverride && (
+                    <div style={{ color: 'var(--info)', fontWeight: 600 }}>
+                      Manual Override Active: Force {statusSummary.manualOverride.state} ({statusSummary.manualOverride.policy})
+                    </div>
+                  )}
+                  {statusSummary.nextScheduledRunAt && (
+                    <div style={{ color: 'var(--text-secondary)' }}>
+                      Next Scheduled Run: {new Date(statusSummary.nextScheduledRunAt).toLocaleString()}
+                    </div>
+                  )}
                   <div style={{ color: 'var(--text-secondary)' }}>
                     Winning Rule: <strong>{statusSummary.winningRule}</strong> — {statusSummary.reason}
                   </div>

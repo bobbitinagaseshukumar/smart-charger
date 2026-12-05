@@ -46,6 +46,8 @@ export const NotificationDetailScreen: React.FC<
       navigation.navigate('ChargingControl', device ? { deviceId: device.id } : undefined);
     } else if (device) {
       navigation.navigate('DeviceDetails', { deviceId: device.id });
+    } else {
+      navigation.navigate('Notifications');
     }
   };
 
@@ -95,7 +97,7 @@ export const NotificationDetailScreen: React.FC<
         </View>
       </AppCard>
 
-      {device && (
+      {device ? (
         <AppCard>
           <Text style={{ fontSize: 14, fontWeight: '700', color: palette.textPrimary }}>
             Device Context: {device.name}
@@ -105,14 +107,19 @@ export const NotificationDetailScreen: React.FC<
             {device.isOnline ? 'Online' : 'Offline'}
           </Text>
           <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 4 }}>
-            Phone Battery:{' '}
             {latestTelemetry?.batteryPercentage !== null &&
             latestTelemetry?.batteryPercentage !== undefined
-              ? `${latestTelemetry.batteryPercentage}% (${latestTelemetry.isStale ? 'Stale' : 'Fresh'})`
-              : 'Unavailable'}
+              ? `Device battery: ${latestTelemetry.batteryPercentage}% (${latestTelemetry.isStale ? 'Stale' : 'Fresh'})`
+              : 'Device battery unavailable'}
           </Text>
         </AppCard>
-      )}
+      ) : notification.deviceId ? (
+        <AppCard>
+          <Text style={{ fontSize: 13, color: palette.textMuted }}>
+            Associated charger device is no longer paired or was removed from this account.
+          </Text>
+        </AppCard>
+      ) : null}
 
       <AppCard>
         <Text style={{ fontSize: 14, fontWeight: '700', color: palette.textPrimary }}>

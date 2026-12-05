@@ -22,9 +22,39 @@ services:
         sync: false
       - key: PG_SSL_REJECT_UNAUTHORIZED
         value: "false"
+      - key: PG_CA_CERT_PEM
+        sync: false
       - key: CORS_ALLOWED_ORIGINS
         sync: false
+      - key: APP_WEB_URL
+        sync: false
+      - key: SUPPORT_EMAIL
+        sync: false
       - key: DEVICE_COMMAND_HMAC_SECRET
+        sync: false
+      - key: FIRMWARE_SIGNING_PRIVATE_KEY_PEM
+        sync: false
+      - key: FIRMWARE_SIGNING_PUBLIC_KEY_PEM
+        sync: false
+      - key: FIRMWARE_SIGNING_KEY_ID
+        value: smartswitch-ed25519-v1
+      - key: LOGIN_OTP_REQUIRED
+        value: "true"
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: SMART SWITCH
+      - key: BREVO_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_USER_EMAILS
+        sync: false
+      - key: EXPO_PUSH_ENABLED
+        value: "false"
+      - key: EXPO_ACCESS_TOKEN
         sync: false
       - key: MQTT_BROKER_URL
         sync: false

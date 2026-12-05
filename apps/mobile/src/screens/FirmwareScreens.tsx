@@ -50,6 +50,7 @@ export const DeviceFirmwareScreen: React.FC = () => {
     const res = await mobileServices.firmware.startDeviceUpdate(deviceId, {
       releaseId: check.compatibleRelease.id,
       method,
+      idempotencyKey: `mob-${deviceId.slice(0, 8)}-${check.compatibleRelease.id.slice(0, 8)}-${Date.now()}`,
     });
     setNotice(res.ok ? res.data.note : res.error.message);
     await load();
@@ -60,6 +61,9 @@ export const DeviceFirmwareScreen: React.FC = () => {
 
   const activeJob = history.find((j) =>
     ['pending', 'downloading', 'verifying', 'transferring', 'installing', 'rebooting', 'verifying_installation'].includes(j.status)
+  );
+  const latestRecoveryJob = history.find(
+    (j) => j.status === 'failed' || j.status === 'recovery_required'
   );
 
   return (
@@ -91,7 +95,30 @@ export const DeviceFirmwareScreen: React.FC = () => {
           <Text style={{ fontSize: 12, color: palette.textSecondary }}>
             OTA Supported: {check.otaSupported ? 'Yes' : 'No'} • Transport: {check.otaTransport.toUpperCase()} • Rollback: {check.rollbackSupported ? 'A/B Partition' : 'None'}
           </Text>
+          <Text style={{ fontSize: 11, color: palette.textMuted, marginTop: 4 }}>
+            Flash: {check.flashSizeKb ? `${check.flashSizeKb} KB` : 'Unreported'}
+            {check.lastFirmwareCheckAt ? ` • Checked: ${new Date(check.lastFirmwareCheckAt).toLocaleString()}` : ''}
+          </Text>
           <Text style={{ fontSize: 11, color: palette.textMuted, marginTop: 4 }}>{check.architectureNote}</Text>
+
+          {check.compatibilityReasons && check.compatibilityReasons.length > 0 && !check.updateAvailable && (
+            <View style={{ marginTop: 8 }}>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: palette.textPrimary }}>
+                Compatibility Notes:
+              </Text>
+              {check.compatibilityReasons.map((r, i) => (
+                <Text key={i} style={{ fontSize: 12, color: palette.textSecondary, marginTop: 2 }}>
+                  • {r}
+                </Text>
+              ))}
+            </View>
+          )}
+
+          {latestRecoveryJob && !activeJob && !check.rollbackSupported && (
+            <Text style={{ fontSize: 12, color: palette.warning, marginTop: 8 }}>
+              Last update ({latestRecoveryJob.status.toUpperCase()}) requires manual recovery inspection because hardware rollback is unavailable.
+            </Text>
+          )}
 
           {check.safetyBlockReasons.length > 0 && (
             <View style={{ marginTop: 8 }}>
@@ -113,6 +140,7 @@ export const DeviceFirmwareScreen: React.FC = () => {
           <AppCard>
             <Text style={{ fontSize: 16, fontWeight: '800', color: palette.accent }}>
               Compatible Update: v{check.compatibleRelease.version} ({check.compatibleRelease.releaseChannel.toUpperCase()})
+              {check.compatibleRelease.isMandatory ? ' • MANDATORY' : ''}
             </Text>
             <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 4 }}>
               {check.compatibleRelease.releaseNotes}
@@ -145,7 +173,8 @@ export const DeviceFirmwareScreen: React.FC = () => {
         <View style={{ marginBottom: 12 }}>
           <AppCard>
             <Text style={{ fontSize: 14, fontWeight: '700', color: palette.textPrimary }}>
-              Active Job: {activeJob.status.toUpperCase()} ({activeJob.progressPercent}%)
+              {activeJob.currentPhaseLabel ?? `Active Job: ${activeJob.status.toUpperCase()}`}
+              {activeJob.progressPercent > 0 ? ` (${activeJob.progressPercent}%)` : ''}
             </Text>
             <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 8 }}>
               Maintain stable mains power and keep BLE proximity if transferring locally.

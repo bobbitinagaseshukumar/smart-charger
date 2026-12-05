@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import { computeHmacSignature, hashSecret, timingSafeCompareHex } from '../../../utils/commandId.js';
 import { deviceCloudRepository } from '../repositories/device-cloud.repository.js';
+import { faultMonitorService } from '../../monitoring/services/fault-monitor.service.js';
 
 export interface DeviceAuthInput {
   deviceIdentifier: string;
@@ -55,7 +56,7 @@ export const deviceAuthService = {
     }
 
     const { device, creds } = record;
-    if (device.device_status === 'OWNERSHIP_REVOKED') {
+    if (device.device_status === 'OWNERSHIP_REVOKED' || (creds as { revoked_at?: string | null } | null)?.revoked_at) {
       return { authenticated: false, reason: 'OWNERSHIP_REVOKED' };
     }
     if (
@@ -78,6 +79,23 @@ export const deviceAuthService = {
     );
 
     if (!timingSafeCompareHex(expected, input.signature)) {
+      if (device.owner_id) {
+        await faultMonitorService
+          .reportFault({
+            deviceId: device.id,
+            ownerId: device.owner_id,
+            faultCode: 'DEVICE_AUTHENTICATION_FAILURE',
+            faultDomain: 'CONTROLLER_COMM',
+            category: 'security',
+            severity: 'warning',
+            source: 'cloud_gateway',
+            description: 'Controller handshake rejected due to invalid HMAC signature.',
+            chargingDisabled: true,
+            safetyLockActivated: false,
+            sourceEventId: `auth_fail_${device.id}_${input.timestampMs}`,
+          })
+          .catch(() => undefined);
+      }
       return { authenticated: false, reason: 'INVALID_SIGNATURE' };
     }
 

@@ -85,6 +85,9 @@ export const HelpCenterPage: React.FC = () => {
   }, []);
 
   const currentFlow = TROUBLESHOOTING_FLOWS.find((f) => f.id === activeFlow)!;
+  const categories = Array.isArray(data?.categories) ? data.categories : [];
+  const articles = Array.isArray(data?.articles) ? data.articles : [];
+  const faqs = Array.isArray(data?.faqs) ? data.faqs : [];
 
   return (
     <section className="section">
@@ -151,9 +154,9 @@ export const HelpCenterPage: React.FC = () => {
                   void loadHelp(query, '');
                 }}
               >
-                All Categories ({data.categories.length})
+                All Categories ({categories.length})
               </AppButton>
-              {data.categories.map((c) => (
+              {categories.map((c) => (
                 <AppButton
                   key={c.categoryKey}
                   size="sm"
@@ -169,9 +172,9 @@ export const HelpCenterPage: React.FC = () => {
             </div>
 
             <h2 style={{ marginBottom: 12 }}>
-              Articles ({data.articles.length})
+              Articles ({articles.length})
             </h2>
-            {data.articles.length === 0 ? (
+            {articles.length === 0 ? (
               <EmptyState
                 title="No matching help articles found"
                 description="Try broader keywords or submit a Support Ticket so an engineer can assist you directly."
@@ -179,7 +182,7 @@ export const HelpCenterPage: React.FC = () => {
               />
             ) : (
               <div className="grid-3" style={{ marginBottom: 28 }}>
-                {data.articles.map((art) => (
+                {articles.map((art) => (
                   <Link key={art.slug} to={`/help/articles/${art.slug}`} className="card" style={{ display: 'block' }}>
                     <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
                       {art.categoryLabel}{art.isPopular ? ' • Popular' : ''}
@@ -237,12 +240,12 @@ export const HelpCenterPage: React.FC = () => {
             </div>
 
             <div className="card">
-              <h2 className="card-title">Frequently Asked Questions ({data.faqs.length})</h2>
-              {data.faqs.length === 0 ? (
+              <h2 className="card-title">Frequently Asked Questions ({faqs.length})</h2>
+              {faqs.length === 0 ? (
                 <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No FAQs matched your search query.</p>
               ) : (
                 <div style={{ display: 'grid', gap: 10 }}>
-                  {data.faqs.map((faq) => {
+                  {faqs.map((faq) => {
                     const expanded = openFaqSlug === faq.slug;
                     return (
                       <div key={faq.slug} style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>

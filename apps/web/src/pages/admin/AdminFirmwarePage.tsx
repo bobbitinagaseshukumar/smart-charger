@@ -30,6 +30,9 @@ export const AdminFirmwarePage: React.FC = () => {
   const [hardwareModel, setHardwareModel] = useState('SMART-SWITCH-GEN1');
   const [revisionsText, setRevisionsText] = useState('*');
   const [minBootloader, setMinBootloader] = useState('1.0.0');
+  const [minCurrentVersion, setMinCurrentVersion] = useState('');
+  const [requiredFlashKb, setRequiredFlashKb] = useState('');
+  const [isMandatory, setIsMandatory] = useState(false);
   const [channel, setChannel] = useState<FirmwareReleaseChannel>('beta');
   const [rolloutPct, setRolloutPct] = useState(25);
   const [releaseNotes, setReleaseNotes] = useState('');
@@ -87,6 +90,9 @@ export const AdminFirmwarePage: React.FC = () => {
         .map((s) => s.trim())
         .filter(Boolean),
       minBootloaderVersion: minBootloader.trim() || null,
+      minCurrentVersion: minCurrentVersion.trim() || null,
+      requiredFlashKb: requiredFlashKb.trim() ? Number(requiredFlashKb.trim()) : null,
+      isMandatory,
       releaseChannel: channel,
       releaseNotes: releaseNotes.trim(),
       binaryBase64,
@@ -147,6 +153,12 @@ export const AdminFirmwarePage: React.FC = () => {
             <AppInput label="Hardware Model" value={hardwareModel} onChange={(e) => setHardwareModel(e.target.value)} required />
             <AppInput label="Compatible Revisions (CSV)" value={revisionsText} onChange={(e) => setRevisionsText(e.target.value)} />
             <AppInput label="Min Bootloader SemVer" value={minBootloader} onChange={(e) => setMinBootloader(e.target.value)} />
+            <AppInput label="Min Current FW (optional)" value={minCurrentVersion} onChange={(e) => setMinCurrentVersion(e.target.value)} />
+            <AppInput label="Required Flash KB (optional)" type="number" value={requiredFlashKb} onChange={(e) => setRequiredFlashKb(e.target.value)} />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input type="checkbox" checked={isMandatory} onChange={(e) => setIsMandatory(e.target.checked)} />
+              Mandatory Security / Safety Update
+            </label>
             <div>
               <label htmlFor="fw-chan" className="field-label">Release Channel</label>
               <select id="fw-chan" className="select" value={channel} onChange={(e) => setChannel(e.target.value as FirmwareReleaseChannel)}>
@@ -215,14 +227,17 @@ export const AdminFirmwarePage: React.FC = () => {
                   <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {hasPermission('firmware:manage') && (
                       <>
-                        {r.releaseStatus !== 'published' && r.releaseStatus !== 'withdrawn' && (
+                        {r.releaseStatus !== 'published' && r.releaseStatus !== 'withdrawn' && r.releaseStatus !== 'deprecated' && (
                           <AppButton size="sm" onClick={() => void transitionRelease(r.id, 'published')}>Publish</AppButton>
                         )}
                         {r.releaseStatus === 'published' && (
                           <AppButton size="sm" variant="outline" onClick={() => void transitionRelease(r.id, 'paused')}>Pause</AppButton>
                         )}
                         {(r.releaseStatus === 'published' || r.releaseStatus === 'paused') && (
-                          <AppButton size="sm" variant="danger" onClick={() => void transitionRelease(r.id, 'withdrawn')}>Withdraw</AppButton>
+                          <>
+                            <AppButton size="sm" variant="outline" onClick={() => void transitionRelease(r.id, 'deprecated')}>Deprecate</AppButton>
+                            <AppButton size="sm" variant="danger" onClick={() => void transitionRelease(r.id, 'withdrawn')}>Withdraw</AppButton>
+                          </>
                         )}
                       </>
                     )}
@@ -248,7 +263,7 @@ export const AdminFirmwarePage: React.FC = () => {
                   <td>{j.previousVersion ?? '—'} → {j.targetVersion}</td>
                   <td>{j.updateMethod.toUpperCase()}</td>
                   <td>{j.status}</td>
-                  <td>{j.progressPercent}%</td>
+                  <td>{j.progressPercent > 0 ? `${j.progressPercent}%` : j.currentPhaseLabel ?? 'Queued'}</td>
                   <td>{j.controllerAcknowledged ? 'Verified' : 'Pending'}</td>
                   <td style={{ fontSize: 12 }}>{j.failureReason ?? j.rollbackResult ?? '—'}</td>
                 </tr>

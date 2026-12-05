@@ -11,6 +11,7 @@ import {
   type DeviceAnalyticsResponse,
   type DeviceGroup,
   type DeviceRoom,
+  type ElectricalTelemetryAnalyticsResponse,
   type ReportSettingsDto,
 } from '@smart-switch/shared-types';
 import {
@@ -68,6 +69,7 @@ export const AnalyticsDashboardPage: React.FC = () => {
   const [trends, setTrends] = useState<ChargingTrendsResponse | null>(null);
   const [automationStats, setAutomationStats] = useState<AutomationAnalyticsResponse | null>(null);
   const [deviceStats, setDeviceStats] = useState<DeviceAnalyticsResponse | null>(null);
+  const [electricalStats, setElectricalStats] = useState<ElectricalTelemetryAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,11 +91,19 @@ export const AnalyticsDashboardPage: React.FC = () => {
       to: range.toIso,
     };
 
-    const [ovRes, trRes, autoRes, devRes] = await Promise.all([
+    const [ovRes, trRes, autoRes, devRes, elecRes] = await Promise.all([
       webServices.analytics.getOverview(common),
       webServices.analytics.getChargingTrends({ ...common, granularity }),
       webServices.analytics.getAutomation({ deviceId: common.deviceId, from: range.fromIso, to: range.toIso }),
       webServices.analytics.getDevices(common),
+      webServices.analytics.getElectricalAnalytics
+        ? webServices.analytics.getElectricalAnalytics({
+            deviceId: common.deviceId,
+            from: range.fromIso,
+            to: range.toIso,
+            timezone: range.timezone,
+          })
+        : Promise.resolve(null),
     ]);
     setLoading(false);
 
@@ -105,6 +115,7 @@ export const AnalyticsDashboardPage: React.FC = () => {
     if (trRes.ok) setTrends(trRes.data);
     if (autoRes.ok) setAutomationStats(autoRes.data);
     if (devRes.ok) setDeviceStats(devRes.data);
+    if (elecRes && elecRes.ok) setElectricalStats(elecRes.data);
   };
 
   useEffect(() => {
@@ -300,6 +311,158 @@ export const AnalyticsDashboardPage: React.FC = () => {
             />
           </div>
 
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">Hardware Electrical &amp; Thermal Telemetry Analytics</h2>
+                <p className="card-subtitle">
+                  {electricalStats?.summary.methodologyNote ??
+                    'Rendered strictly from real stored hardware_sensor samples; missing intervals are never synthesized.'}
+                </p>
+              </div>
+              {electricalStats && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="badge badge-neutral">
+                    Samples: {electricalStats.summary.validSampleCount}/{electricalStats.summary.sampleCount}
+                  </span>
+                  {electricalStats.summary.gapCount > 0 && (
+                    <span className="badge badge-warning">
+                      Telemetry Gaps (&gt;5m): {electricalStats.summary.gapCount}
+                    </span>
+                  )}
+                  {electricalStats.summary.sensorFaultCount > 0 && (
+                    <span className="badge badge-danger">
+                      Sensor Faults: {electricalStats.summary.sensorFaultCount}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="grid-4" style={{ marginBottom: 14 }}>
+              <div>
+                <div className="card-subtitle">Max Observed Power</div>
+                <strong style={{ fontSize: 18 }}>
+                  {electricalStats?.summary.maxObservedPowerW !== null &&
+                  electricalStats?.summary.maxObservedPowerW !== undefined
+                    ? `${electricalStats.summary.maxObservedPowerW} W`
+                    : 'Unavailable'}
+                </strong>
+              </div>
+              <div>
+                <div className="card-subtitle">Avg Observed Power</div>
+                <strong style={{ fontSize: 18 }}>
+                  {electricalStats?.summary.averageObservedPowerW !== null &&
+                  electricalStats?.summary.averageObservedPowerW !== undefined
+                    ? `${electricalStats.summary.averageObservedPowerW} W`
+                    : 'Unavailable'}
+                </strong>
+              </div>
+              <div>
+                <div className="card-subtitle">Peak Charger / Connector Temp</div>
+                <strong style={{ fontSize: 18 }}>
+                  {electricalStats?.summary.maxChargerTempC !== null &&
+                  electricalStats?.summary.maxChargerTempC !== undefined
+                    ? `${electricalStats.summary.maxChargerTempC}°C`
+                    : 'Unavailable'}
+                  {electricalStats?.summary.maxConnectorTempC !== null &&
+                  electricalStats?.summary.maxConnectorTempC !== undefined
+                    ? ` / ${electricalStats.summary.maxConnectorTempC}°C`
+                    : ''}
+                </strong>
+              </div>
+              <div>
+                <div className="card-subtitle">Electrical Energy</div>
+                <strong style={{ fontSize: 18 }}>
+                  {electricalStats?.summary.totalEnergyWh !== null &&
+                  electricalStats?.summary.totalEnergyWh !== undefined
+                    ? `${electricalStats.summary.totalEnergyWh.toFixed(2)} Wh (${electricalStats.summary.totalEnergyKwh?.toFixed(3)} kWh)`
+                    : 'Unavailable'}
+                </strong>
+              </div>
+            </div>
+
+            <div className="grid-2" style={{ marginBottom: 12 }}>
+              <InteractiveBarChart
+                title="Voltage History (Real Stored Readings)"
+                unit="V"
+                color="var(--info)"
+                emptyMessage="No recorded voltage samples in this range."
+                data={(electricalStats?.series ?? [])
+                  .filter((p) => p.measurementValid && p.voltageV !== null)
+                  .map((p) => ({
+                    label: new Date(p.reportedAt).toLocaleTimeString(),
+                    value: Number(p.voltageV),
+                  }))}
+              />
+              <InteractiveBarChart
+                title="Current History (Real Stored Readings)"
+                unit="A"
+                color="var(--accent)"
+                emptyMessage="No recorded current samples in this range."
+                data={(electricalStats?.series ?? [])
+                  .filter((p) => p.measurementValid && p.currentA !== null)
+                  .map((p) => ({
+                    label: new Date(p.reportedAt).toLocaleTimeString(),
+                    value: Number(p.currentA),
+                  }))}
+              />
+            </div>
+
+            <div className="grid-2" style={{ marginBottom: 12 }}>
+              <InteractiveBarChart
+                title="Output Power History (P = V x I)"
+                unit="W"
+                color="var(--success)"
+                emptyMessage="No recorded power samples in this range."
+                data={(electricalStats?.series ?? [])
+                  .filter((p) => p.measurementValid && p.calculatedPowerW !== null)
+                  .map((p) => ({
+                    label: new Date(p.reportedAt).toLocaleTimeString(),
+                    value: Number(p.calculatedPowerW),
+                  }))}
+              />
+              <InteractiveBarChart
+                title="Temperature History (Charger °C)"
+                unit="°C"
+                color="var(--warning)"
+                emptyMessage="No temperature sensor readings in this range."
+                data={(electricalStats?.series ?? [])
+                  .filter((p) => p.chargerTempC !== null)
+                  .map((p) => ({
+                    label: new Date(p.reportedAt).toLocaleTimeString(),
+                    value: Number(p.chargerTempC),
+                    secondaryLabel: p.connectorTempC !== null ? `Connector ${p.connectorTempC}°C` : undefined,
+                  }))}
+              />
+            </div>
+
+            <div className="grid-2">
+              <InteractiveBarChart
+                title="Daily Electrical Energy Summary"
+                unit="Wh"
+                color="var(--success)"
+                emptyMessage="No contiguous V*I intervals for daily energy calculation."
+                data={(electricalStats?.dailyEnergySummaries ?? []).map((d) => ({
+                  label: d.bucket,
+                  value: Number(d.energyWh.toFixed(2)),
+                  secondaryLabel: `${d.sampleCount} samples`,
+                }))}
+              />
+              <InteractiveBarChart
+                title="Weekly Electrical Energy Summary"
+                unit="Wh"
+                color="var(--accent)"
+                emptyMessage="No contiguous V*I intervals for weekly energy calculation."
+                data={(electricalStats?.weeklyEnergySummaries ?? []).map((w) => ({
+                  label: w.bucket,
+                  value: Number(w.energyWh.toFixed(2)),
+                  secondaryLabel: `${w.sampleCount} samples`,
+                }))}
+              />
+            </div>
+          </div>
+
           <div className="grid-2">
             <HorizontalBreakdownCard
               title="Session Duration Distribution"
@@ -458,9 +621,16 @@ export const SessionDetailPage: React.FC = () => {
 
       <div className="grid-2" style={{ gap: 20 }}>
         <div className="card">
-          <h2 className="card-title" style={{ marginBottom: 10 }}>Session Overview</h2>
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Session Overview &amp; Target Identity</h2>
           <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
             <div>Status: <strong>{session.sessionStatus.toUpperCase()}</strong></div>
+            <div>
+              Target Device Snapshot:{' '}
+              <strong>
+                {session.targetDisplayName ?? 'Unassigned Target'}
+                {session.targetCategory ? ` (${session.targetCategory})` : ''}
+              </strong>
+            </div>
             <div>Charging Mode: <code>{session.automationMode ?? session.triggerMode}</code></div>
             <div>Started: {new Date(session.startedAt).toLocaleString()}</div>
             <div>Ended: {session.stoppedAt ? new Date(session.stoppedAt).toLocaleString() : 'Still active'}</div>
@@ -468,6 +638,12 @@ export const SessionDetailPage: React.FC = () => {
             <div>Start Trigger: {session.startReason ?? 'Controller / Automation'}</div>
             <div>Stop Reason: {session.stopReason ?? 'N/A'}</div>
             <div>Controller-Reported State: <strong>{session.actualControllerState ?? device?.relayState ?? 'UNKNOWN'}</strong></div>
+            {(session.negotiatedPowerW !== null && session.negotiatedPowerW !== undefined) && (
+              <div>
+                Negotiated Profile: {session.negotiatedProtocol ?? 'USB'} •{' '}
+                {session.negotiatedVoltageV ?? '—'}V / {session.negotiatedCurrentA ?? '—'}A ({session.negotiatedPowerW}W)
+              </div>
+            )}
           </div>
         </div>
 
@@ -497,14 +673,38 @@ export const SessionDetailPage: React.FC = () => {
             <div>Average Current: <strong>{electrical.avgCurrentA !== null ? `${electrical.avgCurrentA} A` : 'Unavailable'}</strong></div>
             <div>Average Power: <strong>{electrical.avgPowerW !== null ? `${electrical.avgPowerW} W` : 'Unavailable'}</strong></div>
             <div>Peak Power: <strong>{electrical.peakPowerW !== null ? `${electrical.peakPowerW} W` : 'Unavailable'}</strong></div>
-            <div>Average Temp: <strong>{electrical.avgTemperatureC !== null ? `${electrical.avgTemperatureC} °C` : 'Unavailable'}</strong></div>
+            <div>
+              Charger Temp (Avg / Peak):{' '}
+              <strong>
+                {electrical.avgTemperatureC !== null ? `${electrical.avgTemperatureC} °C` : 'Unavailable'}
+                {electrical.peakTemperatureC !== null && electrical.peakTemperatureC !== undefined
+                  ? ` / ${electrical.peakTemperatureC} °C`
+                  : ''}
+              </strong>
+            </div>
+            {(electrical.avgConnectorTempC !== null && electrical.avgConnectorTempC !== undefined) && (
+              <div>
+                Connector Temp (Avg / Peak):{' '}
+                <strong>
+                  {electrical.avgConnectorTempC} °C
+                  {electrical.peakConnectorTempC !== null && electrical.peakConnectorTempC !== undefined
+                    ? ` / ${electrical.peakConnectorTempC} °C`
+                    : ''}
+                </strong>
+              </div>
+            )}
             <div>
               Energy Consumption:{' '}
               <strong>
                 {electrical.measuredEnergyWh !== null ? `${electrical.measuredEnergyWh} Wh` : 'Unavailable'}
               </strong>{' '}
-              ({electrical.isEstimated ? 'Estimated from trapezoidal V*I integration' : 'Measured'})
+              ({electrical.energyMethod === 'hardware_counter' ? 'Measured hardware counter' : electrical.isEstimated ? 'Calculated from trapezoidal V*I integration' : 'Unavailable'})
             </div>
+            {electrical.incompleteTelemetry && (
+              <div style={{ color: 'var(--warning)', fontSize: 12 }}>
+                Incomplete telemetry coverage noted for this session.
+              </div>
+            )}
             <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
               Samples: {electrical.sampleCount} • Telemetry Gaps (&gt;300s skipped): {electrical.skippedGapCount}
             </div>
@@ -513,7 +713,7 @@ export const SessionDetailPage: React.FC = () => {
         </div>
 
         <div className="card">
-          <h2 className="card-title" style={{ marginBottom: 10 }}>Automation &amp; Command Audit</h2>
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Automation, Commands &amp; Event Timeline</h2>
           <div style={{ display: 'grid', gap: 6, fontSize: 13 }}>
             <div>Triggering Rule: <strong>{automation.triggeringRule ?? 'Not recorded'}</strong></div>
             <div>
@@ -535,9 +735,49 @@ export const SessionDetailPage: React.FC = () => {
                 : 'No command linked'}
             </div>
             <div>Faults During Session: <strong>{faults.length}</strong> • Device Events: <strong>{events.length}</strong></div>
+            {faults.map((f) => (
+              <div key={f.id} style={{ color: 'var(--danger)', fontSize: 12 }}>
+                [{f.fault_code}] {f.description} ({new Date(f.detected_at).toLocaleTimeString()})
+              </div>
+            ))}
+            {events.slice(0, 8).map((ev) => (
+              <div key={ev.id} style={{ color: 'var(--text-secondary)', fontSize: 12 }}>
+                {new Date(ev.occurredAt).toLocaleTimeString()} • {ev.eventType}: {ev.summary}
+              </div>
+            ))}
           </div>
         </div>
       </div>
+
+      {electrical.samples.length > 0 && (
+        <div className="card table-wrap" style={{ marginTop: 20 }}>
+          <h2 className="card-title" style={{ marginBottom: 10 }}>Session Electrical Timeline</h2>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Voltage (V)</th>
+                <th>Current (A)</th>
+                <th>Calculated Power (W)</th>
+                <th>Charger Temp (°C)</th>
+                <th>Connector Temp (°C)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {electrical.samples.slice(-20).map((s) => (
+                <tr key={s.reportedAt}>
+                  <td>{new Date(s.reportedAt).toLocaleTimeString()}</td>
+                  <td>{s.voltageV ?? '—'}</td>
+                  <td>{s.currentA ?? '—'}</td>
+                  <td>{s.powerW ?? '—'}</td>
+                  <td>{s.temperatureC ?? '—'}</td>
+                  <td>{s.connectorTempC ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };
@@ -548,7 +788,7 @@ export const ReportsAndSettingsPage: React.FC = () => {
   const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
-  const [reportType, setReportType] = useState<'charging-history' | 'energy-measurements' | 'automation-history' | 'fault-history'>('charging-history');
+  const [reportType, setReportType] = useState<'charging-history' | 'energy-measurements' | 'energy-costs' | 'automation-history' | 'fault-history'>('charging-history');
   const [exportDeviceId, setExportDeviceId] = useState('');
   const [downloading, setDownloading] = useState(false);
 
@@ -616,11 +856,12 @@ export const ReportsAndSettingsPage: React.FC = () => {
               value={reportType}
               onChange={(e) =>
                 setReportType(
-                  e.target.value as 'charging-history' | 'energy-measurements' | 'automation-history' | 'fault-history'
+                  e.target.value as 'charging-history' | 'energy-measurements' | 'energy-costs' | 'automation-history' | 'fault-history'
                 )
               }
             >
               <option value="charging-history">Charging Sessions &amp; Energy Summary</option>
+              <option value="energy-costs">Energy Consumption &amp; Estimated Costs</option>
               <option value="energy-measurements">Measured Electrical Telemetry (V, I, W)</option>
               <option value="automation-history">Automation &amp; Command History</option>
               <option value="fault-history">Hardware Safety Faults</option>

@@ -23,9 +23,33 @@ vi.mock('react-native-ble-plx', () => ({
   State: { PoweredOn: 'PoweredOn' },
 }));
 
-vi.mock('expo-battery', () => ({
+const mockBatteryState = {
+  UNKNOWN: 0,
+  UNPLUGGED: 1,
+  CHARGING: 2,
+  FULL: 3,
+};
+
+const batteryMocks = vi.hoisted(() => ({
+  isAvailableAsync: vi.fn(async () => true),
   getBatteryLevelAsync: vi.fn(async () => -1),
-  addBatteryLevelListener: vi.fn(() => ({ remove: () => {} })),
+  getBatteryStateAsync: vi.fn(async () => 0),
+  addBatteryLevelListener: vi.fn(() => ({ remove: vi.fn() })),
+  addBatteryStateListener: vi.fn(() => ({ remove: vi.fn() })),
+}));
+
+vi.mock('expo-battery', () => ({
+  BatteryState: {
+    UNKNOWN: 0,
+    UNPLUGGED: 1,
+    CHARGING: 2,
+    FULL: 3,
+  },
+  isAvailableAsync: batteryMocks.isAvailableAsync,
+  getBatteryLevelAsync: batteryMocks.getBatteryLevelAsync,
+  getBatteryStateAsync: batteryMocks.getBatteryStateAsync,
+  addBatteryLevelListener: batteryMocks.addBatteryLevelListener,
+  addBatteryStateListener: batteryMocks.addBatteryStateListener,
 }));
 
 vi.mock('expo-secure-store', () => ({
@@ -34,10 +58,25 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: vi.fn(async () => undefined),
 }));
 
+vi.mock('expo-notifications', () => ({
+  AndroidImportance: { DEFAULT: 3, HIGH: 4, MAX: 5 },
+  setNotificationHandler: vi.fn(),
+  setNotificationChannelAsync: vi.fn(async () => undefined),
+  getPermissionsAsync: vi.fn(async () => ({ status: 'denied' })),
+  requestPermissionsAsync: vi.fn(async () => ({ status: 'denied' })),
+  getExpoPushTokenAsync: vi.fn(async () => ({ data: '' })),
+  getDevicePushTokenAsync: vi.fn(async () => ({ data: '' })),
+  addPushTokenListener: vi.fn(() => ({ remove: () => {} })),
+  addNotificationResponseReceivedListener: vi.fn(() => ({ remove: () => {} })),
+  getLastNotificationResponseAsync: vi.fn(async () => null),
+}));
+
 import {
   createFirmwareService,
   createHelpService,
   createSupportService,
+  formatBatterySourceLabel,
+  normalizeBatterySourceCategory,
   resolveAnalyticsDateRange,
   SmartSwitchHttpClient,
 } from '@smart-switch/shared-types';
@@ -200,5 +239,41 @@ describe('SMART SWITCH Mobile Services', () => {
     } finally {
       Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });
     }
+  });
+
+  it('reads valid MOBILE_LOCAL battery reading with charging state and cleans up subscriptions', async () => {
+    expect(mockBatteryState.CHARGING).toBe(2);
+    batteryMocks.isAvailableAsync.mockResolvedValueOnce(true);
+    batteryMocks.getBatteryLevelAsync.mockResolvedValueOnce(0.82);
+    batteryMocks.getBatteryStateAsync.mockResolvedValueOnce(mockBatteryState.CHARGING);
+
+    const validSnap = await batteryService.readCurrentBattery();
+    expect(validSnap.percentage).toBe(82);
+    expect(validSnap.source).toBe('MOBILE_LOCAL');
+    expect(validSnap.sourceCategory).toBe('MOBILE_LOCAL');
+    expect(validSnap.sourceLabel).toBe('Mobile Phone (Local)');
+    expect(validSnap.chargingState).toBe('charging');
+    expect(validSnap.isValid).toBe(true);
+    expect(validSnap.isStale).toBe(false);
+
+    // Permission / API unavailability handling
+    batteryMocks.isAvailableAsync.mockResolvedValueOnce(false);
+    const unavailableSnap = await batteryService.readCurrentBattery();
+    expect(unavailableSnap.percentage).toBeNull();
+    expect(unavailableSnap.source).toBe('UNAVAILABLE');
+    expect(unavailableSnap.isValid).toBe(false);
+
+    // Subscription & cleanup
+    const levelRemove = vi.fn();
+    const stateRemove = vi.fn();
+    batteryMocks.addBatteryLevelListener.mockReturnValueOnce({ remove: levelRemove });
+    batteryMocks.addBatteryStateListener.mockReturnValueOnce({ remove: stateRemove });
+    const unsub = batteryService.subscribeBatteryUpdates(() => undefined);
+    unsub();
+    expect(levelRemove).toHaveBeenCalledTimes(1);
+    expect(stateRemove).toHaveBeenCalledTimes(1);
+
+    expect(normalizeBatterySourceCategory('hardware_sensor')).toBe('DEVICE_HARDWARE');
+    expect(formatBatterySourceLabel('OS_INTEGRATION')).toBe('OS Integration');
   });
 });

@@ -14,6 +14,7 @@ const jobParamSchema = z.object({ deviceId: z.string().uuid(), jobId: z.string()
 const startUpdateSchema = z.object({
   releaseId: z.string().uuid(),
   method: z.enum(['wifi', 'ble']),
+  idempotencyKey: z.string().trim().min(4).max(120).optional(),
 });
 
 const cancelSchema = z.object({
@@ -116,6 +117,19 @@ deviceFirmwareRouter.post(
   asyncHandler(async (req, res) => {
     const data = await firmwareService.startDeviceUpdate(req.auth!, req.params.deviceId, req.body);
     sendSuccess(res, data, 'Firmware update job initialized.', 201);
+  })
+);
+
+deviceFirmwareRouter.get(
+  '/jobs/:jobId',
+  validateParams(jobParamSchema),
+  asyncHandler(async (req, res) => {
+    const detail = await firmwareService.getUpdateJobDetail(
+      req.auth!,
+      req.params.deviceId,
+      req.params.jobId
+    );
+    sendSuccess(res, detail, 'Firmware update job detail retrieved.');
   })
 );
 

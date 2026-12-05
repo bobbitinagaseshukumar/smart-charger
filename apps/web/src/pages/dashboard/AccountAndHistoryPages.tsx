@@ -30,6 +30,7 @@ function statusPillStyle(status: ChargingSessionRecord['sessionStatus']): React.
     completed: { bg: 'rgba(22, 163, 74, 0.14)', fg: 'var(--success)' },
     active: { bg: 'rgba(37, 99, 235, 0.14)', fg: 'var(--accent)' },
     interrupted: { bg: 'rgba(217, 119, 6, 0.14)', fg: 'var(--warning)' },
+    incomplete: { bg: 'rgba(217, 119, 6, 0.14)', fg: 'var(--warning)' },
     failed: { bg: 'rgba(220, 38, 38, 0.14)', fg: 'var(--danger)' },
     unknown: { bg: 'rgba(100, 116, 139, 0.14)', fg: 'var(--text-muted)' },
   };
@@ -51,8 +52,11 @@ export const HistoryPage: React.FC = () => {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [preset, setPreset] = useState<AnalyticsDateRangePreset>('30D');
   const [deviceId, setDeviceId] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
+  const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [modeFilter, setModeFilter] = useState<string>('');
+  const [sortBy, setSortBy] = useState<'started_at' | 'duration' | 'energy' | 'peak_power'>('started_at');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [page, setPage] = useState(1);
@@ -74,8 +78,11 @@ export const HistoryPage: React.FC = () => {
     setError(null);
     const res = await webServices.analytics.listSessions({
       deviceId: deviceId || undefined,
+      category: categoryFilter || undefined,
+      search: searchTerm.trim() || undefined,
       status: statusFilter || undefined,
       mode: modeFilter || undefined,
+      sortBy,
       from: resolvedRange.fromIso,
       to: resolvedRange.toIso,
       page: targetPage,
@@ -92,7 +99,7 @@ export const HistoryPage: React.FC = () => {
 
   useEffect(() => {
     void loadHistory(page);
-  }, [preset, deviceId, statusFilter, modeFilter, page]);
+  }, [preset, deviceId, categoryFilter, searchTerm, statusFilter, modeFilter, sortBy, page]);
 
   const downloadReport = async (format: 'csv' | 'pdf') => {
     const base = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -210,12 +217,62 @@ export const HistoryPage: React.FC = () => {
             }}
           >
             <option value="">All Modes</option>
-            <option value="MANUAL">Manual</option>
-            <option value="AUTO_SOC">Auto SoC</option>
-            <option value="SCHEDULED">Scheduled</option>
-            <option value="TIMER">Timer</option>
+            <option value="manual">Manual</option>
+            <option value="automatic">Automatic</option>
+            <option value="target_percentage">Threshold (Auto SoC)</option>
+            <option value="scheduled">Scheduled</option>
+            <option value="duration">Timed Duration</option>
           </select>
         </div>
+
+        <div>
+          <label htmlFor="hist-category" className="field-label">Target Category</label>
+          <select
+            id="hist-category"
+            className="select"
+            value={categoryFilter}
+            onChange={(e) => {
+              setPage(1);
+              setCategoryFilter(e.target.value);
+            }}
+          >
+            <option value="">All Categories</option>
+            <option value="smartphone">Smartphone</option>
+            <option value="laptop">Laptop</option>
+            <option value="tablet">Tablet</option>
+            <option value="earbuds">Earbuds</option>
+            <option value="smartwatch">Smartwatch</option>
+            <option value="other">Other USB Device</option>
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="hist-sort" className="field-label">Sort By</label>
+          <select
+            id="hist-sort"
+            className="select"
+            value={sortBy}
+            onChange={(e) => {
+              setPage(1);
+              setSortBy(e.target.value as 'started_at' | 'duration' | 'energy' | 'peak_power');
+            }}
+          >
+            <option value="started_at">Newest First</option>
+            <option value="duration">Duration</option>
+            <option value="energy">Energy Consumed</option>
+            <option value="peak_power">Peak Power</option>
+          </select>
+        </div>
+
+        <AppInput
+          label="Search Sessions"
+          placeholder="Target, device, stop reason..."
+          value={searchTerm}
+          onChange={(e) => {
+            setPage(1);
+            setSearchTerm(e.target.value);
+          }}
+        />
 
         {preset === 'CUSTOM' && (
           <>
@@ -290,6 +347,12 @@ export const HistoryPage: React.FC = () => {
                     </td>
                     <td>
                       <strong>{s.deviceName}</strong>
+                      {s.targetDisplayName && (
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          Target: {s.targetDisplayName}
+                          {s.targetCategory ? ` (${s.targetCategory})` : ''}
+                        </div>
+                      )}
                       {s.publicDeviceId && (
                         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.publicDeviceId}</div>
                       )}
@@ -319,9 +382,17 @@ export const HistoryPage: React.FC = () => {
                       </div>
                     </td>
                     <td>
-                      {s.measuredEnergyWh !== null && s.measuredEnergyWh !== undefined
-                        ? `${s.measuredEnergyWh.toFixed(2)} Wh`
-                        : 'Not measured'}
+                      <div>
+                        {s.measuredEnergyWh !== null && s.measuredEnergyWh !== undefined
+                          ? `${s.measuredEnergyWh.toFixed(2)} Wh`
+                          : 'Not measured'}
+                      </div>
+                      {(s.peakPowerW !== null && s.peakPowerW !== undefined) || s.energyMethod ? (
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {s.peakPowerW !== null && s.peakPowerW !== undefined ? `Peak ${s.peakPowerW}W` : ''}
+                          {s.energyMethod ? ` • ${s.energyMethod === 'hardware_counter' ? 'HW Counter' : 'Calculated'}` : ''}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <span style={statusPillStyle(s.sessionStatus)}>{s.sessionStatus}</span>

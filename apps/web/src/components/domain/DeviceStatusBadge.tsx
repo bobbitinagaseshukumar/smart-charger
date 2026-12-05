@@ -1,12 +1,22 @@
 import React from 'react';
-import type { RelayState } from '@smart-switch/shared-types';
+import type { DeviceConnectionState, RelayState } from '@smart-switch/shared-types';
 
 export const DeviceStatusBadge: React.FC<{
   relayState: RelayState;
   isOnline: boolean;
-}> = ({ relayState, isOnline }) => {
-  if (!isOnline) {
+  connectionState?: DeviceConnectionState;
+}> = ({ relayState, isOnline, connectionState }) => {
+  if (connectionState === 'CONNECTING') {
+    return <span className="badge badge-info">Connecting...</span>;
+  }
+  if (connectionState === 'UNKNOWN' && !isOnline && relayState === 'UNKNOWN') {
+    return <span className="badge badge-neutral">Unknown</span>;
+  }
+  if (!isOnline || connectionState === 'OFFLINE') {
     return <span className="badge badge-neutral">Offline</span>;
+  }
+  if (connectionState === 'DEGRADED') {
+    return <span className="badge badge-warning">Online (Degraded)</span>;
   }
   switch (relayState) {
     case 'ON':

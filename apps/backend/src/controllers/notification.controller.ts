@@ -97,7 +97,9 @@ export const notificationController = {
 
   revokePushToken: asyncHandler(async (req: Request, res: Response) => {
     const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
-    const data = await notificationService.revokePushToken(req.auth!, token);
+    const installationId =
+      typeof req.body?.installationId === 'string' ? req.body.installationId : undefined;
+    const data = await notificationService.revokePushToken(req.auth!, token, installationId);
     sendSuccess(res, data, 'Push device token deactivated.');
   }),
 };

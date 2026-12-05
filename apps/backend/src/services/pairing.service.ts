@@ -1,5 +1,4 @@
 import { createSupabaseAdminClient } from '../config/supabase.js';
-import { getEnv } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { computeHmacSignature, hashSecret, timingSafeCompareHex } from '../utils/commandId.js';
 import {
@@ -14,6 +13,33 @@ import {
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
+const FINALIZED_PAIRING_STATUSES = new Set(['completed', 'cancelled', 'expired', 'failed']);
+
+async function bestEffortAuditLog(input: {
+  userId: string;
+  deviceId: string | null;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  result: 'success' | 'denied';
+  metadata?: Record<string, unknown>;
+}) {
+  try {
+    const admin = createSupabaseAdminClient();
+    await admin.from('security_audit_logs').insert({
+      user_id: input.userId,
+      device_id: input.deviceId,
+      action: input.action,
+      resource_type: input.resourceType,
+      resource_id: input.resourceId,
+      result: input.result,
+      metadata: input.metadata ?? {},
+    });
+  } catch {
+    // Isolate audit log errors on minimal mocked suites
+  }
+}
+
 export const pairingService = {
   async createSession(
     auth: AuthenticatedUserContext,
@@ -22,9 +48,27 @@ export const pairingService = {
       claim_code: string;
       pairing_method: 'qr' | 'ble' | 'manual' | 'wifi_provisioning';
       ttl_seconds: number;
+      provisioning_reference?: string;
     }
   ) {
     const admin = createSupabaseAdminClient();
+
+    if (input.provisioning_reference) {
+      const { data: existingRef } = await admin
+        .from('device_pairing_sessions')
+        .select('id, pairing_status')
+        .eq('provisioning_reference', input.provisioning_reference)
+        .maybeSingle();
+
+      if (existingRef) {
+        throw new ApiError(
+          409,
+          'PAIRING_REFERENCE_REPLAYED',
+          'Pairing reference has already been consumed or bound to another session.'
+        );
+      }
+    }
+
     const { data: device } = await admin
       .from('devices')
       .select('id, owner_id, device_identifier, device_status')
@@ -42,11 +86,32 @@ export const pairingService = {
 
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('claim_code_hash')
+      .select('claim_code_hash, revoked_at')
       .eq('device_id', device.id)
       .maybeSingle();
 
-    if (!creds || !timingSafeCompareHex(creds.claim_code_hash, hashSecret(input.claim_code))) {
+    if (creds?.revoked_at) {
+      await bestEffortAuditLog({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        action: 'PAIRING_REJECTED_REVOKED_CREDENTIALS',
+        resourceType: 'device',
+        resourceId: device.id as string,
+        result: 'denied',
+      });
+      throw new ApiError(403, 'CREDENTIALS_REVOKED', 'Device credentials have been revoked.');
+    }
+
+    if (!creds?.claim_code_hash || !timingSafeCompareHex(creds.claim_code_hash, hashSecret(input.claim_code))) {
+      await bestEffortAuditLog({
+        userId: auth.userId,
+        deviceId: device.id as string,
+        action: 'PAIRING_CLAIM_REJECTED',
+        resourceType: 'device',
+        resourceId: device.id as string,
+        result: 'denied',
+        metadata: { reason: 'invalid_claim_code' },
+      });
       throw new ApiError(403, 'INVALID_CLAIM_CODE', 'Claim code verification failed.');
     }
 
@@ -61,6 +126,9 @@ export const pairingService = {
         pairing_method: input.pairing_method,
         pairing_status: 'initiated',
         pairing_token_hash: hashSecret(rawChallengeToken),
+        ...(input.provisioning_reference
+          ? { provisioning_reference: input.provisioning_reference }
+          : {}),
         expires_at: expiresAt,
       })
       .select('id, device_id, user_id, pairing_method, pairing_status, expires_at, created_at')
@@ -112,6 +180,13 @@ export const pairingService = {
     if (!session) {
       throw new ApiError(404, 'PAIRING_NOT_FOUND', 'Pairing session not found.');
     }
+    if (FINALIZED_PAIRING_STATUSES.has(String(session.pairing_status)) || session.consumed_at) {
+      throw new ApiError(
+        409,
+        'PAIRING_ALREADY_FINALIZED',
+        `Pairing session is already ${String(session.pairing_status)}.`
+      );
+    }
     if (new Date(session.expires_at).getTime() <= Date.now()) {
       await admin
         .from('device_pairing_sessions')
@@ -122,20 +197,33 @@ export const pairingService = {
 
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('device_auth_hash')
+      .select('device_auth_hash, revoked_at')
       .eq('device_id', session.device_id)
       .maybeSingle();
 
-    const secret = creds?.device_auth_hash || getEnv().DEVICE_COMMAND_HMAC_SECRET;
+    if (creds?.revoked_at) {
+      throw new ApiError(403, 'CREDENTIALS_REVOKED', 'Device credentials have been revoked.');
+    }
+    if (!creds?.device_auth_hash) {
+      throw new ApiError(503, 'CREDENTIALS_UNAVAILABLE', 'Per-device authentication credential hash is missing.');
+    }
+
     if (
-      !secret ||
       !verifyBleChallengeResponse({
-        deviceSecretHash: secret,
+        deviceSecretHash: creds.device_auth_hash,
         sessionId: session.id,
         deviceId: session.device_id,
         deviceProof,
       })
     ) {
+      await bestEffortAuditLog({
+        userId: auth.userId,
+        deviceId: session.device_id as string,
+        action: 'BLE_PROOF_REJECTED',
+        resourceType: 'device_pairing_session',
+        resourceId: session.id as string,
+        result: 'denied',
+      });
       throw new ApiError(403, 'INVALID_DEVICE_PROOF', 'Bluetooth challenge-response verification failed.');
     }
 
@@ -168,7 +256,18 @@ export const pairingService = {
     if (!session) {
       throw new ApiError(404, 'PAIRING_NOT_FOUND', 'Pairing session not found.');
     }
+    if (FINALIZED_PAIRING_STATUSES.has(String(session.pairing_status)) || session.consumed_at) {
+      throw new ApiError(
+        409,
+        'PAIRING_ALREADY_FINALIZED',
+        `Pairing session is already ${String(session.pairing_status)}.`
+      );
+    }
     if (new Date(session.expires_at).getTime() <= Date.now()) {
+      await admin
+        .from('device_pairing_sessions')
+        .update({ pairing_status: 'expired' })
+        .eq('id', sessionId);
       throw new ApiError(410, 'PAIRING_EXPIRED', 'Pairing session has expired.');
     }
 
@@ -180,18 +279,19 @@ export const pairingService = {
       .update({
         pairing_status: mapped.pairingStatus,
         wifi_provisioning_ref: report.wifi_provisioning_ref ?? null,
-        ...(mapped.pairingStatus === 'completed' ? { completed_at: nowIso } : {}),
+        ...(mapped.pairingStatus === 'completed' ? { completed_at: nowIso, consumed_at: nowIso } : {}),
       })
       .eq('id', sessionId);
 
+    // Submitting Wi-Fi status never fabricates a cloud ONLINE state until hardware heartbeat confirms
     if (mapped.pairingStatus === 'completed') {
       await admin
         .from('devices')
         .update({
-          connection_status: mapped.connectionStatus,
+          connection_status: 'reconnecting',
+          connection_state: 'CONNECTING',
           connection_type: report.connection_type,
           provisioning_status: 'REGISTERED',
-          last_seen_at: nowIso,
         })
         .eq('id', session.device_id);
     }
@@ -199,6 +299,7 @@ export const pairingService = {
     return {
       sessionId,
       ...mapped,
+      connectionStatus: mapped.pairingStatus === 'completed' ? 'reconnecting' : 'offline',
     };
   },
 
@@ -244,7 +345,7 @@ export const pairingService = {
       throw new ApiError(404, 'PAIRING_NOT_FOUND', 'Pairing session not found.');
     }
 
-    if (session.pairing_status === 'completed' || session.pairing_status === 'cancelled') {
+    if (FINALIZED_PAIRING_STATUSES.has(String(session.pairing_status)) || session.consumed_at) {
       throw new ApiError(409, 'PAIRING_ALREADY_FINALIZED', `Pairing session is already ${session.pairing_status}.`);
     }
 
@@ -258,25 +359,26 @@ export const pairingService = {
 
     const { data: creds } = await admin
       .from('device_internal_credentials')
-      .select('device_auth_hash')
+      .select('device_auth_hash, revoked_at')
       .eq('device_id', session.device_id)
       .maybeSingle();
 
-    const secret = creds?.device_auth_hash || getEnv().DEVICE_COMMAND_HMAC_SECRET;
-    if (!secret) {
-      throw new ApiError(503, 'PAIRING_SECRET_UNAVAILABLE', 'Hardware proof key is not configured.');
+    if (creds?.revoked_at) {
+      throw new ApiError(403, 'CREDENTIALS_REVOKED', 'Device credentials have been revoked.');
+    }
+    if (!creds?.device_auth_hash) {
+      throw new ApiError(503, 'PAIRING_SECRET_UNAVAILABLE', 'Per-device hardware proof key is missing.');
     }
 
-    const expectedProof = computeHmacSignature(secret, `${session.id}:${session.device_id}`);
+    const expectedProof = computeHmacSignature(creds.device_auth_hash, `${session.id}:${session.device_id}`);
     if (!timingSafeCompareHex(expectedProof, input.device_proof)) {
-      await admin.from('security_audit_logs').insert({
-        user_id: auth.userId,
-        device_id: session.device_id,
+      await bestEffortAuditLog({
+        userId: auth.userId,
+        deviceId: session.device_id as string,
         action: 'PAIRING_PROOF_REJECTED',
-        resource_type: 'device_pairing_session',
-        resource_id: session.id,
+        resourceType: 'device_pairing_session',
+        resourceId: session.id as string,
         result: 'denied',
-        metadata: {},
       });
       await notificationDispatcherService
         .dispatch({
@@ -296,6 +398,7 @@ export const pairingService = {
       .update({
         pairing_status: 'completed',
         completed_at: nowIso,
+        consumed_at: nowIso,
         wifi_provisioning_ref: input.wifi_provisioning_ref ?? null,
       })
       .eq('id', session.id);
@@ -306,12 +409,15 @@ export const pairingService = {
         owner_id: auth.userId,
         device_status: 'active',
         provisioning_status: 'REGISTERED',
+        connection_status: 'offline',
+        connection_state: 'UNKNOWN',
         ...(input.device_name ? { device_name: input.device_name } : {}),
         registered_at: nowIso,
       })
       .eq('id', session.device_id)
+      .is('owner_id', null)
       .select(
-        'id, owner_id, device_identifier, serial_number, manufacturing_identifier, device_name, device_model, firmware_version, device_status, provisioning_status, connection_type, connection_status, relay_state, registered_at'
+        'id, owner_id, device_identifier, serial_number, manufacturing_identifier, device_name, device_model, firmware_version, device_status, provisioning_status, connection_type, connection_status, connection_state, relay_state, registered_at'
       )
       .single();
 
@@ -325,6 +431,16 @@ export const pairingService = {
       new_owner_id: auth.userId,
       event_type: 'REGISTERED',
       authorized_by_user_id: auth.userId,
+    });
+
+    await bestEffortAuditLog({
+      userId: auth.userId,
+      deviceId: session.device_id as string,
+      action: 'DEVICE_CLAIMED_PAIRING',
+      resourceType: 'device',
+      resourceId: session.device_id as string,
+      result: 'success',
+      metadata: { pairing_method: session.pairing_method },
     });
 
     await notificationDispatcherService

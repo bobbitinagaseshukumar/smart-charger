@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PauseCircle, PlayCircle, RefreshCw, ShieldAlert, Timer } from 'lucide-react';
-import type {
-  AutomationStatusSummary,
-  BatteryTelemetrySnapshot,
-  ChargingRuleConfig,
-  CommandLifecycleStatus,
-  SmartSwitchDevice,
+import {
+  formatBatterySourceLabel,
+  formatChargingLifecycleLabel,
+  formatChargingProtocolLabel,
+  type AutomationStatusSummary,
+  type BatteryTelemetrySnapshot,
+  type ChargingRuleConfig,
+  type CommandLifecycleStatus,
+  type SmartSwitchDevice,
 } from '@smart-switch/shared-types';
 import {
   AppButton,
@@ -22,9 +25,21 @@ function deriveSmartChargingBadge(
   device: SmartSwitchDevice,
   status: AutomationStatusSummary | null
 ): { label: string; tone: 'badge-success' | 'badge-warning' | 'badge-danger' | 'badge-neutral' } {
-  if (!device.isOnline) return { label: 'Offline', tone: 'badge-neutral' };
-  if (device.relayState === 'FAULT' || status?.safetyLocked) {
-    return { label: 'Safety blocked', tone: 'badge-danger' };
+  const lifecycle = status?.chargingLifecycleState ?? device.chargingLifecycleState;
+  if (!device.isOnline || lifecycle === 'DISCONNECTED') {
+    return { label: 'Disconnected', tone: 'badge-neutral' };
+  }
+  if (device.relayState === 'FAULT' || status?.safetyLocked || lifecycle === 'SAFETY_LOCKED') {
+    return { label: 'Safety Locked', tone: 'badge-danger' };
+  }
+  if (lifecycle === 'STARTING' || lifecycle === 'AWAITING_HARDWARE_ACK') {
+    return { label: 'Awaiting Hardware ACK', tone: 'badge-warning' };
+  }
+  if (lifecycle === 'STOPPING') {
+    return { label: 'Stopping', tone: 'badge-warning' };
+  }
+  if (lifecycle === 'FAILED') {
+    return { label: 'Command Failed', tone: 'badge-danger' };
   }
   if (device.activeMode === 'PAUSED' || status?.machineState === 'PAUSED') {
     return { label: 'Automation paused', tone: 'badge-warning' };
@@ -35,8 +50,11 @@ function deriveSmartChargingBadge(
   if (status?.telemetry.freshness === 'UNAVAILABLE' || status?.telemetry.freshness === 'STALE') {
     return { label: 'Telemetry unavailable', tone: 'badge-warning' };
   }
-  if (device.relayState === 'ON') {
+  if (device.relayState === 'ON' || lifecycle === 'CHARGING') {
     return { label: 'Charging', tone: 'badge-success' };
+  }
+  if (lifecycle === 'COMPLETED') {
+    return { label: 'Completed', tone: 'badge-neutral' };
   }
   if (device.activeMode === 'SCHEDULE') {
     return { label: 'Scheduled', tone: 'badge-neutral' };
@@ -44,7 +62,7 @@ function deriveSmartChargingBadge(
   if (device.activeMode === 'AUTO_SOC') {
     return { label: 'Waiting for threshold', tone: 'badge-neutral' };
   }
-  return { label: 'Not charging', tone: 'badge-neutral' };
+  return { label: 'Ready / Idle', tone: 'badge-neutral' };
 }
 
 function formatDurationSeconds(sec: number | null | undefined): string {
@@ -145,17 +163,29 @@ export const ChargingControlPage: React.FC = () => {
     }
   };
 
+  const resolvedSource =
+    statusSummary?.telemetry?.sourceCategory ??
+    selectedDevice?.latestBatterySource ??
+    'UNAVAILABLE';
+
   const telemetrySnapshot: BatteryTelemetrySnapshot | null = statusSummary
     ? {
         percentage: statusSummary.telemetry.percentage,
         source:
-          statusSummary.telemetry.freshness === 'FRESH'
-            ? 'LIVE_OS'
-            : statusSummary.telemetry.percentage !== null
-              ? 'LAST_REPORTED'
-              : 'UNAVAILABLE',
+          statusSummary.telemetry.percentage !== null
+            ? resolvedSource
+            : 'UNAVAILABLE',
+        sourceCategory:
+          statusSummary.telemetry.percentage !== null
+            ? resolvedSource
+            : 'UNAVAILABLE',
+        sourceLabel: formatBatterySourceLabel(
+          statusSummary.telemetry.percentage !== null ? resolvedSource : 'UNAVAILABLE'
+        ),
         platform: 'UNKNOWN',
+        deviceId: selectedDevice?.id ?? null,
         recordedAt: statusSummary.telemetry.reportedAt,
+        isValid: statusSummary.telemetry.freshness === 'FRESH',
         isStale: statusSummary.telemetry.freshness === 'STALE',
       }
     : null;
@@ -231,10 +261,11 @@ export const ChargingControlPage: React.FC = () => {
                       Relay: <strong>{d.relayState}</strong> • Mode: <strong>{d.activeMode}</strong>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-                      Phone Battery:{' '}
                       {d.latestBatteryPercent !== null && d.latestBatteryPercent !== undefined
-                        ? `${d.latestBatteryPercent}%`
-                        : 'Unavailable'}
+                        ? `Device battery: ${d.latestBatteryPercent}% (${formatBatterySourceLabel(
+                            d.latestBatterySource
+                          )})`
+                        : 'Device battery unavailable'}
                       {d.remainingDurationSec ? ` • Remaining: ${formatDurationSeconds(d.remainingDurationSec)}` : ''}
                     </div>
                   </button>
@@ -344,6 +375,66 @@ export const ChargingControlPage: React.FC = () => {
                     {statusSummary?.sync.configurationVersion ?? 0})
                   </strong>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {selectedDevice && (
+            <div className="card">
+              <h2 className="card-title" style={{ marginBottom: 8 }}>
+                Charging Lifecycle, Target Device &amp; USB Power Profile
+              </h2>
+              <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
+                <div>
+                  Authoritative Lifecycle:{' '}
+                  <strong>
+                    {formatChargingLifecycleLabel(
+                      statusSummary?.chargingLifecycleState ?? selectedDevice.chargingLifecycleState
+                    )}
+                  </strong>{' '}
+                  • Hardware Relay: <strong>{selectedDevice.relayState}</strong>
+                </div>
+                <div>
+                  Connected Target Device:{' '}
+                  <strong>
+                    {selectedDevice.activeTargetProfile
+                      ? `${selectedDevice.activeTargetProfile.displayName} (${selectedDevice.activeTargetProfile.category})`
+                      : 'No active target device selected'}
+                  </strong>
+                  {selectedDevice.activeTargetProfile && !selectedDevice.activeTargetProfile.batteryTelemetryAvailable && (
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {' '}— Threshold auto-stop unavailable without target battery telemetry; use Timed or Manual control.
+                    </span>
+                  )}
+                </div>
+                <div>
+                  USB Protocol:{' '}
+                  <strong>
+                    {formatChargingProtocolLabel(selectedDevice.chargingCapability?.detectedProtocol)}
+                  </strong>{' '}
+                  • Negotiated:{' '}
+                  <strong>
+                    {selectedDevice.chargingCapability?.negotiatedVoltageV !== null &&
+                    selectedDevice.chargingCapability?.negotiatedVoltageV !== undefined
+                      ? `${selectedDevice.chargingCapability.negotiatedVoltageV}V / ${
+                          selectedDevice.chargingCapability.negotiatedCurrentA ?? '—'
+                        }A (${selectedDevice.chargingCapability.negotiatedPowerW ?? '—'}W)`
+                      : 'Not negotiated'}
+                  </strong>{' '}
+                  • Verified Max Limit:{' '}
+                  <strong>
+                    {selectedDevice.chargingCapability?.maxVerifiedPowerW !== null &&
+                    selectedDevice.chargingCapability?.maxVerifiedPowerW !== undefined
+                      ? `${selectedDevice.chargingCapability.maxVerifiedPowerW}W`
+                      : 'Unverified (conservative USB limit)'}
+                  </strong>
+                </div>
+                {selectedDevice.pendingCommand && (
+                  <div style={{ color: 'var(--warning)' }}>
+                    Pending Hardware ACK: {selectedDevice.pendingCommand.commandType} (
+                    {selectedDevice.pendingCommand.status}) — Waiting for controller confirmation before reporting final state.
+                  </div>
+                )}
               </div>
             </div>
           )}

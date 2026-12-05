@@ -29,6 +29,8 @@ export interface TelemetryClassification {
   percentage: number | null;
   reportedAt: string | null;
   reason: string;
+  source?: string | null;
+  sourceCategory?: 'DEVICE_HARDWARE' | 'MOBILE_LOCAL' | 'OS_INTEGRATION' | 'UNAVAILABLE';
 }
 
 export interface ScheduleDefinition {

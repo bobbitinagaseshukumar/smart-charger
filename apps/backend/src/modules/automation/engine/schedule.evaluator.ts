@@ -11,24 +11,35 @@ const WEEKDAY_MAP: Record<string, number> = {
   Sat: 6,
 };
 
-interface ZonedWallClock {
+export interface ZonedWallClock {
   dateIso: string; // YYYY-MM-DD
   weekday: number; // 0..6
   minutesSinceMidnight: number;
 }
 
-function getZonedWallClock(timestampMs: number, timeZone: string): ZonedWallClock {
-  validateIanaTimezone(timeZone);
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+const dtfCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let dtf = dtfCache.get(timeZone);
+  if (!dtf) {
+    validateIanaTimezone(timeZone);
+    dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    dtfCache.set(timeZone, dtf);
+  }
+  return dtf;
+}
+
+export function getZonedWallClock(timestampMs: number, timeZone: string): ZonedWallClock {
+  const dtf = getDateTimeFormatter(timeZone);
 
   const parts = dtf.formatToParts(new Date(timestampMs));
   const lookup: Record<string, string> = {};
@@ -220,4 +231,104 @@ export function evaluateSchedules(
       ? 'Outside all enabled charging schedule windows.'
       : 'No enabled charging schedules configured.',
   };
+}
+
+function doesScheduleMatchLocalDay(schedule: ScheduleDefinition, clock: ZonedWallClock): boolean {
+  if (schedule.isOneTime) {
+    return schedule.scheduledDate === clock.dateIso;
+  }
+  return schedule.repeatDays.includes(clock.weekday);
+}
+
+/**
+ * Computes the next upcoming UTC ISO-8601 trigger instant for a schedule,
+ * respecting IANA timezones and DST spring-forward/fall-back transitions.
+ */
+export function getNextScheduleRunIso(
+  schedule: ScheduleDefinition,
+  nowMs: number = Date.now()
+): string | null {
+  if (!schedule.enabled) return null;
+  const startMin = parseMinutes(schedule.startTime);
+  const roundedNow = Math.ceil(nowMs / 60_000) * 60_000;
+  const maxDays = schedule.isOneTime ? 30 : 8;
+
+  for (let dayOffset = 0; dayOffset <= maxDays; dayOffset++) {
+    const dayAnchor = roundedNow + dayOffset * 86_400_000;
+    const anchorClock = getZonedWallClock(dayAnchor, schedule.timezone);
+    const estStartMs = dayAnchor + (startMin - anchorClock.minutesSinceMidnight) * 60_000;
+
+    // Scan +-90 minutes around estimate at 1-minute resolution to handle DST transitions cleanly
+    for (let delta = -90; delta <= 90; delta++) {
+      const candidateMs = estStartMs + delta * 60_000;
+      if (candidateMs <= nowMs) continue;
+      const clock = getZonedWallClock(candidateMs, schedule.timezone);
+      if (!doesScheduleMatchLocalDay(schedule, clock)) continue;
+
+      if (clock.minutesSinceMidnight === startMin) {
+        return new Date(candidateMs).toISOString();
+      }
+
+      // Handle DST spring-forward gap where startMin does not exist on local wall clock
+      const prevClock = getZonedWallClock(candidateMs - 60_000, schedule.timezone);
+      if (
+        prevClock.dateIso === clock.dateIso &&
+        prevClock.minutesSinceMidnight < startMin &&
+        clock.minutesSinceMidnight > startMin
+      ) {
+        return new Date(candidateMs).toISOString();
+      }
+    }
+  }
+
+  return null;
+}
+
+export interface MissedScheduleDetection {
+  scheduleId: string;
+  scheduleName: string;
+  windowKey: string;
+  expectedStartIso: string;
+  reason: string;
+}
+
+/**
+ * Detects enabled schedules whose window start elapsed since `lastCheckMs`
+ * without being recorded in `lastTriggeredWindowKey` (e.g., due to offline/restart).
+ */
+export function detectMissedSchedules(
+  schedules: ScheduleDefinition[],
+  lastCheckMs: number,
+  nowMs: number = Date.now(),
+  graceMinutes = 5
+): MissedScheduleDetection[] {
+  if (nowMs <= lastCheckMs) return [];
+  const lookbackStartMs = Math.max(lastCheckMs, nowMs - 24 * 3_600_000);
+  const missed: MissedScheduleDetection[] = [];
+
+  for (const schedule of schedules) {
+    if (!schedule.enabled) continue;
+    const nextFromLookback = getNextScheduleRunIso(schedule, lookbackStartMs - 60_000);
+    if (!nextFromLookback) continue;
+    const triggerMs = new Date(nextFromLookback).getTime();
+    if (!Number.isFinite(triggerMs) || triggerMs > nowMs - graceMinutes * 60_000) {
+      continue;
+    }
+
+    const triggerClock = getZonedWallClock(triggerMs, schedule.timezone);
+    const windowKey = `${triggerClock.dateIso}#${schedule.id}`;
+    if (schedule.lastTriggeredWindowKey === windowKey) {
+      continue;
+    }
+
+    missed.push({
+      scheduleId: schedule.id,
+      scheduleName: schedule.scheduleName,
+      windowKey,
+      expectedStartIso: nextFromLookback,
+      reason: `Schedule "${schedule.scheduleName}" start time (${schedule.startTime} ${schedule.timezone}) elapsed at ${nextFromLookback} without trigger acknowledgement.`,
+    });
+  }
+
+  return missed;
 }

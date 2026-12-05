@@ -66,6 +66,20 @@ export class SmartSwitchWebSocketGateway {
     return Boolean(ws && ws.readyState === WebSocket.OPEN);
   }
 
+  public disconnectDevice(deviceId: string, reason = 'Device credentials revoked'): boolean {
+    const ws = this.deviceSockets.get(deviceId);
+    this.deviceSockets.delete(deviceId);
+    if (!ws) return false;
+    try {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(4401, reason);
+      }
+    } catch {
+      // Best-effort socket close
+    }
+    return true;
+  }
+
   public attach(server: http.Server): void {
     if (this.wss) return;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });

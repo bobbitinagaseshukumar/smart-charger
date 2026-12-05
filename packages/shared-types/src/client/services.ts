@@ -1,5 +1,7 @@
 import type {
   AccountPreferences,
+  ActivateTargetProfileResponse,
+  AdaptiveChargingDecisionDto,
   AdminAuditLogDto,
   AdminChargingActivityDto,
   AdminDashboardOverviewDto,
@@ -19,9 +21,15 @@ import type {
   AuthUser,
   AutomationAnalyticsResponse,
   AutomationHistoryEntry,
+  AutomationRuleExecutionRecord,
   AutomationRuleItem,
   AutomationStatusSummary,
+  BatteryLongevityInsightDto,
   ChangePasswordRequest,
+  ChargingOptimizationMode,
+  ChargingOptimizationOverviewDto,
+  ChargingOptimizationPreferenceDto,
+  ChargingRateEstimateDto,
   ChargingSessionDetailBundle,
   ChargingSessionRecord,
   ChargingTrendsResponse,
@@ -33,6 +41,7 @@ import type {
   CreateRoomRequest,
   CreateScheduleRequest,
   CreateSupportTicketRequest,
+  CreateTargetProfileRequest,
   CriticalAlertItem,
   DashboardOverviewResponse,
   DeleteAccountRequest,
@@ -45,18 +54,38 @@ import type {
   DeviceCommandEntry,
   DeviceDetailBundle,
   DeviceDiagnosticReportDto,
+  DeviceFaultDetailDto,
   DeviceFaultDto,
+  DeviceFullDiagnosticsSnapshotDto,
   DeviceGroup,
   DeviceHealthSnapshotDto,
   DeviceListFilters,
+  DeviceProtocolCompatibilityOverviewDto,
   DeviceRoom,
+  DeviceSafetyOverviewDto,
+  DeviceTroubleshootingEventDto,
+  DeviceUsbPdCapabilityOverviewDto,
+  DiagnosticFindingDto,
+  DiagnosticRunSummaryDto,
+  DiagnosticTimelineEventDto,
   EmailDeliveryListResponse,
+  EnergyDashboardOverviewDto,
+  EnergyPeriodBucketDto,
+  EnergySavingInsightDto,
+  EnergyTariffPeriodDto,
+  EnergyTariffProfileDto,
+  GenerateTariffPlanRequestDto,
+  SessionEnergyCostBreakdownDto,
+  SupportedTariffCurrency,
+  TariffAwareChargingPlanDto,
+  TariffPlanEventDto,
   FirmwareJobStartResponseDto,
   FirmwareReleaseChannel,
   FirmwareReleaseDto,
   FirmwareReleaseStatus,
   FirmwareRolloutPolicyDto,
   FirmwareUpdateCheckDto,
+  FirmwareUpdateJobDetailDto,
   FirmwareUpdateJobDto,
   ForgotPasswordRequest,
   HelpArticleDto,
@@ -74,6 +103,9 @@ import type {
   PairingClaimIntentRequest,
   PairingClaimIntentResponse,
   PairingConfirmRequest,
+  ProtocolFallbackEventDto,
+  ProtocolRegistryEntryDto,
+  ProtocolSelectionEventDto,
   RealtimeDeviceEvent,
   RegisterRequest,
   RegisterResponse,
@@ -85,6 +117,8 @@ import type {
   ResendLoginOtpRequest,
   ResendRegistrationOtpRequest,
   ResetPasswordRequest,
+  SafetyPolicyDto,
+  SafetyRecoveryEligibilityDto,
   SecurityOverviewResponse,
   SecuritySessionInfo,
   SimulatorDeviceDetailDto,
@@ -104,8 +138,12 @@ import type {
   UpdateProfileRequest,
   UpdateRoomRequest,
   UpdateRuleRequest,
+  UpdateTargetProfileRequest,
   UploadAvatarRequest,
   UploadAvatarResponse,
+  UsbPdContractDto,
+  UsbPdNegotiationEventDto,
+  UsbPdPowerLimitExplanationDto,
   VerifyLoginOtpRequest,
   VerifyPasswordOtpRequest,
   VerifyPasswordOtpResponse,
@@ -119,6 +157,7 @@ import type {
   ChargingRuleConfig,
   ChargingSchedule,
   SmartSwitchDevice,
+  TargetDeviceProfile,
 } from '../domain/charging';
 import { SmartSwitchHttpClient } from './httpClient';
 
@@ -591,6 +630,101 @@ export function createDeviceService(http: SmartSwitchHttpClient) {
         body: payload,
         signal,
       }),
+
+    rotateCredentials: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ rotated: boolean; rotatedAt: string; credentialVersion?: number }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/rotate-credentials`, {
+        method: 'POST',
+        signal,
+      }),
+
+    revokeDeviceAccess: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ revoked: boolean; deviceId: string; provisioningStatus: string }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/revoke`, {
+        method: 'POST',
+        signal,
+      }),
+
+    transferOwnership: (
+      deviceId: string,
+      payload: { target_owner_email: string; device_proof: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ transferred: boolean; credentialsRotated: boolean }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/transfer-ownership`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    reconcileCloud: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ deviceId: string; expiredCommandIds: string[]; deliveredPendingCommandIds: string[] }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/cloud/reconcile`, {
+        method: 'POST',
+        signal,
+      }),
+
+    listTargetProfiles: (
+      deviceId: string,
+      includeArchived = false,
+      signal?: AbortSignal
+    ): Promise<ApiResult<TargetDeviceProfile[]>> =>
+      http.request<TargetDeviceProfile[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/profiles${includeArchived ? '?includeArchived=true' : ''}`,
+        { signal }
+      ),
+
+    createTargetProfile: (
+      deviceId: string,
+      payload: CreateTargetProfileRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<TargetDeviceProfile>> =>
+      http.request<TargetDeviceProfile>(`/api/devices/${encodeURIComponent(deviceId)}/profiles`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateTargetProfile: (
+      deviceId: string,
+      profileId: string,
+      payload: UpdateTargetProfileRequest,
+      signal?: AbortSignal
+    ): Promise<ApiResult<TargetDeviceProfile>> =>
+      http.request<TargetDeviceProfile>(
+        `/api/devices/${encodeURIComponent(deviceId)}/profiles/${encodeURIComponent(profileId)}`,
+        { method: 'PATCH', body: payload, signal }
+      ),
+
+    activateTargetProfile: (
+      deviceId: string,
+      profileId: string,
+      options?: { stopActiveCharging?: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<ActivateTargetProfileResponse>> =>
+      http.request<ActivateTargetProfileResponse>(
+        `/api/devices/${encodeURIComponent(deviceId)}/profiles/${encodeURIComponent(profileId)}/activate`,
+        {
+          method: 'POST',
+          body: { stopActiveCharging: Boolean(options?.stopActiveCharging) },
+          signal,
+        }
+      ),
+
+    archiveTargetProfile: (
+      deviceId: string,
+      profileId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ archived: boolean; profileId: string }>> =>
+      http.request<{ archived: boolean; profileId: string }>(
+        `/api/devices/${encodeURIComponent(deviceId)}/profiles/${encodeURIComponent(profileId)}`,
+        { method: 'DELETE', signal }
+      ),
   };
 }
 
@@ -645,11 +779,40 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
         signal,
       }),
 
-    listCustomRules: (deviceId: string, signal?: AbortSignal): Promise<ApiResult<AutomationRuleItem[]>> =>
-      http.request<AutomationRuleItem[]>(
-        `/api/devices/${encodeURIComponent(deviceId)}/automation/rules`,
+    listCustomRules: (
+      deviceId: string,
+      optionsOrSignal?: { includeArchived?: boolean } | AbortSignal,
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationRuleItem[]>> => {
+      const resolvedSignal =
+        optionsOrSignal && typeof (optionsOrSignal as AbortSignal).aborted === 'boolean'
+          ? (optionsOrSignal as AbortSignal)
+          : signal;
+      const includeArchived =
+        optionsOrSignal &&
+        typeof (optionsOrSignal as { includeArchived?: boolean }).includeArchived === 'boolean' &&
+        (optionsOrSignal as { includeArchived?: boolean }).includeArchived;
+      const qs = includeArchived ? '?includeArchived=true' : '';
+      return http.request<AutomationRuleItem[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/rules${qs}`,
+        { signal: resolvedSignal }
+      );
+    },
+
+    listRuleExecutions: (
+      deviceId: string,
+      options?: { ruleId?: string; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AutomationRuleExecutionRecord[]>> => {
+      const qs = new URLSearchParams();
+      if (options?.ruleId) qs.set('ruleId', options.ruleId);
+      if (options?.limit) qs.set('limit', String(options.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return http.request<AutomationRuleExecutionRecord[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/automation/rules/executions${suffix}`,
         { signal }
-      ),
+      );
+    },
 
     createCustomRule: (
       deviceId: string,
@@ -662,11 +825,15 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
           method: 'POST',
           body: {
             rule_name: payload.ruleName,
+            ...(payload.description !== undefined ? { description: payload.description } : {}),
+            ...(payload.targetProfileId !== undefined ? { target_profile_id: payload.targetProfileId } : {}),
             rule_type: payload.ruleType,
             trigger_condition: payload.triggerCondition,
             action: payload.action,
             priority: payload.priority ?? 10,
             enabled: payload.enabled ?? true,
+            ...(payload.timezone ? { timezone: payload.timezone } : {}),
+            ...(payload.executionLimits ? { execution_limits: payload.executionLimits } : {}),
           },
           signal,
         }
@@ -681,12 +848,23 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
         method: 'PATCH',
         body: {
           ...(payload.ruleName !== undefined ? { rule_name: payload.ruleName } : {}),
+          ...(payload.description !== undefined ? { description: payload.description } : {}),
+          ...(payload.targetProfileId !== undefined ? { target_profile_id: payload.targetProfileId } : {}),
           ...(payload.ruleType !== undefined ? { rule_type: payload.ruleType } : {}),
           ...(payload.triggerCondition !== undefined ? { trigger_condition: payload.triggerCondition } : {}),
           ...(payload.action !== undefined ? { action: payload.action } : {}),
           ...(payload.priority !== undefined ? { priority: payload.priority } : {}),
           ...(payload.enabled !== undefined ? { enabled: payload.enabled } : {}),
+          ...(payload.timezone !== undefined ? { timezone: payload.timezone } : {}),
+          ...(payload.executionLimits !== undefined ? { execution_limits: payload.executionLimits } : {}),
+          ...(payload.archived !== undefined ? { archived: payload.archived } : {}),
         },
+        signal,
+      }),
+
+    archiveCustomRule: (ruleId: string, signal?: AbortSignal): Promise<ApiResult<AutomationRuleItem>> =>
+      http.request<AutomationRuleItem>(`/api/automation/${encodeURIComponent(ruleId)}/archive`, {
+        method: 'POST',
         signal,
       }),
 
@@ -755,6 +933,7 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
           timezone: payload.timezone,
           repeat_days: payload.daysOfWeek,
           repeat_weekly: payload.repeatWeekly,
+          ...(payload.targetProfileId !== undefined ? { target_profile_id: payload.targetProfileId } : {}),
           is_one_time: payload.isOneTime ?? false,
           scheduled_date: payload.scheduledDate ?? null,
           schedule_action: payload.scheduleAction ?? 'CHARGE_WINDOW',
@@ -779,6 +958,7 @@ export function createAutomationService(http: SmartSwitchHttpClient) {
             ...(payload.startTimeLocal !== undefined ? { start_time: payload.startTimeLocal } : {}),
             ...(payload.endTimeLocal !== undefined ? { end_time: payload.endTimeLocal } : {}),
             ...(payload.timezone !== undefined ? { timezone: payload.timezone } : {}),
+            ...(payload.targetProfileId !== undefined ? { target_profile_id: payload.targetProfileId } : {}),
             ...(payload.daysOfWeek !== undefined ? { repeat_days: payload.daysOfWeek } : {}),
             ...(payload.repeatWeekly !== undefined ? { repeat_weekly: payload.repeatWeekly } : {}),
             ...(payload.isOneTime !== undefined ? { is_one_time: payload.isOneTime } : {}),
@@ -823,14 +1003,264 @@ export function createChargingService(http: SmartSwitchHttpClient) {
 
     reportPhoneBattery: (
       deviceId: string,
-      telemetry: { phoneSocPercent: number; platform: 'ANDROID' | 'IOS'; source: string; recordedAt: string },
+      telemetry: {
+        phoneSocPercent?: number | null;
+        batteryPercentage?: number | null;
+        chargingState?: 'charging' | 'not_charging' | 'idle' | 'unknown';
+        platform?: 'ANDROID' | 'IOS';
+        source?: 'phone_os_android' | 'phone_os_ios' | 'phone_shortcut_ios' | 'mobile_local';
+        clientDeviceId?: string;
+        recordedAt: string;
+      },
       signal?: AbortSignal
-    ): Promise<ApiResult<{ accepted: boolean }>> =>
-      http.request(`/api/devices/${encodeURIComponent(deviceId)}/telemetry`, {
+    ): Promise<
+      ApiResult<{
+        accepted: boolean;
+        deduplicated?: boolean;
+        sourceCategory?: string;
+        targetAssociated?: boolean;
+        reason?: string;
+      }>
+    > =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/mobile-telemetry`, {
         method: 'POST',
-        body: telemetry,
+        body: {
+          battery_percentage:
+            telemetry.batteryPercentage !== undefined
+              ? telemetry.batteryPercentage
+              : telemetry.phoneSocPercent ?? null,
+          charging_state: telemetry.chargingState ?? 'unknown',
+          source:
+            telemetry.source ??
+            (telemetry.platform === 'IOS' ? 'phone_os_ios' : 'phone_os_android'),
+          client_device_id: telemetry.clientDeviceId ?? 'mobile-app-client',
+          reported_at: telemetry.recordedAt,
+        },
         signal,
       }),
+
+    getDeviceCapabilities: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceUsbPdCapabilityOverviewDto>> =>
+      http.request<DeviceUsbPdCapabilityOverviewDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/usb-pd/capabilities`,
+        { signal }
+      ),
+
+    getCurrentContract: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ activeContract: UsbPdContractDto | null; negotiationState: string; eprActive: boolean; ppsActive: boolean }>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/usb-pd/contract`,
+        { signal }
+      ),
+
+    listNegotiationHistory: (
+      deviceId: string,
+      params?: { limit?: number; page?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: UsbPdNegotiationEventDto[]; contracts: UsbPdContractDto[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.limit) qs.set('limit', String(params.limit));
+      if (params?.page) qs.set('page', String(params.page));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/usb-pd/negotiations${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    requestPowerTarget: (
+      deviceId: string,
+      payload: {
+        requestedPowerW?: number;
+        requestedVoltageV?: number;
+        requestedCurrentA?: number;
+        mode?: 'AUTO' | 'FIXED_PDO' | 'PPS_APDO' | 'EPR_FIXED_PDO' | 'EPR_AVS';
+        requestEpr?: boolean;
+      },
+      signal?: AbortSignal
+    ): Promise<
+      ApiResult<{
+        approved: boolean;
+        decision: 'ACCEPTED' | 'REDUCED' | 'REJECTED' | 'CONSERVATIVE_BASELINE';
+        requestedPowerW: number | null;
+        approvedPowerW: number;
+        explanation: UsbPdPowerLimitExplanationDto;
+        commandDispatched: boolean;
+        commandStatus: string | null;
+      }>
+    > =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/usb-pd/power-target`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getPowerLimitExplanation: (
+      deviceId: string,
+      requestedPowerW?: number,
+      signal?: AbortSignal
+    ): Promise<ApiResult<UsbPdPowerLimitExplanationDto>> => {
+      const q =
+        typeof requestedPowerW === 'number' && Number.isFinite(requestedPowerW)
+          ? `?requestedPowerW=${encodeURIComponent(String(requestedPowerW))}`
+          : '';
+      return http.request<UsbPdPowerLimitExplanationDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/usb-pd/power-limit${q}`,
+        { signal }
+      );
+    },
+
+    getProtocolRegistry: (
+      signal?: AbortSignal
+    ): Promise<ApiResult<ProtocolRegistryEntryDto[]>> =>
+      http.request<ProtocolRegistryEntryDto[]>('/api/protocols/registry', { signal }),
+
+    getDeviceProtocolCompatibility: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceProtocolCompatibilityOverviewDto>> =>
+      http.request<DeviceProtocolCompatibilityOverviewDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/protocols/compatibility`,
+        { signal }
+      ),
+
+    assessDeviceProtocolCompatibility: (
+      deviceId: string,
+      payload?: { requestedProtocolId?: string; requestedPowerW?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceProtocolCompatibilityOverviewDto>> =>
+      http.request<DeviceProtocolCompatibilityOverviewDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/protocols/assess`,
+        { method: 'POST', body: payload ?? {}, signal }
+      ),
+
+    selectSupportedProtocol: (
+      deviceId: string,
+      payload: { protocolId: string; requestedPowerW?: number },
+      signal?: AbortSignal
+    ): Promise<
+      ApiResult<{
+        selectedProtocolId: string;
+        fallbackActivated: boolean;
+        fallbackReason: string | null;
+        approvedPowerW: number;
+        commandDispatched: boolean;
+        overview: DeviceProtocolCompatibilityOverviewDto;
+      }>
+    > =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/protocols/select`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    listProtocolFallbackHistory: (
+      deviceId: string,
+      params?: { page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: ProtocolFallbackEventDto[]; selectionEvents: ProtocolSelectionEventDto[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/protocols/fallback-history${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    getOptimizationOverview: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<ChargingOptimizationOverviewDto>> =>
+      http.request<ChargingOptimizationOverviewDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/overview`,
+        { signal }
+      ),
+
+    updateOptimizationPreferences: (
+      deviceId: string,
+      payload: Partial<{
+        targetProfileId: string | null;
+        enabled: boolean;
+        optimizationMode: ChargingOptimizationMode;
+        startBelowPercent: number;
+        stopAtPercent: number;
+        minRestartThresholdPercent: number;
+        maxTargetPercent: number;
+        fullChargeRequested: boolean;
+        hysteresisPercent: number;
+        maxChargingDurationMinutes: number;
+        overnightDepartureTime: string | null;
+        dailyWindowStart: string | null;
+        dailyWindowEnd: string | null;
+        timezone: string;
+        syncAutomationMode: boolean;
+      }>,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ preferences: ChargingOptimizationPreferenceDto; decision: AdaptiveChargingDecisionDto }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/optimization/preferences`, {
+        method: 'PUT',
+        body: payload,
+        signal,
+      }),
+
+    assessOptimizationPlan: (
+      deviceId: string,
+      payload?: { executeDecision?: boolean; forceMode?: ChargingOptimizationMode },
+      signal?: AbortSignal
+    ): Promise<ApiResult<AdaptiveChargingDecisionDto>> =>
+      http.request<AdaptiveChargingDecisionDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/assess`,
+        { method: 'POST', body: payload ?? {}, signal }
+      ),
+
+    listOptimizationDecisions: (
+      deviceId: string,
+      params?: { page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: AdaptiveChargingDecisionDto[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/decisions${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    getChargingRateEstimate: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<ChargingRateEstimateDto>> =>
+      http.request<ChargingRateEstimateDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/rate-estimate`,
+        { signal }
+      ),
+
+    getBatteryLongevityInsights: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ insights: BatteryLongevityInsightDto[]; healthAndCycleDisclaimer: string }>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/insights`,
+        { signal }
+      ),
+
+    setProfileOptimizationEnabled: (
+      deviceId: string,
+      payload: { targetProfileId: string | null; enabled: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ enabled: boolean; targetProfileId: string | null; preferences: ChargingOptimizationPreferenceDto }>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/optimization/profile-toggle`,
+        { method: 'POST', body: payload, signal }
+      ),
   };
 }
 
@@ -989,17 +1419,33 @@ export function createNotificationService(http: SmartSwitchHttpClient) {
       }),
 
     registerPushToken: (
-      payload: { token: string; platform: 'android' | 'ios' | 'web'; provider?: 'expo' | 'fcm' | 'apns'; deviceLabel?: string },
+      payload: {
+        token: string;
+        platform: 'android' | 'ios' | 'web';
+        provider?: 'expo' | 'fcm' | 'apns';
+        deviceLabel?: string;
+        installationId?: string;
+      },
       signal?: AbortSignal
     ): Promise<ApiResult<{ id: string }>> =>
       http.request('/api/notifications/push-tokens', { method: 'POST', body: payload, signal }),
 
-    revokePushToken: (token?: string, signal?: AbortSignal): Promise<ApiResult<{ revoked: boolean }>> =>
-      http.request('/api/notifications/push-tokens', {
+    revokePushToken: (
+      tokenOrOptions?: string | { token?: string; installationId?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ revoked: boolean }>> => {
+      const body =
+        typeof tokenOrOptions === 'string'
+          ? { token: tokenOrOptions }
+          : tokenOrOptions && (tokenOrOptions.token || tokenOrOptions.installationId)
+            ? tokenOrOptions
+            : undefined;
+      return http.request('/api/notifications/push-tokens', {
         method: 'DELETE',
-        body: token ? { token } : undefined,
+        body,
         signal,
-      }),
+      });
+    },
   };
 }
 
@@ -1074,8 +1520,14 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
     listSessions: (
       params?: {
         deviceId?: string;
+        targetProfileId?: string;
+        category?: string;
+        search?: string;
         status?: string;
         mode?: string;
+        stopReason?: string;
+        sortBy?: 'started_at' | 'duration' | 'energy' | 'peak_power';
+        sort?: 'asc' | 'desc';
         from?: string;
         to?: string;
         page?: number;
@@ -1085,8 +1537,14 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
     ): Promise<ApiResult<{ items: ChargingSessionRecord[]; page: number; limit: number; total: number | null }>> => {
       const qs = new URLSearchParams();
       if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.targetProfileId) qs.set('targetProfileId', params.targetProfileId);
+      if (params?.category) qs.set('category', params.category);
+      if (params?.search) qs.set('search', params.search);
       if (params?.status) qs.set('status', params.status);
       if (params?.mode) qs.set('mode', params.mode);
+      if (params?.stopReason) qs.set('stopReason', params.stopReason);
+      if (params?.sortBy) qs.set('sortBy', params.sortBy);
+      if (params?.sort) qs.set('sort', params.sort);
       if (params?.from) qs.set('from', params.from);
       if (params?.to) qs.set('to', params.to);
       if (params?.page) qs.set('page', String(params.page));
@@ -1127,6 +1585,198 @@ export function createAnalyticsService(http: SmartSwitchHttpClient) {
         body: payload,
         signal,
       }),
+
+    getElectricalAnalytics: (
+      params?: { deviceId?: string; from?: string; to?: string; timezone?: string; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<import('../api/contracts').ElectricalTelemetryAnalyticsResponse>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.timezone) qs.set('timezone', params.timezone);
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request<import('../api/contracts').ElectricalTelemetryAnalyticsResponse>(
+        `/api/analytics/electrical${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    getEnergyDashboard: (
+      params?: { deviceId?: string; from?: string; to?: string; timezone?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<EnergyDashboardOverviewDto>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.timezone) qs.set('timezone', params.timezone);
+      const q = qs.toString();
+      return http.request<EnergyDashboardOverviewDto>(
+        `/api/analytics/energy/dashboard${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    getSessionEnergyBreakdown: (
+      sessionId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SessionEnergyCostBreakdownDto>> =>
+      http.request<SessionEnergyCostBreakdownDto>(
+        `/api/analytics/energy/sessions/${encodeURIComponent(sessionId)}`,
+        { signal }
+      ),
+
+    getEnergyAggregates: (
+      params: { granularity: 'daily' | 'weekly' | 'monthly' | 'yearly'; deviceId?: string; from?: string; to?: string; timezone?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ granularity: string; buckets: EnergyPeriodBucketDto[]; missingDataExplanation: string | null }>> => {
+      const qs = new URLSearchParams({ granularity: params.granularity });
+      if (params.deviceId) qs.set('deviceId', params.deviceId);
+      if (params.from) qs.set('from', params.from);
+      if (params.to) qs.set('to', params.to);
+      if (params.timezone) qs.set('timezone', params.timezone);
+      return http.request(`/api/analytics/energy/consumption?${qs.toString()}`, { signal });
+    },
+
+    listTariffs: (signal?: AbortSignal): Promise<ApiResult<EnergyTariffProfileDto[]>> =>
+      http.request<EnergyTariffProfileDto[]>('/api/analytics/energy/tariffs', { signal }),
+
+    createTariff: (
+      payload: {
+        tariffName: string;
+        currency: SupportedTariffCurrency;
+        pricingType: 'FLAT' | 'TIME_OF_USE';
+        pricePerKwh: number;
+        peakPricePerKwh?: number | null;
+        offPeakPricePerKwh?: number | null;
+        fixedDailyCharge?: number;
+        effectiveStartDate: string;
+        effectiveEndDate?: string | null;
+        timezone?: string;
+        isActive?: boolean;
+        periods?: EnergyTariffPeriodDto[];
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<EnergyTariffProfileDto>> =>
+      http.request<EnergyTariffProfileDto>('/api/analytics/energy/tariffs', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    updateTariff: (
+      tariffId: string,
+      payload: Partial<{
+        tariffName: string;
+        currency: SupportedTariffCurrency;
+        pricingType: 'FLAT' | 'TIME_OF_USE';
+        pricePerKwh: number;
+        peakPricePerKwh: number | null;
+        offPeakPricePerKwh: number | null;
+        fixedDailyCharge: number;
+        effectiveStartDate: string;
+        effectiveEndDate: string | null;
+        timezone: string;
+        isActive: boolean;
+        periods: EnergyTariffPeriodDto[];
+      }>,
+      signal?: AbortSignal
+    ): Promise<ApiResult<EnergyTariffProfileDto>> =>
+      http.request<EnergyTariffProfileDto>(
+        `/api/analytics/energy/tariffs/${encodeURIComponent(tariffId)}`,
+        { method: 'PUT', body: payload, signal }
+      ),
+
+    listEnergyCostReports: (
+      params?: { deviceId?: string; from?: string; to?: string; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: SessionEnergyCostBreakdownDto[]; disclaimer: string }>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(`/api/analytics/energy/cost-reports${q ? `?${q}` : ''}`, { signal });
+    },
+
+    getEnergySavingInsights: (
+      params?: { deviceId?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ insights: EnergySavingInsightDto[]; disclaimer: string }>> => {
+      const qs = new URLSearchParams();
+      if (params?.deviceId) qs.set('deviceId', params.deviceId);
+      const q = qs.toString();
+      return http.request(`/api/analytics/energy/insights${q ? `?${q}` : ''}`, { signal });
+    },
+
+    generateTariffChargingPlan: (
+      deviceId: string,
+      payload: GenerateTariffPlanRequestDto,
+      signal?: AbortSignal
+    ): Promise<ApiResult<TariffAwareChargingPlanDto>> =>
+      http.request<TariffAwareChargingPlanDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans/generate`,
+        { method: 'POST', body: payload, signal }
+      ),
+
+    listTariffChargingPlans: (
+      deviceId: string,
+      params?: { limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: TariffAwareChargingPlanDto[]; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    getTariffChargingPlan: (
+      deviceId: string,
+      planId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ plan: TariffAwareChargingPlanDto; events: TariffPlanEventDto[] }>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans/${encodeURIComponent(planId)}`,
+        { signal }
+      ),
+
+    acceptTariffChargingPlan: (
+      deviceId: string,
+      planId: string,
+      payload?: { replaceExisting?: boolean },
+      signal?: AbortSignal
+    ): Promise<ApiResult<TariffAwareChargingPlanDto>> =>
+      http.request<TariffAwareChargingPlanDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans/${encodeURIComponent(planId)}/accept`,
+        { method: 'POST', body: payload ?? {}, signal }
+      ),
+
+    cancelTariffChargingPlan: (
+      deviceId: string,
+      planId: string,
+      payload?: { reason?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<TariffAwareChargingPlanDto>> =>
+      http.request<TariffAwareChargingPlanDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans/${encodeURIComponent(planId)}/cancel`,
+        { method: 'POST', body: payload ?? {}, signal }
+      ),
+
+    refreshTariffChargingPlan: (
+      deviceId: string,
+      planId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<TariffAwareChargingPlanDto>> =>
+      http.request<TariffAwareChargingPlanDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/charging-plans/${encodeURIComponent(planId)}/refresh`,
+        { method: 'POST', body: {}, signal }
+      ),
   };
 }
 
@@ -1137,15 +1787,173 @@ export function createMonitoringService(http: SmartSwitchHttpClient) {
 
     listDeviceFaults: (
       deviceId: string,
-      params?: { status?: 'ACTIVE' | 'RECOVERED'; severity?: 'info' | 'warning' | 'critical' },
+      params?: {
+        status?: 'ACTIVE' | 'RECOVERED';
+        severity?: 'info' | 'warning' | 'critical';
+        domain?: 'ELECTRICAL' | 'THERMAL' | 'CONTROLLER_COMM' | 'SYSTEM';
+        page?: number;
+        limit?: number;
+      },
       signal?: AbortSignal
-    ): Promise<ApiResult<{ items: DeviceFaultDto[]; total: number | null }>> => {
+    ): Promise<ApiResult<{ items: DeviceFaultDto[]; total: number | null; page?: number; limit?: number }>> => {
       const qs = new URLSearchParams();
       if (params?.status) qs.set('status', params.status);
       if (params?.severity) qs.set('severity', params.severity);
+      if (params?.domain) qs.set('domain', params.domain);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
       const q = qs.toString();
-      return http.request(`/api/devices/${encodeURIComponent(deviceId)}/faults${q ? `?${q}` : ''}`, { signal });
+      return http.request(`/api/devices/${encodeURIComponent(deviceId)}/safety/faults${q ? `?${q}` : ''}`, { signal });
     },
+
+    getDeviceSafetyOverview: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceSafetyOverviewDto>> =>
+      http.request<DeviceSafetyOverviewDto>(`/api/devices/${encodeURIComponent(deviceId)}/safety`, { signal }),
+
+    getFaultDetail: (
+      deviceId: string,
+      faultId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceFaultDetailDto>> =>
+      http.request<DeviceFaultDetailDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/safety/faults/${encodeURIComponent(faultId)}`,
+        { signal }
+      ),
+
+    acknowledgeFault: (
+      deviceId: string,
+      faultId: string,
+      payload?: { investigationStatus?: 'ACKNOWLEDGED' | 'INVESTIGATING'; note?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceFaultDto>> =>
+      http.request<DeviceFaultDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/safety/faults/${encodeURIComponent(faultId)}/acknowledge`,
+        { method: 'POST', body: payload ?? {}, signal }
+      ),
+
+    getRecoveryEligibility: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SafetyRecoveryEligibilityDto>> =>
+      http.request<SafetyRecoveryEligibilityDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/safety/recovery-eligibility`,
+        { signal }
+      ),
+
+    requestSafetyRecovery: (
+      deviceId: string,
+      payload: { physicalInspectionConfirmed?: boolean; notes?: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ recovered: boolean; resolvedFaultIds: string[]; eligibility: SafetyRecoveryEligibilityDto }>> =>
+      http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/safety/recover`,
+        { method: 'POST', body: payload, signal }
+      ),
+
+    activateManualSafetyLock: (
+      deviceId: string,
+      payload: { reason: string },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ locked: boolean; reason: string }>> =>
+      http.request(`/api/devices/${encodeURIComponent(deviceId)}/safety/lock`, {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
+
+    getDeviceDiagnosticsOverview: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceFullDiagnosticsSnapshotDto>> =>
+      http.request<DeviceFullDiagnosticsSnapshotDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics`,
+        { signal }
+      ),
+
+    runDeviceDiagnostics: (
+      deviceId: string,
+      payload?: { idempotencyKey?: string; runType?: 'MANUAL' | 'AUTOMATED' | 'SUPPORT_EXPORT' },
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceFullDiagnosticsSnapshotDto>> =>
+      http.request<DeviceFullDiagnosticsSnapshotDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/run`,
+        {
+          method: 'POST',
+          body: payload ?? {},
+          signal,
+        }
+      ),
+
+    listDiagnosticHistory: (
+      deviceId: string,
+      params?: { page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: DiagnosticRunSummaryDto[]; page: number; limit: number; total: number | null }>> => {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/history${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    listDiagnosticRunFindings: (
+      deviceId: string,
+      runId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<DiagnosticFindingDto[]>> =>
+      http.request<DiagnosticFindingDto[]>(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/runs/${encodeURIComponent(runId)}/findings`,
+        { signal }
+      ),
+
+    getDiagnosticTimeline: (
+      deviceId: string,
+      params?: { page?: number; limit?: number },
+      signal?: AbortSignal
+    ): Promise<ApiResult<{ items: DiagnosticTimelineEventDto[]; page: number; limit: number; total: number | null; unavailableSources: string[] }>> => {
+      const qs = new URLSearchParams();
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const q = qs.toString();
+      return http.request(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/timeline${q ? `?${q}` : ''}`,
+        { signal }
+      );
+    },
+
+    exportDiagnosticReportJson: (
+      deviceId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<Record<string, unknown>>> =>
+      http.request<Record<string, unknown>>(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/export?format=json`,
+        { signal }
+      ),
+
+    recordTroubleshootingAction: (
+      deviceId: string,
+      payload: {
+        findingCode: string;
+        actionKey: string;
+        selectedRecommendation: string;
+        userConfirmed?: boolean;
+        diagnosticRunId?: string | null;
+      },
+      signal?: AbortSignal
+    ): Promise<ApiResult<DeviceTroubleshootingEventDto>> =>
+      http.request<DeviceTroubleshootingEventDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/diagnostics/troubleshooting-actions`,
+        {
+          method: 'POST',
+          body: payload,
+          signal,
+        }
+      ),
   };
 }
 
@@ -1806,6 +2614,10 @@ export function createAdminService(http: SmartSwitchHttpClient) {
         hardwareModel: string;
         compatibleRevisions: string[];
         minBootloaderVersion?: string | null;
+        minCurrentVersion?: string | null;
+        requiredFlashKb?: number | null;
+        requiredFeatures?: string[];
+        isMandatory?: boolean;
         releaseChannel: FirmwareReleaseChannel;
         releaseNotes: string;
         binaryBase64: string;
@@ -1850,6 +2662,19 @@ export function createAdminService(http: SmartSwitchHttpClient) {
       const q = qs.toString();
       return http.request<AdminFirmwareHistoryResponseDto>(`/api/admin/firmware/history${q ? `?${q}` : ''}`, { signal });
     },
+
+    listSafetyPolicies: (signal?: AbortSignal): Promise<ApiResult<SafetyPolicyDto[]>> =>
+      http.request<SafetyPolicyDto[]>('/api/admin/safety/policies', { signal }),
+
+    createSafetyPolicy: (
+      payload: Omit<SafetyPolicyDto, 'id' | 'createdAt'>,
+      signal?: AbortSignal
+    ): Promise<ApiResult<SafetyPolicyDto>> =>
+      http.request<SafetyPolicyDto>('/api/admin/safety/policies', {
+        method: 'POST',
+        body: payload,
+        signal,
+      }),
 
     listSimulatorDevices: (signal?: AbortSignal): Promise<ApiResult<SimulatorVirtualDeviceDto[]>> =>
       http.request<SimulatorVirtualDeviceDto[]>('/api/admin/simulator/devices', { signal }),
@@ -2068,7 +2893,7 @@ export function createFirmwareService(http: SmartSwitchHttpClient) {
 
     startDeviceUpdate: (
       deviceId: string,
-      payload: { releaseId: string; method: 'wifi' | 'ble' },
+      payload: { releaseId: string; method: 'wifi' | 'ble'; idempotencyKey?: string },
       signal?: AbortSignal
     ): Promise<ApiResult<FirmwareJobStartResponseDto>> =>
       http.request<FirmwareJobStartResponseDto>(`/api/devices/${encodeURIComponent(deviceId)}/firmware/update`, {
@@ -2076,6 +2901,16 @@ export function createFirmwareService(http: SmartSwitchHttpClient) {
         body: payload,
         signal,
       }),
+
+    getUpdateJobDetail: (
+      deviceId: string,
+      jobId: string,
+      signal?: AbortSignal
+    ): Promise<ApiResult<FirmwareUpdateJobDetailDto>> =>
+      http.request<FirmwareUpdateJobDetailDto>(
+        `/api/devices/${encodeURIComponent(deviceId)}/firmware/jobs/${encodeURIComponent(jobId)}`,
+        { signal }
+      ),
 
     cancelUpdateJob: (
       deviceId: string,

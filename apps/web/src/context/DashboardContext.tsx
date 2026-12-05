@@ -116,12 +116,21 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [isAuthenticated]);
 
   const lastEventWatermarkRef = useRef<Map<string, number>>(new Map());
+  const lastTelemetrySeqRef = useRef<Map<string, number>>(new Map());
+  const lastTelemetryRefreshMsRef = useRef<Map<string, number>>(new Map());
   const prevWsStateRef = useRef<WebSocketConnectionState>(wsState);
 
   useEffect(() => {
     const unsubState = webServices.websocket.onStateChange((next) => {
       setWsState(next);
       setWsFailureReason(webServices.websocket.getLastFailureReason());
+      if (next === 'DISCONNECTED' || next === 'RECONNECTING' || next === 'FAILED') {
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.liveElectrical ? { ...d, liveElectrical: { ...d.liveElectrical, isStale: true } } : d
+          )
+        );
+      }
     });
     const unsubEvent = webServices.websocket.onEvent((evt) => {
       const eventMs = evt.timestamp ? new Date(evt.timestamp).getTime() : Date.now();
@@ -132,13 +141,84 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       lastEventWatermarkRef.current.set(dedupKey, Number.isFinite(eventMs) ? eventMs : Date.now());
 
-      if (
+      if (evt.type === 'telemetry.received' && evt.deviceId) {
+        const ctrl = (evt.payload as { controllerTelemetry?: Record<string, unknown> } | undefined)
+          ?.controllerTelemetry;
+        if (ctrl) {
+          const seq = typeof ctrl.telemetrySeq === 'number' ? ctrl.telemetrySeq : null;
+          if (seq !== null) {
+            const prevSeq = lastTelemetrySeqRef.current.get(evt.deviceId) ?? -1;
+            if (seq <= prevSeq) return;
+            lastTelemetrySeqRef.current.set(evt.deviceId, seq);
+          }
+
+          setDevices((prev) =>
+            prev.map((d) =>
+              d.id === evt.deviceId
+                ? {
+                    ...d,
+                    isOnline: true,
+                    relayState: (ctrl.actualSwitchState as SmartSwitchDevice['relayState']) ?? d.relayState,
+                    lastSeenAt: typeof ctrl.reportedAt === 'string' ? ctrl.reportedAt : d.lastSeenAt,
+                    liveElectrical: {
+                      voltageV: typeof ctrl.outputVoltageV === 'number' ? ctrl.outputVoltageV : null,
+                      currentA: typeof ctrl.outputCurrentA === 'number' ? ctrl.outputCurrentA : null,
+                      calculatedPowerW:
+                        typeof ctrl.calculatedPowerW === 'number'
+                          ? ctrl.calculatedPowerW
+                          : typeof ctrl.powerW === 'number'
+                          ? ctrl.powerW
+                          : null,
+                      reportedPowerW: typeof ctrl.reportedPowerW === 'number' ? ctrl.reportedPowerW : null,
+                      energyWh: typeof ctrl.energyWh === 'number' ? ctrl.energyWh : null,
+                      energyMethod:
+                        (ctrl.energyMethod as NonNullable<SmartSwitchDevice['liveElectrical']>['energyMethod']) ??
+                        'unavailable',
+                      chargerTempC: typeof ctrl.temperatureC === 'number' ? ctrl.temperatureC : null,
+                      connectorTempC:
+                        typeof ctrl.connectorTemperatureC === 'number' ? ctrl.connectorTemperatureC : null,
+                      thermalState:
+                        (ctrl.thermalState as NonNullable<SmartSwitchDevice['liveElectrical']>['thermalState']) ??
+                        'UNAVAILABLE',
+                      sensorId: typeof ctrl.sensorId === 'string' ? ctrl.sensorId : null,
+                      calibrationStatus:
+                        (ctrl.calibrationStatus as NonNullable<
+                          SmartSwitchDevice['liveElectrical']
+                        >['calibrationStatus']) ?? 'unknown',
+                      measurementValid: ctrl.measurementValid !== false,
+                      telemetrySeq: seq,
+                      targetProfileId: typeof ctrl.targetProfileId === 'string' ? ctrl.targetProfileId : null,
+                      chargingSessionId:
+                        typeof ctrl.chargingSessionId === 'string' ? ctrl.chargingSessionId : null,
+                      lastTelemetryAt:
+                        typeof ctrl.reportedAt === 'string' ? ctrl.reportedAt : evt.timestamp ?? null,
+                      isStale: false,
+                    },
+                  }
+                : d
+            )
+          );
+
+          const isCriticalSafety =
+            ctrl.safetyLocked === true ||
+            ctrl.actualSwitchState === 'FAULT' ||
+            ctrl.thermalState === 'CRITICAL' ||
+            Boolean(ctrl.faultState);
+          const nowMs = Date.now();
+          const lastRefresh = lastTelemetryRefreshMsRef.current.get(evt.deviceId) ?? 0;
+          if (isCriticalSafety || nowMs - lastRefresh >= 3000) {
+            lastTelemetryRefreshMsRef.current.set(evt.deviceId, nowMs);
+            void refreshOverview();
+          }
+          return;
+        }
+        void refreshOverview();
+      } else if (
         evt.type === 'device.status_changed' ||
         evt.type === 'device.connectivity' ||
         evt.type === 'device.status.updated' ||
         evt.type === 'device.connected' ||
         evt.type === 'device.disconnected' ||
-        evt.type === 'telemetry.received' ||
         evt.type === 'charging.configuration.updated'
       ) {
         void refreshOverview();
@@ -167,11 +247,12 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       prevWsStateRef.current !== 'CONNECTED' &&
       wsState === 'CONNECTED'
     ) {
+      void refreshOverview();
       void refreshNotifications();
       void refreshCriticalAlerts();
     }
     prevWsStateRef.current = wsState;
-  }, [isAuthenticated, wsState, refreshNotifications, refreshCriticalAlerts]);
+  }, [isAuthenticated, wsState, refreshOverview, refreshNotifications, refreshCriticalAlerts]);
 
   useEffect(() => {
     if (isAuthenticated) {

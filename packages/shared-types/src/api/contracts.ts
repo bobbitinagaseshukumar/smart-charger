@@ -8,6 +8,9 @@ import type {
   NotificationCategory,
   RelayState,
   SmartSwitchDevice,
+  StaleTelemetryPolicy,
+  TargetDeviceCategory,
+  TargetDeviceProfile,
 } from '../domain/charging';
 
 export interface ApiError {
@@ -322,10 +325,12 @@ export interface DashboardOverviewResponse {
 export interface PairingClaimIntentRequest {
   publicDeviceId: string;
   claimCode: string;
+  qrRawPayload?: string;
 }
 
 export interface PairingClaimIntentResponse {
   pairingSessionId: string;
+  deviceId?: string;
   publicDeviceId: string;
   bleChallengeToken: string;
   expiresAt: string;
@@ -377,6 +382,7 @@ export interface CreateScheduleRequest {
   repeatWeekly: boolean;
   enabled: boolean;
   timezone: string;
+  targetProfileId?: string | null;
   isOneTime?: boolean;
   scheduledDate?: string | null;
   scheduleAction?: 'CHARGE_WINDOW' | 'START_ONLY' | 'STOP_ONLY';
@@ -391,37 +397,100 @@ export type AutomationRuleType =
   | 'low_battery_auto_start'
   | 'high_battery_auto_stop'
   | 'stale_telemetry_pause'
-  | 'device_offline_fallback';
+  | 'device_offline_fallback'
+  | 'temperature_guard'
+  | 'connectivity_alert'
+  | 'custom_condition'
+  | 'TIME_BASED'
+  | 'DURATION_BASED'
+  | 'BATTERY_THRESHOLD'
+  | 'TEMPERATURE_GUARD'
+  | 'DEVICE_CONNECTION'
+  | 'MANUAL_OVERRIDE';
+
+export type AutomationRuleActionType =
+  | 'POWER_ON'
+  | 'POWER_OFF'
+  | 'PAUSE_AUTOMATION'
+  | 'HOLD_OFF'
+  | 'ENABLE_RULE_CONTROL'
+  | 'NOTIFY_ONLY';
+
+export interface AutomationRuleExecutionLimits {
+  cooldownMinutes?: number;
+  maxExecutionsPerDay?: number;
+  maxRetries?: number;
+  requireTargetTelemetry?: boolean;
+  allowWhileOffline?: boolean;
+}
 
 export interface AutomationRuleItem {
   id: string;
   deviceId: string;
+  targetProfileId?: string | null;
   ruleName: string;
+  description?: string | null;
   ruleType: AutomationRuleType;
   triggerCondition: Record<string, unknown>;
   action: Record<string, unknown>;
   priority: number;
   enabled: boolean;
+  timezone?: string;
+  executionLimits?: AutomationRuleExecutionLimits;
+  lastExecutedAt?: string | null;
+  nextExecutionAt?: string | null;
+  lastResult?: string | null;
+  failureReason?: string | null;
+  retryCount?: number;
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface AutomationRuleExecutionRecord {
+  id: string;
+  ruleId: string | null;
+  deviceId: string;
+  targetProfileId: string | null;
+  ruleName: string;
+  ruleType: string;
+  triggeringCondition: Record<string, unknown>;
+  previousState: string | null;
+  selectedAction: string;
+  commandId: string | null;
+  hardwareAckStatus: string | null;
+  executionResult: 'CLAIMED' | 'EXECUTED' | 'SKIPPED' | 'BLOCKED' | 'FAILED';
+  failureReason: string | null;
+  attemptNumber: number;
+  windowKey: string | null;
+  executedAt: string;
+}
+
 export interface CreateAutomationRuleRequest {
   ruleName: string;
+  description?: string | null;
+  targetProfileId?: string | null;
   ruleType: AutomationRuleType;
   triggerCondition: Record<string, unknown>;
   action: Record<string, unknown>;
   priority?: number;
   enabled?: boolean;
+  timezone?: string;
+  executionLimits?: AutomationRuleExecutionLimits;
 }
 
 export interface UpdateAutomationRuleRequest {
   ruleName?: string;
+  description?: string | null;
+  targetProfileId?: string | null;
   ruleType?: AutomationRuleType;
   triggerCondition?: Record<string, unknown>;
   action?: Record<string, unknown>;
   priority?: number;
   enabled?: boolean;
+  timezone?: string;
+  executionLimits?: AutomationRuleExecutionLimits;
+  archived?: boolean;
 }
 
 export interface AutomationHistoryEntry {
@@ -772,6 +841,24 @@ export interface UpdateDeviceRequest {
   device_status?: 'active' | 'disabled';
   wifiSsid?: string | null;
   wifi_ssid?: string | null;
+  targetDeviceKind?:
+    | 'unverified'
+    | 'controller_phone'
+    | 'laptop'
+    | 'tablet'
+    | 'earbuds'
+    | 'smartwatch'
+    | 'other';
+  target_device_kind?:
+    | 'unverified'
+    | 'controller_phone'
+    | 'laptop'
+    | 'tablet'
+    | 'earbuds'
+    | 'smartwatch'
+    | 'other';
+  pairedPhoneClientId?: string | null;
+  paired_phone_client_id?: string | null;
 }
 
 export interface DeviceListFilters {
@@ -790,6 +877,8 @@ export interface DeviceDetailBundle {
   schedules: ChargingSchedule[];
   room?: DeviceRoom | null;
   groups?: DeviceGroup[];
+  targetProfiles?: TargetDeviceProfile[];
+  activeTargetProfile?: TargetDeviceProfile | null;
   commands?: DeviceCommandEntry[];
   activity?: DeviceActivityEntry[];
   health?: DeviceHealthSnapshotDto | null;
@@ -803,6 +892,51 @@ export interface DeviceDetailBundle {
     reportedAt: string | null;
     isStale: boolean;
   } | null;
+}
+
+export interface CreateTargetProfileRequest {
+  category: TargetDeviceCategory;
+  displayName?: string;
+  manufacturer?: string | null;
+  model?: string | null;
+  isControllerPhone?: boolean;
+  pairedPhoneClientId?: string | null;
+  preferredMode?: ChargingMode;
+  startPercent?: number;
+  stopPercent?: number;
+  durationMinutes?: number;
+  notificationsEnabled?: boolean;
+  automationPreferences?: {
+    autoRevertToAuto?: boolean;
+    staleTelemetryPolicy?: StaleTelemetryPolicy;
+  };
+  activateNow?: boolean;
+}
+
+export interface UpdateTargetProfileRequest {
+  category?: TargetDeviceCategory;
+  displayName?: string;
+  manufacturer?: string | null;
+  model?: string | null;
+  isControllerPhone?: boolean;
+  pairedPhoneClientId?: string | null;
+  preferredMode?: ChargingMode;
+  startPercent?: number;
+  stopPercent?: number;
+  durationMinutes?: number;
+  notificationsEnabled?: boolean;
+  automationPreferences?: {
+    autoRevertToAuto?: boolean;
+    staleTelemetryPolicy?: StaleTelemetryPolicy;
+  };
+}
+
+export interface ActivateTargetProfileResponse {
+  activated: boolean;
+  status: 'ACTIVATED' | 'AWAITING_STOP_CONFIRMATION';
+  profile: TargetDeviceProfile;
+  commandIdentifier?: string | null;
+  message: string;
 }
 
 export type AutomationSyncStatus = 'PENDING_SYNC' | 'SYNCHRONIZED' | 'CONFLICT' | 'FAILED';
@@ -830,6 +964,8 @@ export interface AutomationStatusSummary {
     percentage: number | null;
     reportedAt: string | null;
     reason: string;
+    source?: string | null;
+    sourceCategory?: 'DEVICE_HARDWARE' | 'MOBILE_LOCAL' | 'OS_INTEGRATION' | 'UNAVAILABLE';
   };
   sync: {
     configurationVersion: number;
@@ -845,6 +981,18 @@ export interface AutomationStatusSummary {
   safetyLocked?: boolean;
   safetyLockReason?: string | null;
   activeScheduleId?: string | null;
+  activeCustomRuleId?: string | null;
+  blockedReason?: string | null;
+  nextScheduledRunAt?: string | null;
+  targetTelemetryBlocked?: boolean;
+  manualOverride?: {
+    state: 'ON' | 'OFF';
+    policy: ManualOverridePolicy;
+    startedAt: string;
+    expiresAt: string | null;
+    reason?: string | null;
+  } | null;
+  chargingLifecycleState?: import('../domain/charging').ChargingLifecycleState;
 }
 
 export interface ManualOverrideRequest {
@@ -880,6 +1028,24 @@ export interface AnalyticsOverviewSummary {
     mostRecentDevice: { id: string; name: string } | null;
     onlineDevices: number;
     offlineDevices: number;
+    peakObservedPowerW?: number | null;
+    averageObservedPowerW?: number | null;
+    safetyShutdownCount?: number;
+    faultCount?: number;
+    telemetryCoveragePercent?: number | null;
+    perTargetDeviceBreakdown?: Array<{
+      targetProfileId: string | null;
+      displayName: string;
+      category: string;
+      sessions: number;
+      totalDurationSeconds: number;
+      totalEnergyWh: number | null;
+    }>;
+    perCategoryEnergyBreakdown?: Array<{
+      category: string;
+      sessions: number;
+      totalEnergyWh: number | null;
+    }>;
   };
 }
 
@@ -949,6 +1115,7 @@ export interface DeviceFaultDto {
   id: string;
   device_id: string;
   fault_code: string;
+  fault_domain?: 'ELECTRICAL' | 'THERMAL' | 'CONTROLLER_COMM' | 'SYSTEM';
   category: string;
   severity: 'info' | 'warning' | 'critical';
   source: string;
@@ -957,7 +1124,61 @@ export interface DeviceFaultDto {
   safety_lock_activated: boolean;
   status: 'ACTIVE' | 'RECOVERED';
   detected_at: string;
+  latest_occurrence_at?: string | null;
+  occurrence_count?: number;
   recovered_at: string | null;
+  session_id?: string | null;
+  measured_values?: Record<string, unknown>;
+  threshold_values?: Record<string, unknown>;
+  policy_version?: string | null;
+  automatic_action_taken?: string | null;
+  shutdown_ack_status?: 'NOT_REQUIRED' | 'REQUESTED' | 'CONFIRMED' | 'TIMED_OUT';
+  investigation_status?: 'OPEN' | 'ACKNOWLEDGED' | 'INVESTIGATING' | 'RECOVERY_REQUESTED' | 'RESOLVED';
+  recovery_eligibility?: 'AUTOMATIC' | 'OWNER_VERIFIED' | 'PHYSICAL_INSPECTION_REQUIRED';
+  requires_physical_inspection?: boolean;
+  acknowledged_at?: string | null;
+  acknowledged_by?: string | null;
+  resolution_notes?: string | null;
+}
+
+export interface ElectricalHistoryPoint {
+  reportedAt: string;
+  voltageV: number | null;
+  currentA: number | null;
+  calculatedPowerW: number | null;
+  reportedPowerW: number | null;
+  energyWh: number | null;
+  chargerTempC: number | null;
+  connectorTempC: number | null;
+  measurementValid: boolean;
+  sensorId: string | null;
+  chargingSessionId: string | null;
+  targetProfileId: string | null;
+}
+
+export interface ElectricalTelemetryAnalyticsResponse {
+  deviceId: string | null;
+  dateRange: { from: string | null; to: string | null };
+  timezone: string;
+  summary: {
+    maxObservedPowerW: number | null;
+    averageObservedPowerW: number | null;
+    totalEnergyWh: number | null;
+    totalEnergyKwh: number | null;
+    energyMethod: 'hardware_counter' | 'calculated_trapezoidal' | 'unavailable';
+    totalChargingDurationSeconds: number;
+    sampleCount: number;
+    validSampleCount: number;
+    gapCount: number;
+    sensorFaultCount: number;
+    maxChargerTempC: number | null;
+    maxConnectorTempC: number | null;
+    methodologyNote: string;
+  };
+  series: ElectricalHistoryPoint[];
+  gaps: Array<{ from: string; to: string; durationSeconds: number }>;
+  dailyEnergySummaries: Array<{ bucket: string; energyWh: number; kwh: number; durationSeconds: number; sampleCount: number }>;
+  weeklyEnergySummaries: Array<{ bucket: string; energyWh: number; kwh: number; durationSeconds: number; sampleCount: number }>;
 }
 
 export interface DeviceHealthSnapshotDto {
@@ -977,6 +1198,7 @@ export interface DeviceHealthSnapshotDto {
   safetyLocked: boolean;
   safetyLockReason: string | null;
   activeFaultCount: number;
+  liveElectrical?: import('../domain/charging').LiveElectricalSnapshot | null;
   metrics: {
     outputVoltage: { value: number | null; unit: string; available: boolean; isStale: boolean };
     outputCurrent: { value: number | null; unit: string; available: boolean; isStale: boolean };
@@ -1022,17 +1244,37 @@ export interface ChargingSessionRecord {
   deviceId: string;
   deviceName: string;
   publicDeviceId?: string | null;
+  targetProfileId?: string | null;
+  targetCategory?: string | null;
+  targetDisplayName?: string | null;
   startedAt: string;
   stoppedAt: string | null;
   durationSeconds: number | null;
   startPercent: number | null;
   endPercent: number | null;
+  startThresholdPercent?: number | null;
+  stopThresholdPercent?: number | null;
+  requestedPowerW?: number | null;
+  negotiatedProtocol?: string | null;
+  negotiatedVoltageV?: number | null;
+  negotiatedCurrentA?: number | null;
+  negotiatedPowerW?: number | null;
+  peakPowerW?: number | null;
+  averagePowerW?: number | null;
+  peakChargerTempC?: number | null;
+  peakConnectorTempC?: number | null;
+  energyMethod?: string | null;
+  incompleteTelemetry?: boolean;
+  telemetrySampleCount?: number;
+  startCommandId?: string | null;
+  stopCommandId?: string | null;
+  faultCount?: number;
   triggerMode: string;
   automationMode: string | null;
   startReason: string | null;
   stopReason: string | null;
   actualControllerState: string | null;
-  sessionStatus: 'completed' | 'interrupted' | 'failed' | 'active' | 'unknown';
+  sessionStatus: 'completed' | 'interrupted' | 'failed' | 'active' | 'incomplete' | 'unknown';
   telemetrySource: string | null;
   measuredEnergyWh: number | null;
   estimatedEnergyWh: number | null;
@@ -1060,8 +1302,13 @@ export interface ChargingSessionDetailBundle {
     avgPowerW: number | null;
     peakPowerW: number | null;
     avgTemperatureC: number | null;
+    avgConnectorTempC?: number | null;
+    peakTemperatureC?: number | null;
+    peakConnectorTempC?: number | null;
     measuredEnergyWh: number | null;
+    energyMethod?: 'hardware_counter' | 'calculated_trapezoidal' | 'unavailable';
     isEstimated: boolean;
+    incompleteTelemetry?: boolean;
     sampleCount: number;
     skippedGapCount: number;
     methodologyNote: string;
@@ -1071,6 +1318,7 @@ export interface ChargingSessionDetailBundle {
       currentA: number | null;
       powerW: number | null;
       temperatureC: number | null;
+      connectorTempC?: number | null;
     }>;
   };
   automation: {
@@ -1468,7 +1716,13 @@ export interface HelpSearchResponseDto {
 }
 
 export type FirmwareReleaseChannel = 'development' | 'beta' | 'stable' | 'emergency';
-export type FirmwareReleaseStatus = 'draft' | 'published' | 'paused' | 'stopped' | 'withdrawn';
+export type FirmwareReleaseStatus =
+  | 'draft'
+  | 'published'
+  | 'paused'
+  | 'stopped'
+  | 'deprecated'
+  | 'withdrawn';
 export type FirmwareJobStatus =
   | 'pending'
   | 'downloading'
@@ -1496,6 +1750,10 @@ export interface FirmwareReleaseDto {
   hardwareModel: string;
   compatibleRevisions: string[];
   minBootloaderVersion: string | null;
+  minCurrentVersion?: string | null;
+  requiredFlashKb?: number | null;
+  requiredFeatures?: string[];
+  isMandatory?: boolean;
   releaseChannel: FirmwareReleaseChannel;
   releaseStatus: FirmwareReleaseStatus;
   releaseNotes: string;
@@ -1520,11 +1778,15 @@ export interface FirmwareUpdateCheckDto {
   hardwareRevision: string | null;
   currentFirmwareVersion: string | null;
   bootloaderVersion: string | null;
+  flashSizeKb?: number | null;
+  reportedFeatures?: string[];
+  lastFirmwareCheckAt?: string | null;
   otaSupported: boolean;
   otaTransport: 'none' | 'wifi' | 'ble' | 'both';
   rollbackSupported: boolean;
   safetyReady: boolean;
   safetyBlockReasons: string[];
+  compatibilityReasons?: string[];
   updateAvailable: boolean;
   compatibleRelease: FirmwareReleaseDto | null;
   eligibilityReason: string;
@@ -1541,12 +1803,16 @@ export interface FirmwareUpdateJobDto {
   targetVersion: string;
   updateMethod: 'wifi' | 'ble';
   status: FirmwareJobStatus;
+  authorizationStatus?: 'REQUESTED' | 'AUTHORIZED' | 'DENIED';
+  idempotencyKey?: string | null;
   progressPercent: number;
   bytesTransferred: number;
   retryCount: number;
   failureReason: string | null;
   controllerAcknowledged: boolean;
   rollbackResult: 'none' | 'rolled_back' | 'recovery_mode' | 'failed' | null;
+  currentPhaseLabel?: string;
+  lastProgressAt?: string | null;
   startedAt: string;
   completedAt: string | null;
   updatedAt: string;
@@ -1559,6 +1825,11 @@ export interface FirmwareUpdateEventDto {
   source: 'backend' | 'controller' | 'ble_client' | 'admin';
   message: string;
   createdAt: string;
+}
+
+export interface FirmwareUpdateJobDetailDto {
+  job: FirmwareUpdateJobDto;
+  events: FirmwareUpdateEventDto[];
 }
 
 export interface FirmwareJobStartResponseDto {
@@ -1732,4 +2003,1073 @@ export interface SimulatorDeviceDetailDto {
     totalSimulatedEnergyWh: number;
     isSimulated: true;
   };
+}
+
+export type OverallSafetyState = 'SAFE' | 'WARNING' | 'CRITICAL' | 'LOCKED' | 'UNAVAILABLE';
+
+export interface SafetyPolicyDto {
+  id?: string;
+  policyVersion: string;
+  isActive: boolean;
+  maxPowerEnvelopeW: number;
+  thermalWarningC: number;
+  thermalCriticalC: number;
+  voltageWarningPct: number;
+  voltageCriticalPct: number;
+  undervoltageCriticalPct: number;
+  currentWarningPct: number;
+  currentCriticalPct: number;
+  powerWarningPct: number;
+  powerCriticalPct: number;
+  staleSensorTimeoutSeconds: number;
+  staleSensorAction: 'BLOCK_ON_ONLY' | 'BLOCK_AND_SHUTDOWN';
+  createdAt?: string;
+}
+
+export interface DeviceFaultEventDto {
+  id: string;
+  faultId: string;
+  deviceId: string;
+  eventType:
+    | 'DETECTED'
+    | 'REPEATED'
+    | 'SHUTDOWN_REQUESTED'
+    | 'SHUTDOWN_CONFIRMED'
+    | 'SHUTDOWN_TIMEOUT'
+    | 'ACKNOWLEDGED'
+    | 'INVESTIGATION_UPDATED'
+    | 'RECOVERY_DENIED'
+    | 'RECOVERY_APPROVED'
+    | 'RESOLVED';
+  actorType: 'hardware' | 'backend_safety' | 'owner' | 'admin' | 'system';
+  summary: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SafetyRecoveryEligibilityDto {
+  deviceId: string;
+  eligible: boolean;
+  requiresPhysicalInspection: boolean;
+  hardwareCertificationDisclaimer: string;
+  blockingReasons: string[];
+  checks: {
+    faultConditionCleared: boolean;
+    sensorsValidAndFresh: boolean;
+    controllerCommunicationHealthy: boolean;
+    hardwareSafetyStatusHealthy: boolean;
+    noBlockingCriticalFaults: boolean;
+    firmwareAndConfigCompatible: boolean;
+  };
+}
+
+export interface DeviceSafetyOverviewDto {
+  deviceId: string;
+  deviceName: string;
+  overallState: OverallSafetyState;
+  chargingAllowed: boolean;
+  hardwareSafetyLocked: boolean;
+  safetyLockReason: string | null;
+  controllerHealth: string;
+  communicationHealthy: boolean;
+  sensorsAvailable: boolean;
+  sensorsFresh: boolean;
+  lastSafetyEvaluationAt: string;
+  policyVersion: string;
+  blockReasons: string[];
+  warningReasons: string[];
+  verifiedLimits: {
+    maxVerifiedPowerW: number | null;
+    limitingComponent: string | null;
+    negotiatedVoltageV: number | null;
+    negotiatedCurrentA: number | null;
+    negotiatedPowerW: number | null;
+    detectedProtocol: string | null;
+    thermalWarningC: number;
+    thermalCriticalC: number;
+    usbPdEprMaxW: number;
+  };
+  latestTelemetry: {
+    reportedAt: string | null;
+    voltageV: number | null;
+    currentA: number | null;
+    powerW: number | null;
+    chargerTempC: number | null;
+    connectorTempC: number | null;
+    measurementValid: boolean | null;
+    isStale: boolean;
+  };
+  activeFaults: DeviceFaultDto[];
+  recoveryEligibility: SafetyRecoveryEligibilityDto;
+  safetyDisclaimer: string;
+}
+
+export interface DeviceFaultDetailDto {
+  fault: DeviceFaultDto;
+  events: DeviceFaultEventDto[];
+}
+
+export type UsbPdGeneration =
+  | 'UNKNOWN'
+  | 'USB_DEFAULT'
+  | 'PD_2_0'
+  | 'PD_3_0'
+  | 'PD_3_1'
+  | 'PD_3_1_EPR';
+
+export type UsbPdPowerMode = 'FIXED_PDO' | 'PPS_APDO' | 'EPR_FIXED_PDO' | 'EPR_AVS' | 'OTHER';
+
+export type UsbPdNegotiationState =
+  | 'DISCONNECTED'
+  | 'DISCOVERING_CAPABILITIES'
+  | 'CAPABILITIES_VALIDATED'
+  | 'NEGOTIATING'
+  | 'CONTRACT_ESTABLISHED'
+  | 'PPS_ADJUSTING'
+  | 'EPR_ENTERING'
+  | 'EPR_ACTIVE'
+  | 'NEGOTIATION_FAILED'
+  | 'CONTRACT_LOST'
+  | 'SAFETY_RESTRICTED';
+
+export type CapabilityTrustSource =
+  | 'hardware_measured'
+  | 'controller_reported'
+  | 'database_configured'
+  | 'unknown';
+
+export type CapabilityVerificationStatus = 'UNVERIFIED' | 'VERIFIED' | 'REJECTED';
+
+export interface UsbPdPdoDescriptor {
+  index: number;
+  kind: UsbPdPowerMode;
+  voltageV?: number;
+  minVoltageV?: number;
+  maxVoltageV?: number;
+  maxCurrentA: number;
+  maxPowerW?: number;
+  stepMv?: number;
+  stepMa?: number;
+  isEpr?: boolean;
+}
+
+export interface UsbPdComponentLimitDto {
+  component:
+    | 'supply'
+    | 'controller'
+    | 'power_stage'
+    | 'connector'
+    | 'cable'
+    | 'target'
+    | 'firmware';
+  reportedPowerW: number | null;
+  verifiedPowerW: number | null;
+  trustSource: CapabilityTrustSource;
+  verificationStatus: CapabilityVerificationStatus;
+  notes?: string | null;
+}
+
+export interface UsbPdContractDto {
+  id: string;
+  deviceId: string;
+  targetProfileId: string | null;
+  pdGeneration: UsbPdGeneration;
+  powerMode: UsbPdPowerMode;
+  pdoIndex: number | null;
+  selectedPdo: Record<string, unknown>;
+  voltageV: number;
+  currentA: number;
+  powerW: number;
+  requestedPowerW: number | null;
+  allowedMaxPowerW: number | null;
+  ppsActive: boolean;
+  eprActive: boolean;
+  isActive: boolean;
+  contractState: UsbPdNegotiationState;
+  negotiationSeq: number;
+  limitExplanation: string;
+  establishedAt: string;
+  expiredAt: string | null;
+}
+
+export interface UsbPdNegotiationEventDto {
+  id: string;
+  deviceId: string;
+  contractId: string | null;
+  fromState: UsbPdNegotiationState | string;
+  toState: UsbPdNegotiationState | string;
+  eventType: string;
+  negotiationSeq: number | null;
+  requestedPowerW: number | null;
+  approvedPowerW: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  actorType: 'controller' | 'backend_pd_engine' | 'owner' | 'safety_engine';
+  createdAt: string;
+}
+
+export interface UsbPdPowerLimitExplanationDto {
+  allowedPowerW: number;
+  isVerifiedCeiling: boolean;
+  limitingComponent: string;
+  decision: 'ACCEPTED' | 'REDUCED' | 'REJECTED' | 'CONSERVATIVE_BASELINE';
+  requestedPowerW: number | null;
+  approvedPowerW: number;
+  explanation: string;
+  restrictionReasons: string[];
+  components: UsbPdComponentLimitDto[];
+}
+
+export interface DeviceUsbPdCapabilityOverviewDto {
+  deviceId: string;
+  deviceName: string;
+  usbPdGeneration: UsbPdGeneration;
+  supportedModes: UsbPdPowerMode[];
+  negotiationState: UsbPdNegotiationState;
+  verificationStatus: CapabilityVerificationStatus;
+  trustSource: CapabilityTrustSource;
+  sourcePdos: UsbPdPdoDescriptor[];
+  sinkPdos: UsbPdPdoDescriptor[];
+  cable: {
+    observed: boolean;
+    cableIdentity: string | null;
+    emarkerPresent: boolean;
+    emarkerVerified: boolean;
+    eprCapable: boolean;
+    maxVoltageV: number | null;
+    maxCurrentA: number | null;
+    maxPowerW: number | null;
+    trustSource: CapabilityTrustSource;
+    verificationStatus: CapabilityVerificationStatus;
+  };
+  powers: {
+    userRequestedW: number | null;
+    maxVerifiedW: number | null;
+    sourceAdvertisedW: number | null;
+    sinkAdvertisedW: number | null;
+    cableSupportedW: number | null;
+    negotiatedContractW: number | null;
+    hardwareMeasuredW: number | null;
+    conservativeAllowedW: number;
+  };
+  pps: {
+    supported: boolean;
+    active: boolean;
+    statusLabel: 'Active' | 'Available' | 'Unsupported' | 'Unknown';
+  };
+  epr: {
+    supported: boolean;
+    active: boolean;
+    statusLabel: 'Active (Confirmed)' | 'Available' | 'Unsupported' | 'Blocked / Unverified';
+  };
+  activeContract: UsbPdContractDto | null;
+  limitExplanation: UsbPdPowerLimitExplanationDto;
+  protocolNote: string;
+}
+
+export type ChargingProtocolId =
+  | 'USB_PD_3_1_EPR'
+  | 'USB_PD_3_1'
+  | 'USB_PD_AVS'
+  | 'USB_PD_3_0'
+  | 'USB_PD_PPS'
+  | 'USB_PD_2_0'
+  | 'USB_TYPE_C_3A'
+  | 'USB_TYPE_C_1_5A'
+  | 'USB_TYPE_C_DEFAULT'
+  | 'USB_BC_1_2_DCP'
+  | 'USB_BC_1_2_CDP'
+  | 'USB_BC_1_2_SDP'
+  | 'QUALCOMM_QC_5'
+  | 'QUALCOMM_QC_4_PLUS'
+  | 'QUALCOMM_QC_3_0'
+  | 'QUALCOMM_QC_2_0'
+  | 'SAMSUNG_AFC'
+  | 'HUAWEI_SUPERCHARGE'
+  | 'OPPO_SUPERVOOC'
+  | 'ONEPLUS_WARP'
+  | 'XIAOMI_TURBO'
+  | 'PROPRIETARY_OTHER';
+
+export type ChargingProtocolFamily = 'USB_PD' | 'USB_LEGACY' | 'PROPRIETARY';
+
+export type ProtocolCapabilityStatus =
+  | 'UNKNOWN'
+  | 'REPORTED'
+  | 'DETECTED'
+  | 'VERIFIED'
+  | 'AVAILABLE'
+  | 'NEGOTIATING'
+  | 'ACTIVE'
+  | 'UNSUPPORTED'
+  | 'DISABLED'
+  | 'FAILED'
+  | 'SAFETY_BLOCKED';
+
+export interface ProtocolRegistryEntryDto {
+  protocolId: ChargingProtocolId;
+  displayName: string;
+  protocolFamily: ChargingProtocolFamily;
+  protocolVersion: string;
+  vendorOrOrg: string;
+  protocolCategory: 'standard' | 'programmable' | 'legacy' | 'proprietary';
+  detectionSupportedByDefault: boolean;
+  negotiationSupportedByDefault: boolean;
+  requiresHardwareIc: string;
+  requiresFirmwareFeature: string;
+  voltageRangeV: [number, number];
+  currentRangeA: [number, number];
+  powerRangeW: [number, number];
+  requiredCableRating: string;
+  requiredDeviceSupport: string;
+}
+
+export interface DeviceProtocolCapabilityDto {
+  protocolId: ChargingProtocolId;
+  displayName: string;
+  protocolFamily: ChargingProtocolFamily;
+  protocolVersion: string;
+  vendorOrOrg: string;
+  protocolCategory: 'standard' | 'programmable' | 'legacy' | 'proprietary';
+  detectionSupported: boolean;
+  negotiationSupported: boolean;
+  requiresHardwareIc: string | null;
+  requiresFirmwareFeature: string | null;
+  minVoltageV: number | null;
+  maxVoltageV: number | null;
+  minCurrentA: number | null;
+  maxCurrentA: number | null;
+  minPowerW: number | null;
+  maxPowerW: number | null;
+  requiredCableRating: string | null;
+  requiredDeviceSupport: string | null;
+  status: ProtocolCapabilityStatus;
+  verificationStatus: CapabilityVerificationStatus;
+  detectionSource: CapabilityTrustSource;
+  lastVerifiedAt: string | null;
+  limitations: string[];
+  failureReason: string | null;
+  enabled: boolean;
+}
+
+export interface ProtocolCompatibilityMatrixRowDto {
+  protocolId: ChargingProtocolId;
+  displayName: string;
+  protocolFamily: ChargingProtocolFamily;
+  supported: boolean;
+  detected: boolean;
+  verified: boolean;
+  status: ProtocolCapabilityStatus;
+  verificationLabel: 'Verified' | 'Reported' | 'Unverified' | 'Unsupported' | 'Safety blocked';
+  requiredHardware: string;
+  requiredFirmware: string;
+  cableRequirements: string;
+  targetRequirements: string;
+  maxVerifiedPowerW: number | null;
+  incompatibilityReason: string | null;
+  fallbackRecommendation: string | null;
+}
+
+export interface ProtocolFallbackEventDto {
+  id: string;
+  deviceId: string;
+  previousProtocolId: ChargingProtocolId | string;
+  fallbackProtocolId: ChargingProtocolId | string;
+  scenario: string;
+  triggerReason: string;
+  finalResult: 'FALLBACK_SELECTED' | 'FALLBACK_CONFIRMED' | 'SAFETY_BLOCKED' | 'DISCONNECTED';
+  approvedPowerW: number;
+  createdAt: string;
+}
+
+export interface ProtocolSelectionEventDto {
+  id: string;
+  deviceId: string;
+  requestedProtocolId: string | null;
+  selectedProtocolId: string;
+  activeProtocolId: string | null;
+  approvedPowerW: number;
+  actorType: 'owner' | 'controller' | 'compatibility_engine' | 'safety_engine';
+  reason: string;
+  createdAt: string;
+}
+
+export interface DeviceProtocolCompatibilityOverviewDto {
+  deviceId: string;
+  deviceName: string;
+  connectedTargetIdentity: string;
+  targetCategory: string;
+  requestedProtocolId: string | null;
+  advertisedProtocols: ChargingProtocolId[];
+  detectedProtocols: ChargingProtocolId[];
+  verifiedProtocols: ChargingProtocolId[];
+  selectedProtocolId: ChargingProtocolId | string;
+  selectedProtocolLabel: string;
+  activeProtocolId: ChargingProtocolId | null;
+  negotiationState: UsbPdNegotiationState;
+  chargingMode: string;
+  fallbackActive: boolean;
+  fallbackReason: string | null;
+  maxVerifiedPowerW: number | null;
+  conservativeAllowedPowerW: number;
+  hardwareMeasuredPowerW: number | null;
+  safetyRestricted: boolean;
+  safetyRestrictions: string[];
+  cableSummary: string;
+  capabilities: DeviceProtocolCapabilityDto[];
+  compatibilityMatrix: ProtocolCompatibilityMatrixRowDto[];
+  disclaimer: string;
+}
+
+export type BatterySourceCategory =
+  | 'DEVICE_HARDWARE'
+  | 'MOBILE_LOCAL'
+  | 'OS_INTEGRATION'
+  | 'UNAVAILABLE';
+
+export type ChargingOptimizationMode =
+  | 'STANDARD'
+  | 'BATTERY_LONGEVITY'
+  | 'FULL_CHARGE'
+  | 'OVERNIGHT_OPTIMIZATION'
+  | 'SCHEDULE'
+  | 'MANUAL';
+
+export type OptimizationDecisionStatus =
+  | 'READY'
+  | 'ACTIVE_CHARGING'
+  | 'HOLD_TARGET_REACHED'
+  | 'DELAYED_OVERNIGHT'
+  | 'SCHEDULED_WAIT'
+  | 'BLOCKED_SAFETY'
+  | 'BLOCKED_TELEMETRY'
+  | 'ESTIMATE_UNAVAILABLE'
+  | 'MANUAL_MODE';
+
+export type OptimizationRecommendedAction =
+  | 'START_CHARGING'
+  | 'STOP_CHARGING'
+  | 'HOLD_OFF'
+  | 'DELAY_START'
+  | 'MANUAL_PASSTHROUGH'
+  | 'BLOCKED';
+
+export interface ChargingOptimizationPreferenceDto {
+  id: string;
+  deviceId: string;
+  targetProfileId: string | null;
+  enabled: boolean;
+  optimizationMode: ChargingOptimizationMode;
+  startBelowPercent: number;
+  stopAtPercent: number;
+  minRestartThresholdPercent: number;
+  maxTargetPercent: number;
+  fullChargeRequested: boolean;
+  hysteresisPercent: number;
+  maxChargingDurationMinutes: number;
+  overnightDepartureTime: string | null;
+  dailyWindowStart: string | null;
+  dailyWindowEnd: string | null;
+  timezone: string;
+  preferenceVersion: number;
+  updatedAt: string;
+}
+
+export interface ChargingRateEstimateDto {
+  deviceId: string;
+  targetProfileId: string | null;
+  status: 'AVAILABLE' | 'ESTIMATE_UNAVAILABLE';
+  estimatedRatePctPerHour: number | null;
+  sampleCount: number;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNAVAILABLE';
+  measuredElectricalPowerW: number | null;
+  negotiatedPowerW: number | null;
+  verifiedMaxPowerW: number | null;
+  assumptions: string[];
+  limitations: string[];
+  computedAt: string;
+}
+
+export interface BatteryLongevityInsightDto {
+  id: string;
+  deviceId: string;
+  targetProfileId: string | null;
+  insightCode: string;
+  severity: 'info' | 'warning' | 'recommendation';
+  title: string;
+  observation: string;
+  recommendation: string;
+  isInformationalOnly: boolean;
+  createdAt: string;
+}
+
+export interface OptimizationTemperatureSummaryDto {
+  chargerTemperatureC: number | null;
+  powerStageTemperatureC: number | null;
+  connectorTemperatureC: number | null;
+  targetBatteryTemperatureC: number | null;
+  thermalStatus: 'NORMAL' | 'WARNING' | 'CRITICAL' | 'UNAVAILABLE';
+  thermalRestrictionReason: string | null;
+}
+
+export interface AdaptiveChargingDecisionDto {
+  id?: string;
+  deviceId: string;
+  targetDeviceName: string;
+  targetProfileId: string | null;
+  optimizationMode: ChargingOptimizationMode;
+  decisionStatus: OptimizationDecisionStatus;
+  recommendedAction: OptimizationRecommendedAction;
+  targetPercent: number | null;
+  currentBatteryPercent: number | null;
+  telemetrySource: BatterySourceCategory;
+  telemetryFreshness: string;
+  estimatedDurationMinutes: number | null;
+  estimatedCompletionAt: string | null;
+  recommendedStartAt: string | null;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNAVAILABLE';
+  dataSources: string[];
+  limitations: string[];
+  blockingConditions: string[];
+  explanation: string;
+  commandDispatched?: boolean;
+  decisionTimestamp: string;
+}
+
+export interface OptimizationAnalyticsSummaryDto {
+  averageDurationSeconds: number | null;
+  averageEnergyWh: number | null;
+  sessionsPerDay: number;
+  sessionsPerWeek: number;
+  validBatteryTelemetryPercent: number | null;
+  targetReachedFrequencyPercent: number | null;
+  avgIdleConnectedMinutesAfterStop: number | null;
+  temperatureWarningEvents: number;
+  modeBreakdown: Record<string, number>;
+  estimatedCompletionAccuracyPercent: number | null;
+  disclaimer: string;
+}
+
+export interface ChargingOptimizationOverviewDto {
+  deviceId: string;
+  deviceName: string;
+  isOnline: boolean;
+  relayState: string;
+  activeSessionId: string | null;
+  preferences: ChargingOptimizationPreferenceDto;
+  decision: AdaptiveChargingDecisionDto;
+  rateEstimate: ChargingRateEstimateDto;
+  temperature: OptimizationTemperatureSummaryDto;
+  insights: BatteryLongevityInsightDto[];
+  analytics: OptimizationAnalyticsSummaryDto;
+  healthAndCycleDisclaimer: string;
+}
+
+export type EnergyMeasurementSource =
+  | 'HARDWARE_ENERGY_COUNTER'
+  | 'INTEGRATED_ELECTRICAL_TELEMETRY'
+  | 'ESTIMATED_ENERGY'
+  | 'UNAVAILABLE';
+
+export type SupportedTariffCurrency =
+  | 'USD'
+  | 'EUR'
+  | 'GBP'
+  | 'INR'
+  | 'CAD'
+  | 'AUD'
+  | 'JPY'
+  | 'SGD'
+  | 'CHF'
+  | 'CNY'
+  | 'AED'
+  | 'NZD'
+  | 'SEK'
+  | 'NOK'
+  | 'DKK';
+
+export interface EnergyTariffPeriodDto {
+  id?: string;
+  tariffProfileId?: string;
+  periodLabel: string;
+  periodType: 'PEAK' | 'OFF_PEAK' | 'STANDARD';
+  startTimeLocal: string;
+  endTimeLocal: string;
+  daysOfWeek: number[];
+  pricePerKwh: number;
+}
+
+export interface EnergyTariffProfileDto {
+  id: string;
+  tariffName: string;
+  currency: SupportedTariffCurrency;
+  pricingType: 'FLAT' | 'TIME_OF_USE';
+  pricePerKwh: number;
+  peakPricePerKwh: number | null;
+  offPeakPricePerKwh: number | null;
+  fixedDailyCharge: number;
+  effectiveStartDate: string;
+  effectiveEndDate: string | null;
+  timezone: string;
+  isActive: boolean;
+  version: number;
+  periods: EnergyTariffPeriodDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnergyMeasurementRecordDto {
+  deviceId: string;
+  chargingSessionId: string | null;
+  targetProfileId: string | null;
+  measurementSource: EnergyMeasurementSource;
+  energyWh: number | null;
+  startTimestamp: string;
+  endTimestamp: string;
+  measurementQuality: 'VERIFIED' | 'PARTIAL' | 'ESTIMATED' | 'UNAVAILABLE';
+  dataCoveragePercent: number | null;
+  sourceProvenance: string;
+  validationStatus: 'VALID' | 'REJECTED' | 'INCONSISTENT';
+  calculationMethod: string;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNAVAILABLE';
+}
+
+export interface TimeOfUseBreakdownDto {
+  peakEnergyWh: number;
+  offPeakEnergyWh: number;
+  standardEnergyWh: number;
+  peakCostAmount: number;
+  offPeakCostAmount: number;
+  standardCostAmount: number;
+  appliedRatesSummary: string[];
+}
+
+export interface SessionEnergyCostBreakdownDto {
+  sessionId: string;
+  deviceId: string;
+  deviceName: string;
+  targetProfileId: string | null;
+  targetDeviceName: string;
+  startedAt: string;
+  stoppedAt: string | null;
+  durationSeconds: number | null;
+  measurementSource: EnergyMeasurementSource;
+  measuredEnergyWh: number | null;
+  estimatedEnergyWh: number | null;
+  energyKwh: number | null;
+  appliedTariffId: string | null;
+  appliedTariffName: string | null;
+  currency: SupportedTariffCurrency | null;
+  costPerKwh: number | null;
+  variableCostAmount: number | null;
+  fixedCostAmount: number | null;
+  estimatedElectricityCost: number | null;
+  actualUtilityBillAmount: number | null;
+  isEstimatedCost: boolean;
+  isIncompleteCost: boolean;
+  dataCoveragePercent: number | null;
+  touBreakdown: TimeOfUseBreakdownDto | null;
+  limitations: string[];
+}
+
+export interface EnergyPeriodBucketDto {
+  bucketKey: string;
+  granularity: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  measuredEnergyWh: number;
+  estimatedEnergyWh: number;
+  totalEnergyWh: number | null;
+  sessionCount: number;
+  dataCoveragePercent: number | null;
+  estimatedCostAmount: number | null;
+  currency: SupportedTariffCurrency | null;
+  hasMissingData: boolean;
+}
+
+export interface DeviceEnergySummaryDto {
+  deviceId: string;
+  deviceName: string;
+  targetProfileId: string | null;
+  targetDeviceName: string;
+  targetCategory: string;
+  sessionsCount: number;
+  measuredEnergyWh: number;
+  estimatedEnergyWh: number;
+  totalEnergyWh: number | null;
+  estimatedCostAmount: number | null;
+  currency: SupportedTariffCurrency | null;
+  dataCoveragePercent: number | null;
+}
+
+export interface EnergySavingInsightDto {
+  id: string;
+  deviceId: string | null;
+  insightCode: string;
+  severity: 'info' | 'warning' | 'recommendation';
+  title: string;
+  observation: string;
+  recommendation: string;
+  comparisonPeriod: string | null;
+  estimatedSavingsAmount: number | null;
+  currency: SupportedTariffCurrency | null;
+  assumptions: string[];
+  isInformationalOnly: boolean;
+  createdAt: string;
+}
+
+export interface EnergyDashboardOverviewDto {
+  todayEnergyWh: number | null;
+  weekEnergyWh: number | null;
+  monthEnergyWh: number | null;
+  todayMeasuredWh: number;
+  todayEstimatedWh: number;
+  weekMeasuredWh: number;
+  weekEstimatedWh: number;
+  monthMeasuredWh: number;
+  monthEstimatedWh: number;
+  estimatedMonthCostAmount: number | null;
+  currency: SupportedTariffCurrency | null;
+  activeTariff: EnergyTariffProfileDto | null;
+  tariffHistoryCount: number;
+  energyMeasurementCoveragePercent: number | null;
+  primaryMeasurementSource: EnergyMeasurementSource;
+  dailyBuckets: EnergyPeriodBucketDto[];
+  weeklyBuckets: EnergyPeriodBucketDto[];
+  monthlyBuckets: EnergyPeriodBucketDto[];
+  yearlyBuckets: EnergyPeriodBucketDto[];
+  deviceBreakdown: DeviceEnergySummaryDto[];
+  recentSessionCosts: SessionEnergyCostBreakdownDto[];
+  insights: EnergySavingInsightDto[];
+  missingDataExplanation: string | null;
+  costDisclaimer: string;
+}
+
+export type TariffPlanObjective =
+  | 'LOWEST_COST'
+  | 'DEPARTURE_READY'
+  | 'BATTERY_LONGEVITY'
+  | 'USER_WINDOW'
+  | 'MANUAL_WITH_TARIFF'
+  | 'BALANCED_COST_AND_DEPARTURE';
+
+export type TariffPlanStatus =
+  | 'PLAN_GENERATED'
+  | 'PLAN_RECOMMENDED'
+  | 'PLAN_ACCEPTED'
+  | 'PLAN_SCHEDULED'
+  | 'PLAN_EXECUTING'
+  | 'PLAN_COMPLETED'
+  | 'PLAN_CANCELLED'
+  | 'PLAN_EXPIRED'
+  | 'PLAN_FAILED'
+  | 'PLAN_BLOCKED_BY_SAFETY';
+
+export interface TariffPlanWindowDto {
+  id?: string;
+  windowStart: string;
+  windowEnd: string;
+  tariffPeriodLabel: string;
+  tariffPeriodType: 'PEAK' | 'OFF_PEAK' | 'STANDARD' | 'NONE';
+  ratePerKwh: number | null;
+  estimatedEnergyWh: number | null;
+  estimatedCost: number | null;
+  currency: SupportedTariffCurrency | null;
+  selectionStatus: 'SELECTED' | 'REJECTED' | 'ALTERNATIVE';
+  rejectionReason: string | null;
+}
+
+export interface TariffPlanAlternativeDto {
+  label: string;
+  objective: TariffPlanObjective;
+  plannedStartAt: string;
+  plannedEndAt: string;
+  estimatedDurationMinutes: number;
+  estimatedEnergyWh: number | null;
+  estimatedElectricityCost: number | null;
+  currency: SupportedTariffCurrency | null;
+  departureFeasible: boolean;
+  reason: string;
+}
+
+export interface TariffPlanEventDto {
+  id: string;
+  planId: string;
+  eventType: string;
+  previousState: string | null;
+  newState: string;
+  explanation: string;
+  createdAt: string;
+}
+
+export interface TariffAwareChargingPlanDto {
+  id: string;
+  deviceId: string;
+  targetProfileId: string | null;
+  tariffProfileId: string | null;
+  tariffName: string | null;
+  tariffVersion: number | null;
+  linkedScheduleId: string | null;
+  optimizationObjective: TariffPlanObjective;
+  planStatus: TariffPlanStatus;
+  userTimezone: string;
+  windowStartAt: string;
+  departureAt: string;
+  plannedStartAt: string | null;
+  plannedEndAt: string | null;
+  targetBatteryPercent: number | null;
+  estimatedDurationMinutes: number | null;
+  estimatedEnergyWh: number | null;
+  measuredEnergyWh: number | null;
+  estimatedElectricityCost: number | null;
+  currency: SupportedTariffCurrency | null;
+  measurementProvenance: EnergyMeasurementSource;
+  confidenceLevel: 'HIGH' | 'MEDIUM' | 'LOW' | 'UNAVAILABLE';
+  costCoverageStatus: 'ESTIMATED_FULL' | 'INCOMPLETE_COVERAGE' | 'UNKNOWN_COST';
+  departureFeasible: boolean;
+  requiresReview: boolean;
+  reviewReason: string | null;
+  assumptions: string[];
+  limitations: string[];
+  windows: TariffPlanWindowDto[];
+  alternatives: TariffPlanAlternativeDto[];
+  failureOrBlockReason: string | null;
+  generatedAt: string;
+  acceptedAt: string | null;
+  expiresAt: string;
+}
+
+export interface GenerateTariffPlanRequestDto {
+  targetProfileId?: string | null;
+  tariffProfileId?: string | null;
+  optimizationObjective: TariffPlanObjective;
+  departureAt: string;
+  windowStartAt?: string;
+  desiredDurationMinutes?: number;
+  targetBatteryPercent?: number;
+  timezone?: string;
+  idempotencyKey?: string;
+}
+
+// ============================================================
+// Prompt 19: Device Diagnostics, Fault Troubleshooting & Support
+// ============================================================
+
+export type DiagnosticStatus =
+  | 'HEALTHY'
+  | 'INFORMATIONAL'
+  | 'WARNING'
+  | 'DEGRADED'
+  | 'CRITICAL'
+  | 'UNKNOWN'
+  | 'NOT_SUPPORTED';
+
+export type DiagnosticCategory =
+  | 'CONNECTIVITY'
+  | 'TELEMETRY'
+  | 'CHARGING_OPERATION'
+  | 'SAFETY_FAULT'
+  | 'USB_PD_COMPATIBILITY'
+  | 'FIRMWARE_OTA'
+  | 'AUTHENTICATION';
+
+export type DiagnosticDataFreshness = 'FRESH' | 'STALE' | 'UNAVAILABLE' | 'NOT_APPLICABLE';
+
+export interface DiagnosticFindingDto {
+  id?: string;
+  category: DiagnosticCategory;
+  status: DiagnosticStatus;
+  findingCode: string;
+  title: string;
+  explanation: string;
+  sourceService: string;
+  sourceEventReference: string | null;
+  dataFreshness: DiagnosticDataFreshness;
+  recommendedAction: string;
+  userActionPermitted: boolean;
+  professionalInspectionRequired: boolean;
+  lastCheckedAt: string;
+}
+
+export interface TroubleshootingRecommendationDto {
+  findingCode: string;
+  category: DiagnosticCategory;
+  severity: DiagnosticStatus;
+  title: string;
+  explanation: string;
+  steps: string[];
+  warnings: string[];
+  safeActions: Array<{
+    actionKey: string;
+    label: string;
+    requiresConfirmation: boolean;
+    targetRoute?: string;
+  }>;
+  professionalInspectionRequired: boolean;
+  commandContext?: {
+    commandId: string;
+    commandType: string;
+    issuedAt: string;
+    status: string;
+    failureReason: string | null;
+    relayConfirmed: boolean;
+  } | null;
+  compatibilityContext?: {
+    reportedProtocol: string | null;
+    verifiedProtocol: string | null;
+    maxVerifiedPowerW: number | null;
+    restrictionReason: string | null;
+  } | null;
+}
+
+export interface DiagnosticTimelineEventDto {
+  id: string;
+  sourceEventId: string;
+  source: string;
+  eventType: string;
+  category: DiagnosticCategory;
+  severity: DiagnosticStatus;
+  summary: string;
+  occurredAt: string;
+}
+
+export interface DiagnosticRunSummaryDto {
+  id: string;
+  deviceId: string;
+  runType: 'MANUAL' | 'AUTOMATED' | 'SUPPORT_EXPORT';
+  overallStatus: DiagnosticStatus;
+  startedAt: string;
+  completedAt: string;
+  diagnosticVersion: string;
+  partialChecksFailed: string[];
+  findingsCount: number;
+  criticalCount: number;
+  warningOrDegradedCount: number;
+}
+
+export interface DeviceFullDiagnosticsSnapshotDto {
+  deviceId: string;
+  publicDeviceId: string;
+  deviceName: string;
+  deviceCategory: string | null;
+  targetProfileName: string | null;
+  firmwareVersion: string | null;
+  overallStatus: DiagnosticStatus;
+  lastCheckedAt: string;
+  latestRunId: string | null;
+  partialChecksFailed: string[];
+  physicalSafetyDisclaimer: string;
+  connectivity: {
+    registrationStatus: string;
+    provisioningStatus: string;
+    wifiProvisioningStatus: string | null;
+    bleProvisioningStatus: string | null;
+    connectionStatus: string;
+    connectionState: string;
+    connectionType: string | null;
+    websocketConnected: boolean;
+    lastHeartbeatAt: string | null;
+    lastWebsocketConnectedAt: string | null;
+    missedHeartbeatCount: number;
+    lastDisconnectReason: string | null;
+    authFailureCount: number;
+    credentialStatus: 'ACTIVE' | 'REVOKED' | 'MISSING' | 'UNKNOWN';
+    credentialVersion: number | null;
+  };
+  telemetry: {
+    freshness: DiagnosticDataFreshness;
+    lastValidTelemetryAt: string | null;
+    measurementProvenance: string;
+    voltageAvailable: boolean;
+    voltageV: number | null;
+    currentAvailable: boolean;
+    currentA: number | null;
+    powerAvailable: boolean;
+    powerW: number | null;
+    chargerTempAvailable: boolean;
+    chargerTempC: number | null;
+    connectorTempAvailable: boolean;
+    connectorTempC: number | null;
+    hardwareEnergyCounterAvailable: boolean;
+    hardwareEnergyWh: number | null;
+    invalidMeasurementCount: number;
+    outOfOrderFrameCount: number;
+    missingFields: string[];
+    controllerErrorFlags: string[];
+  };
+  chargingOperation: {
+    relayState: string;
+    desiredChargingState: string | null;
+    currentSessionId: string | null;
+    currentSessionState: string | null;
+    lastCommandId: string | null;
+    lastCommandType: string | null;
+    lastCommandStatus: string | null;
+    lastCommandIssuedAt: string | null;
+    lastCommandAckAt: string | null;
+    lastCommandFailureReason: string | null;
+    commandTimeoutCount: number;
+    lastPowerOnAckAt: string | null;
+    lastPowerOffAckAt: string | null;
+    activeScheduleCount: number;
+    automationMode: string | null;
+    automationState: string | null;
+    manualOverrideActive: boolean;
+  };
+  safetyAndFaults: {
+    safetyLocked: boolean;
+    safetyLockReason: string | null;
+    activeCriticalFaultCount: number;
+    activeWarningFaultCount: number;
+    unacknowledgedFaultCount: number;
+    lastConfirmedShutdownAt: string | null;
+    requiresPhysicalInspection: boolean;
+    recoveryEligible: boolean;
+    activeFaults: Array<{
+      id: string;
+      faultCode: string;
+      severity: string;
+      investigationStatus: string;
+      detectedAt: string;
+      requiresPhysicalInspection: boolean;
+      description: string;
+    }>;
+  };
+  usbPdCompatibility: {
+    reportedProtocol: string | null;
+    verifiedProtocol: string | null;
+    negotiatedVoltageV: number | null;
+    negotiatedCurrentA: number | null;
+    verifiedMaxPowerW: number | null;
+    cableVerified: boolean | null;
+    eprEligible: boolean;
+    fallbackReason: string | null;
+    unsupportedProtocolWarnings: string[];
+  };
+  firmwareAndOta: {
+    currentVersion: string | null;
+    firmwareHealthState: string;
+    activeOtaJobId: string | null;
+    activeOtaStatus: string | null;
+    latestOtaFailureReason: string | null;
+  };
+  findings: DiagnosticFindingDto[];
+  recommendations: TroubleshootingRecommendationDto[];
+}
+
+export interface DeviceTroubleshootingEventDto {
+  id: string;
+  deviceId: string;
+  diagnosticRunId: string | null;
+  findingCode: string;
+  actionKey: string;
+  selectedRecommendation: string;
+  userConfirmed: boolean;
+  actionResult:
+    | 'INITIATED'
+    | 'COMPLETED'
+    | 'GUIDANCE_VIEWED'
+    | 'BLOCKED_BY_SAFETY'
+    | 'NOT_PERMITTED'
+    | 'FAILED';
+  resultDetail: string | null;
+  createdAt: string;
 }

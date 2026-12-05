@@ -3,9 +3,15 @@ import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
+  formatBatterySourceLabel,
+  formatChargingProtocolLabel,
+  formatTargetDeviceCategoryLabel,
   spacing,
+  TARGET_DEVICE_CATEGORY_OPTIONS,
+  type ChargingMode,
   type DeviceDetailBundle,
   type DeviceRoom,
+  type TargetDeviceCategory,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../../../context/MobileAppContext';
 import { mobileServices } from '../../../services/mobileServices';
@@ -277,6 +283,13 @@ export const OwnershipDeviceDetailsScreen: React.FC<
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
 
+  const [newCategory, setNewCategory] = useState<TargetDeviceCategory>('smartphone');
+  const [newTargetName, setNewTargetName] = useState('');
+  const [newManufacturer, setNewManufacturer] = useState('');
+  const [newModel, setNewModel] = useState('');
+  const [newPreferredMode, setNewPreferredMode] = useState<ChargingMode>('DURATION');
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const load = async () => {
     setLoading(true);
     setError(null);
@@ -355,29 +368,43 @@ export const OwnershipDeviceDetailsScreen: React.FC<
             variant="outline"
             onPress={() => navigation.navigate('DeviceFirmware', { deviceId: device.id })}
           />
+          <AppButton
+            title="Diagnostics"
+            size="sm"
+            variant="outline"
+            onPress={() => navigation.navigate('DeviceDiagnostics', { deviceId: device.id })}
+          />
         </View>
       </AppCard>
 
       <DeviceInformation device={device} />
 
-      {/* Phone Battery vs Hardware Electrical Telemetry */}
+      {/* Target Device Battery vs Hardware Electrical Telemetry */}
       <AppCard>
         <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
           Charging &amp; Sensor Telemetry
         </Text>
         <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 4 }}>
-          Phone Battery (OS):{' '}
           {latestTelemetry?.batteryPercentage !== null && latestTelemetry?.batteryPercentage !== undefined
-            ? `${latestTelemetry.batteryPercentage}% (${latestTelemetry.isStale ? 'Stale' : 'Fresh'})`
-            : 'Unavailable'}
+            ? `Device battery: ${latestTelemetry.batteryPercentage}%${latestTelemetry.isStale ? ' (Stale)' : ''}`
+            : 'Device battery unavailable'}
+          {' '}• Source:{' '}
+          {formatBatterySourceLabel(
+            latestTelemetry?.source ?? device.latestBatterySource ?? 'UNAVAILABLE'
+          )}
         </Text>
+        {latestTelemetry?.reportedAt && (
+          <Text style={{ fontSize: 11.5, color: palette.textMuted, marginBottom: 4 }}>
+            Last updated: {new Date(latestTelemetry.reportedAt).toLocaleString()}
+          </Text>
+        )}
         {rule && (
           <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 4 }}>
             Automation Mode: {rule.mode} ({rule.startPercent}% – {rule.stopPercent}%)
           </Text>
         )}
         <Text style={{ fontSize: 12, color: palette.textSecondary }}>
-          Controller USB Voltage:{' '}
+          Electrical Measurements — Voltage:{' '}
           {health?.metrics.outputVoltage.available
             ? `${health.metrics.outputVoltage.value} ${health.metrics.outputVoltage.unit}`
             : 'Unavailable'}{' '}
@@ -386,6 +413,166 @@ export const OwnershipDeviceDetailsScreen: React.FC<
             ? `${health.metrics.outputCurrent.value} ${health.metrics.outputCurrent.unit}`
             : 'Unavailable'}
         </Text>
+      </AppCard>
+
+      {/* Connected Target Devices & USB Capabilities (1 Active) */}
+      <AppCard>
+        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 4 }}>
+          USB Capabilities &amp; Target Devices (1 Active)
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 8 }}>
+          Protocol: {device.chargingCapability?.connectorType ?? 'UNKNOWN'} •{' '}
+          {formatChargingProtocolLabel(device.chargingCapability?.detectedProtocol)}
+        </Text>
+        <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 8 }}>
+          Negotiated:{' '}
+          {device.chargingCapability?.negotiatedPowerW !== null &&
+          device.chargingCapability?.negotiatedPowerW !== undefined
+            ? `${device.chargingCapability.negotiatedPowerW}W`
+            : 'Unknown'}{' '}
+          • Max Verified Capability:{' '}
+          {device.chargingCapability?.maxVerifiedPowerW !== null &&
+          device.chargingCapability?.maxVerifiedPowerW !== undefined
+            ? `${device.chargingCapability.maxVerifiedPowerW}W`
+            : 'Unknown'}
+        </Text>
+
+        {(detail.targetProfiles ?? []).length === 0 ? (
+          <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 10 }}>
+            No target device profiles saved yet. Add a smartphone, laptop, tablet, earbuds, smartwatch, or generic USB device below.
+          </Text>
+        ) : (
+          (detail.targetProfiles ?? []).map((tp) => (
+            <View
+              key={tp.id}
+              style={{
+                padding: 10,
+                borderRadius: 8,
+                marginBottom: 8,
+                borderWidth: 1,
+                borderColor: tp.isActive ? palette.accent : palette.border,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '700', color: palette.textPrimary }}>
+                {tp.displayName} ({formatTargetDeviceCategoryLabel(tp.category)})
+                {tp.isActive ? ' • ACTIVE' : ''}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: palette.textMuted, marginTop: 2 }}>
+                {tp.manufacturer || tp.model
+                  ? `${tp.manufacturer ?? ''} ${tp.model ?? ''}`.trim()
+                  : 'Unidentified / Unknown Model'}{' '}
+                • Mode: {tp.preferredMode} ({tp.durationMinutes}m)
+              </Text>
+              <Text style={{ fontSize: 11.5, color: palette.textSecondary, marginTop: 2 }}>
+                Battery Telemetry:{' '}
+                {tp.batteryTelemetryAvailable
+                  ? `Available (${formatBatterySourceLabel(tp.batteryTelemetrySource)})`
+                  : 'Unavailable (thresholds disabled)'}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                {!tp.isActive && (
+                  <AppButton
+                    title={device.relayState === 'ON' ? 'Stop & Switch Target' : 'Set Active Target'}
+                    size="sm"
+                    variant="outline"
+                    onPress={async () => {
+                      const res = await mobileServices.device.activateTargetProfile(device.id, tp.id, {
+                        stopActiveCharging: device.relayState === 'ON',
+                      });
+                      setFeedback(res.ok ? res.data.message : res.error.message);
+                      if (res.ok) await Promise.all([load(), refreshDashboard()]);
+                    }}
+                  />
+                )}
+                <AppButton
+                  title="Archive"
+                  size="sm"
+                  variant="outline"
+                  disabled={tp.isActive && device.relayState === 'ON'}
+                  onPress={async () => {
+                    const res = await mobileServices.device.archiveTargetProfile(device.id, tp.id);
+                    setFeedback(
+                      res.ok
+                        ? `Archived ${tp.displayName}; history preserved.`
+                        : res.error.message
+                    );
+                    if (res.ok) await load();
+                  }}
+                />
+              </View>
+            </View>
+          ))
+        )}
+
+        <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary, marginTop: 8, marginBottom: 6 }}>
+          Add Target Device Profile
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          {TARGET_DEVICE_CATEGORY_OPTIONS.map((opt) => (
+            <AppButton
+              key={opt.value}
+              title={opt.label}
+              size="sm"
+              variant={newCategory === opt.value ? 'primary' : 'outline'}
+              onPress={() => setNewCategory(opt.value)}
+            />
+          ))}
+        </View>
+        <AppInput
+          label="Display Name (Optional)"
+          placeholder="e.g., Laptop or Unknown USB Device"
+          value={newTargetName}
+          onChangeText={setNewTargetName}
+        />
+        <AppInput
+          label="Manufacturer (Optional)"
+          placeholder="Leave blank if unknown"
+          value={newManufacturer}
+          onChangeText={setNewManufacturer}
+        />
+        <AppInput
+          label="Model (Optional)"
+          placeholder="Leave blank if unknown"
+          value={newModel}
+          onChangeText={setNewModel}
+        />
+        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+          {(['DURATION', 'MANUAL_OFF', 'SCHEDULE'] as const).map((m) => (
+            <AppButton
+              key={m}
+              title={m === 'DURATION' ? 'Timed Duration' : m === 'MANUAL_OFF' ? 'Manual OFF' : 'Schedule'}
+              size="sm"
+              variant={newPreferredMode === m ? 'primary' : 'outline'}
+              onPress={() => setNewPreferredMode(m)}
+            />
+          ))}
+        </View>
+        <AppButton
+          title={savingProfile ? 'Saving...' : 'Save Target Profile'}
+          disabled={savingProfile}
+          onPress={async () => {
+            setSavingProfile(true);
+            const res = await mobileServices.device.createTargetProfile(device.id, {
+              category: newCategory,
+              displayName: newTargetName.trim() || undefined,
+              manufacturer: newManufacturer.trim() || null,
+              model: newModel.trim() || null,
+              preferredMode: newPreferredMode,
+              durationMinutes: 60,
+              activateNow: false,
+            });
+            setSavingProfile(false);
+            if (res.ok) {
+              setNewTargetName('');
+              setNewManufacturer('');
+              setNewModel('');
+              setFeedback(`Saved profile ${res.data.displayName}. No power command was issued.`);
+              await load();
+            } else {
+              setFeedback(res.error.message);
+            }
+          }}
+        />
       </AppCard>
 
       {/* Rename & Room Move */}

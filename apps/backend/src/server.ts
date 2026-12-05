@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createApp } from './app.js';
-import { getEnv } from './config/env.js';
+import { getEnv, validateProductionEnvironment } from './config/env.js';
 import { logger } from './config/logger.js';
 import { isSupabaseConfigured } from './config/supabase.js';
 import { closePostgresPool } from './config/postgres.js';
@@ -13,9 +13,17 @@ import { deviceReconciliationService } from './modules/device-cloud/services/dev
 import { deviceHeartbeatService } from './modules/device-cloud/services/device-heartbeat.service.js';
 import { deviceCommandDeliveryService } from './modules/device-cloud/services/device-command-delivery.service.js';
 import { processExpiredDurationSessions } from './modules/automation/jobs/duration.processor.js';
-import { recordBackgroundJobOutcome } from './utils/jobHealthTracker.js';
+import { processScheduledCharging } from './modules/automation/jobs/schedule.processor.js';
+import { processAutomationRules } from './modules/automation/jobs/automation-rule.processor.js';
+import { monitorStaleTelemetrySafety } from './modules/automation/jobs/stale-telemetry.monitor.js';
+import { firmwareService } from './modules/firmware/services/firmware.service.js';
+import { UnifiedWorkerScheduler } from './utils/workerScheduler.js';
 
 const env = getEnv();
+const envCheck = validateProductionEnvironment(env);
+for (const warning of envCheck.warnings) {
+  logger.warn(warning);
+}
 const app = createApp();
 const server = http.createServer(app);
 
@@ -28,8 +36,9 @@ websocketGateway.onDeviceDisconnected(async (deviceId, ownerId) => {
   await deviceConnectionService.transitionStatus({
     deviceId,
     ownerId,
-    status: 'offline',
-    reason: 'WebSocket connection closed',
+    status: 'reconnecting',
+    connectionState: 'CONNECTING',
+    reason: 'WebSocket connection dropped; awaiting heartbeat or reconnect before marking offline',
   });
 });
 websocketGateway.onDeviceMessage(async (deviceId, raw) => {
@@ -44,33 +53,82 @@ initializeMqttSubscriber(async (deviceIdentifier, channel, msg) => {
   await deviceInboundService.handleMqttMessage(deviceIdentifier, channel, msg);
 });
 
-const heartbeatSweepTimer = setInterval(() => {
-  if (!isSupabaseConfigured()) return;
-  void deviceHeartbeatService
-    .markMissedHeartbeatsOffline()
-    .then(() => recordBackgroundJobOutcome('heartbeat_sweep', 'ok'))
-    .catch((err) => {
-      const msg = err instanceof Error ? err.message : 'heartbeat_sweep_err';
-      recordBackgroundJobOutcome('heartbeat_sweep', 'error', msg);
-      logger.warn({ err: msg }, 'Heartbeat sweep skipped.');
-    });
-  void processExpiredDurationSessions(async ({ deviceId, ownerId, commandIdentifier }) => {
-    await deviceCommandDeliveryService.dispatchRemoteCommand({
-      deviceId,
-      ownerId,
-      commandType: 'POWER_OFF',
-      payload: { reason: 'duration_elapsed' },
-      commandIdentifier,
-    });
-  })
-    .then(() => recordBackgroundJobOutcome('duration_expiry_sweep', 'ok'))
-    .catch((err) => {
-      const msg = err instanceof Error ? err.message : 'duration_sweep_err';
-      recordBackgroundJobOutcome('duration_expiry_sweep', 'error', msg);
-      logger.warn({ err: msg }, 'Duration expiry sweep skipped.');
-    });
-}, 30_000);
-heartbeatSweepTimer.unref();
+const tickIntervalMs =
+  Math.min(
+    env.WORKER_SWEEP_INTERVAL_SECONDS,
+    env.SCHEDULE_WORKER_INTERVAL_SECONDS,
+    env.STALE_TELEMETRY_SWEEP_INTERVAL_SECONDS,
+    10
+  ) * 1000;
+
+const workerScheduler = new UnifiedWorkerScheduler({
+  shouldExecute: () => isSupabaseConfigured(),
+  tickMs: Math.max(5_000, tickIntervalMs),
+  jobs: [
+    {
+      key: 'heartbeat_sweep',
+      intervalSeconds: env.WORKER_SWEEP_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await deviceHeartbeatService.markMissedHeartbeatsOffline(nowMs);
+      },
+    },
+    {
+      key: 'duration_expiry_sweep',
+      intervalSeconds: env.WORKER_SWEEP_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await processExpiredDurationSessions(async ({ deviceId, ownerId, commandIdentifier }) => {
+          await deviceCommandDeliveryService.dispatchRemoteCommand(
+            {
+              deviceId,
+              ownerId,
+              commandType: 'POWER_OFF',
+              payload: { mode: 'DURATION', reason: 'duration_elapsed' },
+              commandIdentifier,
+            },
+            nowMs
+          );
+        }, nowMs);
+      },
+    },
+    {
+      key: 'command_expiry_sweep',
+      intervalSeconds: env.WORKER_SWEEP_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await deviceCommandDeliveryService.sweepExpiredCommands(nowMs, env.WORKER_BATCH_SIZE);
+      },
+    },
+    {
+      key: 'schedule_sweep',
+      intervalSeconds: env.SCHEDULE_WORKER_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await processScheduledCharging({ nowMs, batchSize: env.WORKER_BATCH_SIZE });
+      },
+    },
+    {
+      key: 'stale_telemetry_sweep',
+      intervalSeconds: env.STALE_TELEMETRY_SWEEP_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await monitorStaleTelemetrySafety({ nowMs, batchSize: env.WORKER_BATCH_SIZE });
+      },
+    },
+    {
+      key: 'automation_rule_sweep',
+      intervalSeconds: env.SCHEDULE_WORKER_INTERVAL_SECONDS,
+      run: async (nowMs) => {
+        await processAutomationRules({ nowMs, batchSize: env.WORKER_BATCH_SIZE });
+      },
+    },
+    {
+      key: 'ota_stall_sweep',
+      intervalSeconds: Math.max(30, env.STALE_TELEMETRY_SWEEP_INTERVAL_SECONDS),
+      run: async (nowMs) => {
+        await firmwareService.sweepStaleOtaJobs(nowMs);
+      },
+    },
+  ],
+});
+
+workerScheduler.start();
 
 server.listen(env.PORT, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'SMART SWITCH backend server listening.');
@@ -80,7 +138,7 @@ let shuttingDown = false;
 async function gracefulShutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
-  clearInterval(heartbeatSweepTimer);
+  workerScheduler.stop();
   logger.info({ signal }, 'Graceful shutdown initiated.');
 
   await websocketGateway.close();

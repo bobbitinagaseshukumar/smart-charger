@@ -12,6 +12,7 @@ export const createScheduleSchema = z
     start_time: z.string().regex(timeRegex, 'start_time must be HH:MM or HH:MM:SS.'),
     end_time: z.string().regex(timeRegex, 'end_time must be HH:MM or HH:MM:SS.'),
     timezone: z.string().trim().min(1).max(64).default('UTC'),
+    target_profile_id: z.string().uuid().nullable().optional(),
     repeat_days: z
       .array(z.coerce.number().int().min(0).max(6))
       .min(1, 'Select at least one day of the week.'),
@@ -33,6 +34,7 @@ export const updateScheduleSchema = z
     start_time: z.string().regex(timeRegex).optional(),
     end_time: z.string().regex(timeRegex).optional(),
     timezone: z.string().trim().min(1).max(64).optional(),
+    target_profile_id: z.string().uuid().nullable().optional(),
     repeat_days: z.array(z.coerce.number().int().min(0).max(6)).min(1).optional(),
     repeat_weekly: z.boolean().optional(),
     is_one_time: z.boolean().optional(),

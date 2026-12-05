@@ -11,6 +11,7 @@ import {
   type ChargingSessionDetailBundle,
   type ChargingTrendsResponse,
   type DeviceAnalyticsResponse,
+  type ElectricalTelemetryAnalyticsResponse,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
@@ -45,6 +46,7 @@ export const AnalyticsScreen: React.FC = () => {
   const [overview, setOverview] = useState<AnalyticsOverviewSummary | null>(null);
   const [trends, setTrends] = useState<ChargingTrendsResponse | null>(null);
   const [deviceStats, setDeviceStats] = useState<DeviceAnalyticsResponse | null>(null);
+  const [electricalStats, setElectricalStats] = useState<ElectricalTelemetryAnalyticsResponse | null>(null);
   const [automation, setAutomation] = useState<AutomationAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,7 @@ export const AnalyticsScreen: React.FC = () => {
   const loadAnalytics = async () => {
     setLoading(true);
     setError(null);
-    const [ovRes, trRes, devRes, autoRes] = await Promise.all([
+    const [ovRes, trRes, devRes, autoRes, elecRes] = await Promise.all([
       mobileServices.analytics.getOverview({
         deviceId: selectedDeviceId,
         timezone,
@@ -81,6 +83,14 @@ export const AnalyticsScreen: React.FC = () => {
         from: range.fromIso,
         to: range.toIso,
       }),
+      mobileServices.analytics.getElectricalAnalytics
+        ? mobileServices.analytics.getElectricalAnalytics({
+            deviceId: selectedDeviceId,
+            timezone,
+            from: range.fromIso,
+            to: range.toIso,
+          })
+        : Promise.resolve(null),
     ]);
     setLoading(false);
 
@@ -92,6 +102,7 @@ export const AnalyticsScreen: React.FC = () => {
     if (trRes.ok) setTrends(trRes.data);
     if (devRes.ok) setDeviceStats(devRes.data);
     if (autoRes.ok) setAutomation(autoRes.data);
+    if (elecRes && elecRes.ok) setElectricalStats(elecRes.data);
   };
 
   useEffect(() => {
@@ -306,6 +317,43 @@ export const AnalyticsScreen: React.FC = () => {
             </AppCard>
           </View>
 
+          {electricalStats && (
+            <View style={{ marginBottom: 12 }}>
+              <AppCard>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 6 }}>
+                  Electrical Power &amp; Thermal Summary
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 6 }}>
+                  {electricalStats.summary.methodologyNote}
+                </Text>
+                <Text style={{ fontSize: 13, color: palette.textSecondary }}>
+                  Max Power:{' '}
+                  {electricalStats.summary.maxObservedPowerW !== null
+                    ? `${electricalStats.summary.maxObservedPowerW}W`
+                    : 'Unavailable'}{' '}
+                  • Avg Power:{' '}
+                  {electricalStats.summary.averageObservedPowerW !== null
+                    ? `${electricalStats.summary.averageObservedPowerW}W`
+                    : 'Unavailable'}
+                </Text>
+                <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 2 }}>
+                  Energy:{' '}
+                  {electricalStats.summary.totalEnergyWh !== null
+                    ? `${electricalStats.summary.totalEnergyWh.toFixed(2)} Wh (${electricalStats.summary.totalEnergyKwh?.toFixed(3)} kWh)`
+                    : 'Unavailable'}{' '}
+                  • Peak Charger Temp:{' '}
+                  {electricalStats.summary.maxChargerTempC !== null
+                    ? `${electricalStats.summary.maxChargerTempC}°C`
+                    : 'Unavailable'}
+                </Text>
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
+                  Samples: {electricalStats.summary.validSampleCount}/{electricalStats.summary.sampleCount} • Gaps:{' '}
+                  {electricalStats.summary.gapCount} • Sensor Faults: {electricalStats.summary.sensorFaultCount}
+                </Text>
+              </AppCard>
+            </View>
+          )}
+
           {automation && (
             <View style={{ marginBottom: 12 }}>
               <AppCard>
@@ -429,6 +477,7 @@ export const SessionDetailScreen: React.FC = () => {
       </Text>
       <Text style={{ fontSize: 12, color: palette.textMuted, marginBottom: 14 }}>
         Session {session.id} • Status: {session.sessionStatus.toUpperCase()}
+        {session.targetDisplayName ? ` • Target: ${session.targetDisplayName} (${session.targetCategory ?? 'other'})` : ''}
       </Text>
 
       <View style={{ marginBottom: 12 }}>
@@ -493,7 +542,18 @@ export const SessionDetailScreen: React.FC = () => {
               </Text>
               <Text style={{ fontSize: 13, color: palette.textSecondary }}>
                 Avg Temp: {electrical.avgTemperatureC !== null ? `${electrical.avgTemperatureC.toFixed(1)} °C` : '—'}
+                {electrical.avgConnectorTempC !== null && electrical.avgConnectorTempC !== undefined
+                  ? ` • Connector: ${electrical.avgConnectorTempC.toFixed(1)} °C`
+                  : ''}
               </Text>
+              {electrical.samples.length > 0 && (
+                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 4 }}>
+                  Timeline Points: {electrical.samples.length} (Latest:{' '}
+                  {electrical.samples[electrical.samples.length - 1]?.voltageV ?? '—'}V /{' '}
+                  {electrical.samples[electrical.samples.length - 1]?.currentA ?? '—'}A /{' '}
+                  {electrical.samples[electrical.samples.length - 1]?.powerW ?? '—'}W)
+                </Text>
+              )}
             </>
           ) : (
             <Text style={{ fontSize: 13, color: palette.textMuted }}>

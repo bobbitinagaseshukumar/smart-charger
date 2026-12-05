@@ -7,24 +7,47 @@ import type {
   ChargingHistoryEntry,
   ChargingMode,
   ChargingSchedule,
+  DeviceConnectionState,
   RelayState,
   SmartSwitchDevice,
   WebSocketConnectionState,
 } from '@smart-switch/shared-types';
-import { radius, spacing } from '@smart-switch/shared-types';
+import {
+  formatBatterySourceLabel,
+  formatTargetDeviceCategoryLabel,
+  radius,
+  spacing,
+} from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { AppCard } from './MobileUI';
 
-export const DeviceStatusBadge: React.FC<{ relayState: RelayState; isOnline: boolean }> = ({
+export const DeviceStatusBadge: React.FC<{
+  relayState: RelayState;
+  isOnline: boolean;
+  connectionState?: DeviceConnectionState;
+}> = ({
   relayState,
   isOnline,
+  connectionState,
 }) => {
   const { palette } = useMobileApp();
   let label = 'Offline';
   let bg = palette.surfaceMuted;
   let fg = palette.textSecondary;
 
-  if (isOnline) {
+  if (connectionState === 'CONNECTING') {
+    label = 'Connecting';
+    bg = palette.infoSoft;
+    fg = palette.info;
+  } else if (connectionState === 'UNKNOWN' && !isOnline && relayState === 'UNKNOWN') {
+    label = 'Unknown';
+    bg = palette.surfaceMuted;
+    fg = palette.textMuted;
+  } else if (connectionState === 'DEGRADED' && isOnline) {
+    label = 'Degraded';
+    bg = palette.warningSoft;
+    fg = palette.warning;
+  } else if (isOnline) {
     if (relayState === 'ON') {
       label = 'Power ON';
       bg = palette.successSoft;
@@ -89,36 +112,47 @@ export const ConnectionIndicator: React.FC<{ wsState: WebSocketConnectionState }
 export const BatteryPercentageCard: React.FC<{
   battery: BatteryTelemetrySnapshot | null;
   hardwareRelayState: RelayState;
-}> = ({ battery, hardwareRelayState }) => {
+  selectedDeviceName?: string | null;
+  isBoundToPhone?: boolean;
+}> = ({ battery, hardwareRelayState, selectedDeviceName, isBoundToPhone = false }) => {
   const { palette } = useMobileApp();
-  const labelBySource = {
-    LIVE_OS: 'Actual phone OS reading',
-    LAST_REPORTED: 'Last reported phone reading (stale)',
-    UNAVAILABLE: 'Phone battery reading unavailable',
-  };
-  const source = battery?.source ?? 'UNAVAILABLE';
+  const sourceLabel =
+    battery?.sourceLabel ??
+    (battery?.source === 'LAST_REPORTED'
+      ? 'Mobile Phone (Local • Stale)'
+      : battery?.source === 'UNAVAILABLE' || !battery
+        ? 'Unavailable'
+        : formatBatterySourceLabel(battery.sourceCategory ?? battery.source));
+  const hasReading =
+    battery?.percentage !== null &&
+    battery?.percentage !== undefined &&
+    battery.source !== 'UNAVAILABLE';
   return (
     <AppCard>
       <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary }}>
-        Phone Battery &amp; Switch State
+        Phone Battery (This Phone)
       </Text>
       <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
-        {labelBySource[source]}
+        Source: {sourceLabel}
+        {battery?.isStale ? ' (Stale)' : ''}
       </Text>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, marginTop: 10 }}>
-        <Text style={{ fontSize: 32, fontWeight: '800', color: palette.accent }}>
-          {battery?.percentage !== null && battery?.percentage !== undefined
-            ? `${battery.percentage}%`
-            : '—'}
-        </Text>
-        <Text style={{ fontSize: 13, color: palette.textSecondary }}>
-          Hardware Switch: {hardwareRelayState}
+        <Text style={{ fontSize: 28, fontWeight: '800', color: palette.accent }}>
+          {hasReading ? `Phone battery: ${battery.percentage}%` : 'Phone battery unavailable'}
         </Text>
       </View>
-      <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 6 }}>
+      <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
+        Charging State: {battery?.chargingState ?? 'unknown'} • Hardware Switch: {hardwareRelayState}
+      </Text>
+      <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 4 }}>
         {battery?.recordedAt
-          ? `Recorded ${new Date(battery.recordedAt).toLocaleTimeString()} (${battery.platform})`
+          ? `Last updated: ${new Date(battery.recordedAt).toLocaleTimeString()} (${battery.platform})`
           : 'Waiting for OS battery telemetry.'}
+      </Text>
+      <Text style={{ fontSize: 11.5, color: isBoundToPhone ? palette.success : palette.textMuted, marginTop: 4 }}>
+        {isBoundToPhone && selectedDeviceName
+          ? `Synced target for "${selectedDeviceName}" (this phone).`
+          : 'Controller phone local status only — never used as another device’s battery reading.'}
       </Text>
     </AppCard>
   );
@@ -130,6 +164,9 @@ export const DeviceCard: React.FC<{
   onPress: () => void;
 }> = ({ device, selected = false, onPress }) => {
   const { palette } = useMobileApp();
+  const hasDeviceBattery =
+    device.latestBatteryPercent !== null && device.latestBatteryPercent !== undefined;
+  const batterySourceText = formatBatterySourceLabel(device.latestBatterySource);
   return (
     <Pressable onPress={onPress}>
       <AppCard highlighted={selected}>
@@ -144,7 +181,17 @@ export const DeviceCard: React.FC<{
           </View>
           <DeviceStatusBadge relayState={device.relayState} isOnline={device.isOnline} />
         </View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
+          <Text style={{ fontSize: 12, color: palette.textSecondary }}>
+            {hasDeviceBattery
+              ? `Device battery: ${device.latestBatteryPercent}%${device.batteryTelemetryIsStale ? ' (Stale)' : ''}`
+              : 'Device battery unavailable'}
+          </Text>
+          <Text style={{ fontSize: 12, color: palette.textMuted }}>
+            Source: {batterySourceText}
+          </Text>
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
           <Text style={{ fontSize: 12, color: palette.textSecondary }}>
             Mode: {device.activeMode}
           </Text>
@@ -152,6 +199,12 @@ export const DeviceCard: React.FC<{
             FW: {device.firmwareVersion ?? 'Not reported'}
           </Text>
         </View>
+        {device.activeTargetProfile && (
+          <Text style={{ fontSize: 11.5, color: palette.accent, marginTop: 4 }}>
+            Active Target: {device.activeTargetProfile.displayName} (
+            {formatTargetDeviceCategoryLabel(device.activeTargetProfile.category)})
+          </Text>
+        )}
       </AppCard>
     </Pressable>
   );
@@ -270,6 +323,16 @@ export const ScheduleCard: React.FC<{
         Action: {schedule.scheduleAction ?? 'CHARGE_WINDOW'} • Priority: {schedule.priority ?? 10}
         {schedule.isOneTime && schedule.scheduledDate ? ` • One-time ${schedule.scheduledDate}` : ''}
       </Text>
+      {schedule.nextRunAt && (
+        <Text style={{ fontSize: 11, color: palette.accent, marginTop: 2 }}>
+          Next run: {new Date(schedule.nextRunAt).toLocaleString()}
+        </Text>
+      )}
+      {schedule.lastMissedAt && (
+        <Text style={{ fontSize: 11, color: palette.warning, marginTop: 2 }}>
+          Last missed window: {new Date(schedule.lastMissedAt).toLocaleString()}
+        </Text>
+      )}
       {hasConflict && (
         <Text style={{ fontSize: 12, color: palette.warning, marginTop: 4, fontWeight: '600' }}>
           Warning: Overlaps with another enabled schedule (higher priority wins).

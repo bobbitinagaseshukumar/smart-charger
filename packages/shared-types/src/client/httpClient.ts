@@ -25,6 +25,7 @@ export class SmartSwitchHttpClient {
       body?: unknown;
       signal?: AbortSignal;
       skipAuth?: boolean;
+      timeoutMs?: number;
     } = {}
   ): Promise<ApiResult<T>> {
     if (!this.isConfigured()) {
@@ -39,6 +40,7 @@ export class SmartSwitchHttpClient {
     }
 
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}${path}`;
+    const timeoutMs = options.timeoutMs ?? 25_000;
     const execute = async (tokenOverride?: string | null): Promise<Response> => {
       const headers: Record<string, string> = {
         Accept: 'application/json',
@@ -53,12 +55,34 @@ export class SmartSwitchHttpClient {
           headers.Authorization = `Bearer ${token}`;
         }
       }
-      return fetch(url, {
-        method: options.method ?? 'GET',
-        headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-        signal: options.signal,
-      });
+
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      const onCallerAbort = () => controller.abort();
+      options.signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+      try {
+        return await fetch(url, {
+          method: options.method ?? 'GET',
+          headers,
+          body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (timedOut) {
+          const timeoutErr = new Error(`Request timed out after ${timeoutMs}ms.`);
+          timeoutErr.name = 'TimeoutError';
+          throw timeoutErr;
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', onCallerAbort);
+      }
     };
 
     try {
@@ -108,6 +132,15 @@ export class SmartSwitchHttpClient {
           : (rawJson as T);
       return { ok: true, data: unwrapped };
     } catch (err) {
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        return {
+          ok: false,
+          error: {
+            code: 'NETWORK_UNAVAILABLE',
+            message: 'Request timed out waiting for the SMART SWITCH backend server.',
+          },
+        };
+      }
       if (err instanceof Error && err.name === 'AbortError') {
         return {
           ok: false,

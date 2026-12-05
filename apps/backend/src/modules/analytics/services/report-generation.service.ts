@@ -3,6 +3,10 @@ import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { getIsoWeekBucket } from './charging-statistics.service.js';
 import { buildPdfReportBuffer } from './pdf-report.service.js';
+import {
+  ENERGY_COST_DISCLAIMER,
+  energyConsumptionAnalyticsService,
+} from './energy-consumption-analytics.service.js';
 
 const MAX_EXPORT_ROWS = 2000;
 
@@ -58,7 +62,7 @@ export const reportGenerationService = {
     let q = auth.supabase
       .from('charging_sessions')
       .select(
-        'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, stop_reason, session_status, actual_controller_state, telemetry_source, measured_energy_wh, estimated_energy_wh'
+        'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, stop_reason, session_status, actual_controller_state, telemetry_source, measured_energy_wh, estimated_energy_wh, target_category_snapshot, target_display_name_snapshot, energy_method'
       )
       .eq('owner_id', auth.userId)
       .order('started_at', { ascending: false })
@@ -103,6 +107,9 @@ export const reportGenerationService = {
         'Status',
         'Controller State',
         'Telemetry Source',
+        'Target Device Snapshot',
+        'Target Category',
+        'Energy Method',
         'Measured / Estimated Energy (Wh)',
       ];
       const csvRows = rows.map((r) => [
@@ -119,6 +126,9 @@ export const reportGenerationService = {
         r.session_status,
         r.actual_controller_state,
         r.telemetry_source,
+        (r as Record<string, unknown>).target_display_name_snapshot ?? null,
+        (r as Record<string, unknown>).target_category_snapshot ?? null,
+        (r as Record<string, unknown>).energy_method ?? null,
         r.measured_energy_wh ?? r.estimated_energy_wh,
       ]);
 
@@ -457,17 +467,153 @@ export const reportGenerationService = {
       };
     }
 
+      return {
+        format: 'json' as const,
+        meta: {
+          reportType: 'fault_history',
+          generatedAt,
+          timezone,
+          dateRange: { from: query.from ?? null, to: query.to ?? null },
+          rowCount: rows.length,
+          cappedAt: limit,
+        },
+        items: rows,
+      };
+    },
+
+  async exportEnergyCostReport(auth: AuthenticatedUserContext, query: ReportExportQuery) {
+    const generatedAt = new Date().toISOString();
+    const timezone = query.timezone || 'UTC';
+    const dashboard = await energyConsumptionAnalyticsService.getDashboardOverview(auth, {
+      deviceId: query.deviceId,
+      from: query.from,
+      to: query.to,
+      timezone,
+    });
+    const sessions = dashboard.recentSessionCosts;
+    await recordReportAudit(auth, 'energy_cost_report', query.format ?? 'json', query.deviceId);
+
+    if (query.format === 'csv') {
+      const headers = [
+        'Session ID',
+        'Device',
+        'Target Device',
+        'Started At (UTC)',
+        'Stopped At (UTC)',
+        'Duration (s)',
+        'Measurement Source',
+        'Measured Energy (Wh)',
+        'Estimated Energy (Wh)',
+        'Energy (kWh)',
+        'Applied Tariff',
+        'Currency',
+        'Rate per kWh',
+        'Estimated Cost',
+        'Estimated Only',
+        'Data Coverage (%)',
+        'Peak Energy (Wh)',
+        'Off-Peak Energy (Wh)',
+      ];
+      const csvRows = sessions.map((s) => [
+        s.sessionId,
+        s.deviceName,
+        s.targetDeviceName,
+        s.startedAt,
+        s.stoppedAt ?? '',
+        s.durationSeconds ?? '',
+        s.measurementSource,
+        s.measuredEnergyWh ?? '',
+        s.estimatedEnergyWh ?? '',
+        s.energyKwh ?? '',
+        s.appliedTariffName ?? 'None',
+        s.currency ?? '',
+        s.costPerKwh ?? '',
+        s.estimatedElectricityCost ?? '',
+        s.isEstimatedCost,
+        s.dataCoveragePercent ?? '',
+        s.touBreakdown?.peakEnergyWh ?? '',
+        s.touBreakdown?.offPeakEnergyWh ?? '',
+      ]);
+
+      return {
+        format: 'csv' as const,
+        filename: `smart-switch-energy-cost-report-${generatedAt.slice(0, 10)}.csv`,
+        contentType: 'text/csv; charset=utf-8',
+        body: buildCsvDocument(headers, csvRows),
+        meta: {
+          generatedAt,
+          timezone,
+          rowCount: sessions.length,
+          disclaimer: ENERGY_COST_DISCLAIMER,
+        },
+      };
+    }
+
+    if (query.format === 'pdf') {
+      const pdfBuffer = buildPdfReportBuffer({
+        title: 'Energy Consumption & Estimated Cost Report',
+        generatedAt,
+        timezone,
+        userLabel: auth.email ?? auth.userId,
+        dateRangeLabel: `${query.from ?? 'All time'} to ${query.to ?? 'Now'}`,
+        deviceLabel: query.deviceId ?? 'All Devices',
+        summaryLines: [
+          `Today: ${dashboard.todayEnergyWh !== null ? `${dashboard.todayEnergyWh} Wh` : 'N/A'} | Week: ${dashboard.weekEnergyWh !== null ? `${dashboard.weekEnergyWh} Wh` : 'N/A'} | Month: ${dashboard.monthEnergyWh !== null ? `${dashboard.monthEnergyWh} Wh` : 'N/A'}`,
+          `Month Measured: ${dashboard.monthMeasuredWh} Wh | Month Estimated: ${dashboard.monthEstimatedWh} Wh | Coverage: ${dashboard.energyMeasurementCoveragePercent ?? 0}%`,
+          `Tariff: ${dashboard.activeTariff ? `${dashboard.activeTariff.tariffName} (${dashboard.activeTariff.currency})` : 'No active tariff configured'} | Est. Cost: ${dashboard.estimatedMonthCostAmount !== null ? `${dashboard.estimatedMonthCostAmount} ${dashboard.currency ?? ''}` : 'N/A'}`,
+        ],
+        chartBars: dashboard.dailyBuckets.slice(-8).map((b) => ({
+          label: b.bucketKey,
+          value: b.totalEnergyWh ?? 0,
+          unitLabel: `${b.totalEnergyWh ?? 0} Wh`,
+        })),
+        tableHeaders: ['Session', 'Target', 'Source', 'Measured/Est Wh', 'Cost (Est)'],
+        tableRows: sessions.map((s) => [
+          s.startedAt.slice(0, 16),
+          s.targetDeviceName.slice(0, 18),
+          s.measurementSource.slice(0, 16),
+          s.measuredEnergyWh !== null
+            ? `${s.measuredEnergyWh} Wh (M)`
+            : s.estimatedEnergyWh !== null
+            ? `${s.estimatedEnergyWh} Wh (E)`
+            : 'N/A',
+          s.estimatedElectricityCost !== null
+            ? `${s.estimatedElectricityCost} ${s.currency ?? ''}`
+            : 'N/A',
+        ]),
+        disclaimer: ENERGY_COST_DISCLAIMER,
+      });
+
+      return {
+        format: 'pdf' as const,
+        filename: `smart-switch-energy-cost-report-${generatedAt.slice(0, 10)}.pdf`,
+        contentType: 'application/pdf',
+        body: pdfBuffer,
+        meta: { generatedAt, timezone, rowCount: sessions.length },
+      };
+    }
+
     return {
       format: 'json' as const,
       meta: {
-        reportType: 'fault_history',
+        reportType: 'energy_cost_report',
         generatedAt,
         timezone,
-        dateRange: { from: query.from ?? null, to: query.to ?? null },
-        rowCount: rows.length,
-        cappedAt: limit,
+        disclaimer: ENERGY_COST_DISCLAIMER,
       },
-      items: rows,
+      summary: {
+        todayEnergyWh: dashboard.todayEnergyWh,
+        weekEnergyWh: dashboard.weekEnergyWh,
+        monthEnergyWh: dashboard.monthEnergyWh,
+        estimatedMonthCostAmount: dashboard.estimatedMonthCostAmount,
+        currency: dashboard.currency,
+        coveragePercent: dashboard.energyMeasurementCoveragePercent,
+        activeTariff: dashboard.activeTariff,
+      },
+      dailyBuckets: dashboard.dailyBuckets,
+      weeklyBuckets: dashboard.weeklyBuckets,
+      monthlyBuckets: dashboard.monthlyBuckets,
+      items: sessions,
     };
   },
 };
