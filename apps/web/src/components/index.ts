@@ -11,6 +11,8 @@ export * from './ui/ScrollReveal';
 export * from './domain/DeviceStatusBadge';
 export * from './domain/ConnectionIndicator';
 export * from './domain/DeviceConnectionWizard';
+export * from './domain/SmartSwitch3DVisual';
+export * from './domain/SmartChargingHome';
 export * from './domain/DeviceCard';
 export * from './domain/ChargingStatusCard';
 export * from './domain/BatteryPercentageCard';

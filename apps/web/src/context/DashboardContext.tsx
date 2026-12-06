@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ApiError,
   AppNotification,
@@ -219,8 +219,38 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         evt.type === 'device.status.updated' ||
         evt.type === 'device.connected' ||
         evt.type === 'device.disconnected' ||
-        evt.type === 'charging.configuration.updated'
+        evt.type === 'charging.started' ||
+        evt.type === 'charging.stopped' ||
+        evt.type === 'charging.configuration.updated' ||
+        evt.type === 'session.updated' ||
+        evt.type === 'command.ack' ||
+        evt.type === 'command.acknowledged' ||
+        evt.type === 'command.executed' ||
+        evt.type === 'command.failed'
       ) {
+        if (evt.type === 'device.disconnected' && evt.deviceId) {
+          setDevices((prev) =>
+            prev.map((d) =>
+              d.id === evt.deviceId
+                ? {
+                    ...d,
+                    isOnline: false,
+                    transport: 'DISCONNECTED',
+                    liveElectrical: d.liveElectrical ? { ...d.liveElectrical, isStale: true } : d.liveElectrical,
+                  }
+                : d
+            )
+          );
+        }
+        if (
+          typeof window !== 'undefined' &&
+          (evt.type === 'command.ack' ||
+            evt.type === 'command.acknowledged' ||
+            evt.type === 'command.executed' ||
+            evt.type === 'command.failed')
+        ) {
+          window.dispatchEvent(new CustomEvent('smartswitch:command-event', { detail: evt }));
+        }
         void refreshOverview();
       } else if (
         evt.type === 'notification.created' ||
@@ -282,41 +312,66 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => window.removeEventListener('smartswitch:refresh-dashboard', handleRefreshEvent);
   }, [isAuthenticated, refreshCriticalAlerts, refreshNotifications, refreshOverview]);
 
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
-  const activeCriticalAlertsCount = criticalAlerts.filter((a) => a.status === 'ACTIVE').length;
+  const selectedDevice = useMemo(
+    () => devices.find((d) => d.id === selectedDeviceId) ?? null,
+    [devices, selectedDeviceId]
+  );
+  const activeCriticalAlertsCount = useMemo(
+    () => criticalAlerts.filter((a) => a.status === 'ACTIVE').length,
+    [criticalAlerts]
+  );
 
   const retryRealtimeConnection = useCallback(() => {
     void webServices.websocket.retryConnect();
   }, []);
 
-  return (
-    <DashboardContext.Provider
-      value={{
-        overview,
-        devices,
-        selectedDeviceId,
-        selectedDevice,
-        notifications,
-        unreadCount,
-        criticalUnreadCount,
-        criticalAlerts,
-        activeCriticalAlertsCount,
-        recentActivity,
-        wsState,
-        wsFailureReason,
-        backendReachable,
-        isLoading,
-        error,
-        selectDevice: setSelectedDeviceId,
-        refreshOverview,
-        refreshNotifications,
-        refreshCriticalAlerts,
-        retryRealtimeConnection,
-      }}
-    >
-      {children}
-    </DashboardContext.Provider>
+  const value = useMemo<DashboardContextValue>(
+    () => ({
+      overview,
+      devices,
+      selectedDeviceId,
+      selectedDevice,
+      notifications,
+      unreadCount,
+      criticalUnreadCount,
+      criticalAlerts,
+      activeCriticalAlertsCount,
+      recentActivity,
+      wsState,
+      wsFailureReason,
+      backendReachable,
+      isLoading,
+      error,
+      selectDevice: setSelectedDeviceId,
+      refreshOverview,
+      refreshNotifications,
+      refreshCriticalAlerts,
+      retryRealtimeConnection,
+    }),
+    [
+      overview,
+      devices,
+      selectedDeviceId,
+      selectedDevice,
+      notifications,
+      unreadCount,
+      criticalUnreadCount,
+      criticalAlerts,
+      activeCriticalAlertsCount,
+      recentActivity,
+      wsState,
+      wsFailureReason,
+      backendReachable,
+      isLoading,
+      error,
+      refreshOverview,
+      refreshNotifications,
+      refreshCriticalAlerts,
+      retryRealtimeConnection,
+    ]
   );
+
+  return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
 };
 
 export function useDashboard() {

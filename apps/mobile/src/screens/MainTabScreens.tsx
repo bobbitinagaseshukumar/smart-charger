@@ -4,23 +4,31 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import {
+  describeTimerExecutionState,
   formatBatterySourceLabel,
   formatChargingProtocolLabel,
+  formatSwitchControlLabel,
   resolveAnalyticsDateRange,
+  resolveSwitchControlState,
   spacing,
   validateDurationMinutes,
+  validateLiveElectricalMetrics,
+  validateTargetBatteryTelemetry,
   validateThresholdRule,
   type AnalyticsDateRangePreset,
   type AutomationStatusSummary,
   type ChargingMode,
+  type ChargingRuleConfig,
   type ChargingSessionRecord,
   type CommandLifecycleStatus,
   type ManualOverridePolicy,
   type StaleTelemetryPolicy,
+  type TimerUiStatus,
 } from '@smart-switch/shared-types';
 import { useMobileApp } from '../context/MobileAppContext';
 import { mobileServices } from '../services/mobileServices';
 import { AppButton, AppCard, AppInput, AppLoader, EmptyState, ErrorState } from '../components/MobileUI';
+import { MobileBatteryCapsule, MobilePowerOrbButton, MobileSmartSwitch3DIllustration } from '../components/MobileSmartHome';
 import {
   BatteryPercentageCard,
   ChargingModeSelector,
@@ -40,12 +48,14 @@ export const HomeScreen: React.FC = () => {
     devices,
     selectedDevice,
     battery,
+    mobileClientId,
     isSelectedDeviceBoundToPhone,
     bindPhoneToDevice,
     unbindPhoneFromDevice,
     unreadCount,
     activeCriticalAlertsCount,
     wsState,
+    lastCommandEvent,
     dashboardLoading,
     dashboardError,
     refreshDashboard,
@@ -53,11 +63,157 @@ export const HomeScreen: React.FC = () => {
   } = useMobileApp();
   const [quickCmdStatus, setQuickCmdStatus] = useState<CommandLifecycleStatus>('IDLE');
   const [quickMsg, setQuickMsg] = useState<string | null>(null);
+  const [lastCmdReq, setLastCmdReq] = useState<'POWER_ON' | 'POWER_OFF' | null>(null);
+  const [pendingExpiresAtMs, setPendingExpiresAtMs] = useState<number | null>(null);
+  const [activeRule, setActiveRule] = useState<ChargingRuleConfig | null>(null);
+  const [activeAutoStatus, setActiveAutoStatus] = useState<AutomationStatusSummary | null>(null);
+  const [targetStopPct, setTargetStopPct] = useState(80);
+  const [targetStartPct, setTargetStartPct] = useState(20);
+  const [targetSaving, setTargetSaving] = useState(false);
+  const [targetMsg, setTargetMsg] = useState<string | null>(null);
+  const [timerMinutes, setTimerMinutes] = useState(60);
+  const [customMinutesText, setCustomMinutesText] = useState('60');
+  const [timerRemainingSec, setTimerRemainingSec] = useState(0);
+  const [timerOutcome, setTimerOutcome] = useState<TimerUiStatus>('IDLE');
+  const [timerBusy, setTimerBusy] = useState(false);
+  const [timerMsg, setTimerMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedDevice?.id) {
+      setActiveRule(null);
+      setActiveAutoStatus(null);
+      setQuickCmdStatus('IDLE');
+      setPendingExpiresAtMs(null);
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      mobileServices.automation.getRule(selectedDevice.id),
+      mobileServices.automation.getAutomationStatus(selectedDevice.id),
+    ]).then(([ruleRes, statusRes]) => {
+      if (cancelled) return;
+      if (ruleRes.ok && ruleRes.data && typeof ruleRes.data.stopPercent === 'number') {
+        setActiveRule(ruleRes.data);
+        setTargetStopPct(ruleRes.data.stopPercent);
+        if (typeof ruleRes.data.startPercent === 'number') setTargetStartPct(ruleRes.data.startPercent);
+      }
+      if (statusRes.ok) {
+        setActiveAutoStatus(statusRes.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDevice?.id]);
+
+  // If device goes offline during pending command, abort immediately to DEVICE_OFFLINE/FAILED
+  useEffect(() => {
+    if (!selectedDevice?.isOnline && (quickCmdStatus === 'SENDING' || quickCmdStatus === 'AWAITING_ACK')) {
+      setQuickCmdStatus('FAILED');
+      setPendingExpiresAtMs(null);
+      setQuickMsg('Device went offline before confirming the command.');
+    }
+  }, [selectedDevice?.isOnline, quickCmdStatus]);
+
+  // Resolve pending command via real-time WebSocket command events
+  useEffect(() => {
+    if (!lastCommandEvent || !selectedDevice?.id) return;
+    if (lastCommandEvent.deviceId && lastCommandEvent.deviceId !== selectedDevice.id) return;
+    if (lastCommandEvent.type === 'command.ack' || lastCommandEvent.type === 'command.acknowledged') {
+      setQuickCmdStatus('AWAITING_ACK');
+      setQuickMsg('Waiting for device confirmation...');
+    } else if (lastCommandEvent.type === 'command.executed') {
+      setQuickCmdStatus('CONFIRMED');
+      setPendingExpiresAtMs(null);
+      setQuickMsg(
+        `Confirmed: controller reported ${String(lastCommandEvent.payload?.relayState ?? selectedDevice.relayState)}.`
+      );
+    } else if (lastCommandEvent.type === 'command.failed') {
+      setQuickCmdStatus('FAILED');
+      setPendingExpiresAtMs(null);
+      setQuickMsg(String(lastCommandEvent.payload?.errorMessage ?? 'Command rejected or failed on device.'));
+    }
+  }, [lastCommandEvent, selectedDevice?.id, selectedDevice?.relayState]);
+
+  // Command timeout watchdog
+  useEffect(() => {
+    if (quickCmdStatus !== 'AWAITING_ACK' || !selectedDevice?.id) return;
+    const deadlineMs = pendingExpiresAtMs ?? Date.now() + 30_000;
+    const poll = setInterval(() => {
+      if (Date.now() >= deadlineMs) {
+        setQuickCmdStatus('EXPIRED');
+        setPendingExpiresAtMs(null);
+        setQuickMsg('Timed out waiting for device confirmation. Check hardware connection and retry.');
+        return;
+      }
+      void refreshDashboard();
+    }, 4000);
+    const timeout = setTimeout(() => {
+      setQuickCmdStatus((prev) => (prev === 'AWAITING_ACK' ? 'EXPIRED' : prev));
+      setPendingExpiresAtMs(null);
+      setQuickMsg('Timed out waiting for device confirmation.');
+    }, Math.max(500, deadlineMs - Date.now()));
+    return () => {
+      clearInterval(poll);
+      clearTimeout(timeout);
+    };
+  }, [quickCmdStatus, selectedDevice?.id, pendingExpiresAtMs, refreshDashboard]);
+
+  useEffect(() => {
+    const rem = activeAutoStatus?.duration?.remainingSeconds ?? selectedDevice?.remainingDurationSec ?? 0;
+    const durStatus = activeAutoStatus?.duration?.status ?? 'NONE';
+    if (rem > 0) {
+      setTimerRemainingSec(rem);
+      setTimerOutcome('ACTIVE');
+    } else {
+      setTimerRemainingSec(0);
+      if (durStatus === 'COMPLETED') setTimerOutcome('COMPLETED');
+      else if (durStatus === 'CANCELLED') setTimerOutcome('CANCELLED');
+      else if (durStatus === 'FAILED') setTimerOutcome('FAILED');
+      else setTimerOutcome((prev) => (prev === 'CANCELLED' || prev === 'FAILED' ? prev : 'IDLE'));
+    }
+  }, [
+    selectedDevice?.id,
+    selectedDevice?.remainingDurationSec,
+    activeAutoStatus?.duration?.remainingSeconds,
+    activeAutoStatus?.duration?.status,
+  ]);
+
+  useEffect(() => {
+    if (timerRemainingSec <= 0) return;
+    const t = setInterval(() => {
+      setTimerRemainingSec((prev) => {
+        if (prev <= 1) {
+          void refreshDashboard();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [timerRemainingSec > 0, refreshDashboard]);
+
+  const isFaulted = Boolean(activeAutoStatus?.safetyLocked || selectedDevice?.relayState === 'FAULT');
+  const switchUiState = resolveSwitchControlState({
+    device: selectedDevice,
+    safetyLocked: isFaulted,
+    cmdStatus: quickCmdStatus,
+  });
 
   const sendQuickPower = async (cmd: 'POWER_ON' | 'POWER_OFF') => {
-    if (!selectedDevice) return;
+    if (
+      !selectedDevice ||
+      !selectedDevice.isOnline ||
+      switchUiState === 'HARDWARE_FAULT' ||
+      switchUiState === 'SENDING_COMMAND' ||
+      switchUiState === 'WAITING_CONFIRMATION'
+    ) {
+      return;
+    }
+    setLastCmdReq(cmd);
     setQuickCmdStatus('SENDING');
-    setQuickMsg('Sending command — awaiting hardware confirmation...');
+    setPendingExpiresAtMs(null);
+    setQuickMsg('Sending authenticated command — awaiting hardware confirmation...');
     const res = await mobileServices.charging.issueCommand({
       deviceId: selectedDevice.id,
       commandType: cmd,
@@ -65,12 +221,119 @@ export const HomeScreen: React.FC = () => {
     if (res.ok) {
       setQuickCmdStatus(res.data.status);
       setQuickMsg(res.data.message);
+      if (res.data.status === 'AWAITING_ACK') {
+        const rawExp = (res.data as { expiresAt?: string }).expiresAt ?? selectedDevice.pendingCommand?.expiresAt;
+        const expMs = rawExp ? new Date(rawExp).getTime() : Date.now() + 30_000;
+        setPendingExpiresAtMs(Number.isFinite(expMs) ? expMs : Date.now() + 30_000);
+      } else {
+        setPendingExpiresAtMs(null);
+      }
       await refreshDashboard();
     } else {
       setQuickCmdStatus('FAILED');
+      setPendingExpiresAtMs(null);
       setQuickMsg(res.error.message);
     }
   };
+
+  const handleSaveTarget = async (stopPct: number) => {
+    if (!selectedDevice) return;
+    const targetValidation = validateTargetBatteryTelemetry({
+      device: selectedDevice,
+      status: activeAutoStatus,
+      staleTimeoutSec: activeRule?.staleTelemetryTimeoutSec,
+      currentMobileClientId: mobileClientId,
+    });
+    if (!targetValidation.eligible) {
+      setTargetMsg(targetValidation.reason);
+      return;
+    }
+    const startPct = Math.min(targetStartPct, Math.max(0, stopPct - 5));
+    const check = validateThresholdRule(startPct, stopPct);
+    if (!check.valid) {
+      setTargetMsg(Object.values(check.errors)[0] || 'Check target range.');
+      return;
+    }
+    setTargetSaving(true);
+    setTargetMsg(null);
+    const res = await mobileServices.automation.updateRule(selectedDevice.id, {
+      mode: 'AUTO_SOC',
+      startPercent: startPct,
+      stopPercent: stopPct,
+      durationMinutes: timerMinutes,
+      autoRevertToAuto: activeRule?.autoRevertToAuto ?? true,
+    });
+    setTargetSaving(false);
+    if (res.ok) {
+      setActiveRule(res.data);
+      setTargetStopPct(res.data.stopPercent);
+      setTargetStartPct(res.data.startPercent);
+      setTargetMsg(`Target saved: stop at ${res.data.stopPercent}% (restart at ${res.data.startPercent}%).`);
+      await refreshDashboard();
+    } else {
+      setTargetMsg(res.error.message || 'Backend rejected target rule.');
+    }
+  };
+
+  const parsedCustomMinutes =
+    customMinutesText.trim() === '' ? NaN : Number(customMinutesText.trim());
+  const customDurationValidation = validateDurationMinutes(parsedCustomMinutes);
+
+  const handleStartTimer = async () => {
+    if (!selectedDevice || !selectedDevice.isOnline || isFaulted || timerBusy) return;
+    if (!customDurationValidation.valid) {
+      setTimerMsg(Object.values(customDurationValidation.errors)[0] || 'Enter 1 to 720 minutes.');
+      return;
+    }
+    setTimerBusy(true);
+    const res = await mobileServices.automation.startDuration(selectedDevice.id, parsedCustomMinutes);
+    setTimerBusy(false);
+    if (res.ok) {
+      setTimerMinutes(parsedCustomMinutes);
+      setTimerRemainingSec(parsedCustomMinutes * 60);
+      setTimerOutcome('ACTIVE');
+      setTimerMsg(`${parsedCustomMinutes}-minute timer started — awaiting controller confirmation.`);
+      await refreshDashboard();
+    } else {
+      setTimerOutcome('FAILED');
+      setTimerMsg(res.error.message || 'Failed to start timer.');
+    }
+  };
+
+  const handleCancelTimer = async () => {
+    if (!selectedDevice || timerBusy) return;
+    setTimerBusy(true);
+    const res = await mobileServices.automation.cancelDuration(selectedDevice.id);
+    setTimerBusy(false);
+    if (res.ok) {
+      setTimerRemainingSec(0);
+      setTimerOutcome('CANCELLED');
+      setTimerMsg('Timer cancellation sent — verifying hardware output OFF.');
+      await refreshDashboard();
+    } else {
+      setTimerOutcome('FAILED');
+      setTimerMsg(res.error.message || 'Failed to cancel timer.');
+    }
+  };
+
+  const isConnected = Boolean(selectedDevice?.isOnline);
+  const confirmedOn = switchUiState === 'ON';
+  const targetValidation = validateTargetBatteryTelemetry({
+    device: selectedDevice,
+    status: activeAutoStatus,
+    staleTimeoutSec: activeRule?.staleTelemetryTimeoutSec,
+    currentMobileClientId: mobileClientId,
+  });
+  const liveTelemetry = validateLiveElectricalMetrics({
+    device: selectedDevice,
+    wsConnected: wsState !== 'FAILED',
+  });
+  const timerExecutionText = describeTimerExecutionState({
+    status: timerOutcome,
+    remainingSec: timerRemainingSec,
+    relayState: selectedDevice?.relayState ?? 'OFF',
+    syncHealthy: !dashboardError && wsState !== 'FAILED' && wsState !== 'DISCONNECTED',
+  });
 
   return (
     <ScrollView
@@ -87,7 +350,7 @@ export const HomeScreen: React.FC = () => {
       }
     >
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-        <View>
+        <View style={{ flex: 1, paddingRight: 8 }}>
           <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>
             Hello, {user?.fullName || 'SMART SWITCH User'}
           </Text>
@@ -118,172 +381,287 @@ export const HomeScreen: React.FC = () => {
         />
       )}
 
-      <AppCard>
-        <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 10 }}>
-          Connection Overview
-        </Text>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <View>
-            <Text style={{ fontSize: 12, color: palette.textMuted }}>Registered</Text>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: palette.textPrimary }}>
-              {overview?.totalDevices ?? 0}
-            </Text>
-          </View>
-          <View>
-            <Text style={{ fontSize: 12, color: palette.textMuted }}>Connected</Text>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: palette.success }}>
-              {overview?.connectedDevices ?? 0}
-            </Text>
-          </View>
-          <View>
-            <Text style={{ fontSize: 12, color: palette.textMuted }}>Active ON</Text>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: palette.accent }}>
-              {overview?.activeChargingDevices ?? 0}
-            </Text>
-          </View>
-        </View>
-      </AppCard>
-
-      <BatteryPercentageCard
-        battery={battery}
-        hardwareRelayState={selectedDevice?.relayState ?? 'UNKNOWN'}
-        selectedDeviceName={selectedDevice?.name ?? null}
-        isBoundToPhone={isSelectedDeviceBoundToPhone}
-      />
-
-      {selectedDevice ? (
+      {!isConnected ? (
         <AppCard highlighted>
-          <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary }}>
-            {selectedDevice.name}
+          <MobileSmartSwitch3DIllustration
+            state="disconnected"
+            label={selectedDevice ? `${selectedDevice.name} — Disconnected` : 'No Smart Switch Connected'}
+            sublabel="Authenticated Wi-Fi or Bluetooth pairing required"
+          />
+          <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary, textAlign: 'center', marginTop: 6 }}>
+            Connect Your Smart Switch
           </Text>
-          <Text style={{ fontSize: 13, color: palette.textSecondary, marginTop: 4 }}>
-            Relay: {selectedDevice.relayState} • Mode: {selectedDevice.activeMode} • Command:{' '}
-            {quickCmdStatus}
+          <Text style={{ fontSize: 13.5, color: palette.textSecondary, textAlign: 'center', marginTop: 6, lineHeight: 20 }}>
+            Connect your physical Smart Charging Switch hardware via Wi-Fi or Bluetooth before controlling charging or inspecting real electrical telemetry.
           </Text>
-          {(() => {
-            const live = selectedDevice.liveElectrical;
-            const cap = selectedDevice.chargingCapability;
-            const isElecStale = Boolean(live?.isStale) || !selectedDevice.isOnline || wsState !== 'CONNECTED';
-            return (
-              <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: palette.surface }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary }}>
-                  Live Electrical: {live?.voltageV !== null && live?.voltageV !== undefined ? `${live.voltageV}V` : 'V N/A'} •{' '}
-                  {live?.currentA !== null && live?.currentA !== undefined ? `${live.currentA}A` : 'A N/A'} •{' '}
-                  {live?.calculatedPowerW !== null && live?.calculatedPowerW !== undefined
-                    ? `${live.calculatedPowerW}W`
-                    : 'W N/A'}
-                </Text>
-                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
-                  Verified Cap:{' '}
-                  {cap?.maxVerifiedPowerW !== null && cap?.maxVerifiedPowerW !== undefined
-                    ? `${cap.maxVerifiedPowerW}W`
-                    : 'Unverified'}{' '}
-                  • Protocol: {formatChargingProtocolLabel(cap?.detectedProtocol)}
-                  {cap?.negotiatedPowerW !== null && cap?.negotiatedPowerW !== undefined
-                    ? ` (${cap.negotiatedVoltageV ?? '—'}V/${cap.negotiatedCurrentA ?? '—'}A)`
-                    : ''}
-                </Text>
-                <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
-                  Session Energy:{' '}
-                  {live?.energyWh !== null && live?.energyWh !== undefined
-                    ? `${live.energyWh.toFixed(2)} Wh (${
-                        live.energyMethod === 'hardware_counter' ? 'HW Counter' : 'Calculated'
-                      })`
-                    : 'Unavailable'}{' '}
-                  • Charger Temp:{' '}
-                  {live?.chargerTempC !== null && live?.chargerTempC !== undefined
-                    ? `${live.chargerTempC}°C`
-                    : 'Unavailable'}
-                  {live?.connectorTempC !== null && live?.connectorTempC !== undefined
-                    ? ` • Connector: ${live.connectorTempC}°C`
-                    : ''}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color:
-                      live?.thermalState === 'CRITICAL'
-                        ? palette.danger
-                        : live?.thermalState === 'WARNING' || isElecStale
-                        ? palette.warning
-                        : palette.textMuted,
-                    marginTop: 2,
-                  }}
-                >
-                  Target: {selectedDevice.activeTargetProfile?.displayName ?? 'None selected'} • Thermal:{' '}
-                  {live?.thermalState ?? 'UNAVAILABLE'}
-                  {isElecStale
-                    ? ' • Telemetry Stale / Disconnected'
-                    : live?.lastTelemetryAt
-                    ? ` • ${new Date(live.lastTelemetryAt).toLocaleTimeString()}`
-                    : ''}
-                </Text>
+          <View style={{ gap: 10, marginTop: 16 }}>
+            <AppButton title="Connect Device" size="lg" onPress={() => nav.navigate('AddDevice')} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title="Wi-Fi Option"
+                  variant="outline"
+                  size="sm"
+                  onPress={() =>
+                    selectedDevice
+                      ? nav.navigate('WifiProvisioning', { deviceName: selectedDevice.name })
+                      : nav.navigate('AddDevice')
+                  }
+                />
               </View>
-            );
-          })()}
-          <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: palette.surfaceMuted }}>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: palette.textPrimary }}>
-              {selectedDevice.latestBatteryPercent !== null &&
-              selectedDevice.latestBatteryPercent !== undefined
-                ? `Device battery: ${selectedDevice.latestBatteryPercent}%${
-                    selectedDevice.batteryTelemetryIsStale ? ' (Stale)' : ''
-                  }`
-                : 'Device battery unavailable'}
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title="Bluetooth Option"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => nav.navigate('BluetoothPairing')}
+                />
+              </View>
+            </View>
+            <AppButton
+              title={selectedDevice ? 'Retry Connection' : 'Scan QR Code'}
+              variant="secondary"
+              size="sm"
+              onPress={() => (selectedDevice ? void refreshDashboard() : nav.navigate('QRScanner'))}
+            />
+          </View>
+        </AppCard>
+      ) : (
+        <>
+          <AppCard highlighted>
+            <MobileSmartSwitch3DIllustration
+              state={
+                switchUiState === 'HARDWARE_FAULT'
+                  ? 'fault'
+                  : switchUiState === 'SENDING_COMMAND' || switchUiState === 'WAITING_CONFIRMATION'
+                  ? 'switching'
+                  : confirmedOn
+                  ? 'on'
+                  : 'off'
+              }
+              label={selectedDevice?.name ?? 'SMART SWITCH'}
+              sublabel={`State: ${formatSwitchControlLabel(switchUiState)} • Confirmed Relay: ${selectedDevice?.relayState ?? 'OFF'}`}
+            />
+
+            <MobilePowerOrbButton
+              switchState={switchUiState}
+              confirmedRelayState={selectedDevice?.relayState ?? 'OFF'}
+              onPress={() => void sendQuickPower(confirmedOn ? 'POWER_OFF' : 'POWER_ON')}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title="Turn ON"
+                  variant="success"
+                  size="sm"
+                  disabled={
+                    switchUiState === 'SENDING_COMMAND' ||
+                    switchUiState === 'WAITING_CONFIRMATION' ||
+                    switchUiState === 'HARDWARE_FAULT'
+                  }
+                  onPress={() => void sendQuickPower('POWER_ON')}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title="Turn OFF"
+                  variant="danger"
+                  size="sm"
+                  disabled={
+                    switchUiState === 'SENDING_COMMAND' ||
+                    switchUiState === 'WAITING_CONFIRMATION'
+                  }
+                  onPress={() => void sendQuickPower('POWER_OFF')}
+                />
+              </View>
+            </View>
+
+            {switchUiState === 'COMMAND_FAILED' && lastCmdReq && (
+              <View style={{ marginTop: 8 }}>
+                <AppButton
+                  title="Retry Command"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => void sendQuickPower(lastCmdReq)}
+                />
+              </View>
+            )}
+
+            {quickMsg && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{ fontSize: 12, color: palette.textSecondary, marginTop: 8, textAlign: 'center' }}
+              >
+                {formatSwitchControlLabel(switchUiState)}: {quickMsg}
+              </Text>
+            )}
+          </AppCard>
+
+          <AppCard>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+              Charging Status &amp; Telemetry
             </Text>
-            <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 2 }}>
-              Source: {formatBatterySourceLabel(selectedDevice.latestBatterySource)}
-              {selectedDevice.batteryTelemetryReportedAt
-                ? ` • Last updated: ${new Date(selectedDevice.batteryTelemetryReportedAt).toLocaleTimeString()}`
-                : ''}
-            </Text>
-            <View style={{ marginTop: 8 }}>
-              <AppButton
-                title={
-                  isSelectedDeviceBoundToPhone
-                    ? 'Unbind This Phone from Charger'
-                    : 'Use This Phone as Charging Target'
+            <View style={{ gap: 6 }}>
+              <MobileBatteryCapsule
+                percentage={targetValidation.percentage}
+                verifiedAvailable={targetValidation.eligible}
+                chargingActive={confirmedOn}
+                statusText={
+                  targetValidation.status === 'stale'
+                    ? 'Stale'
+                    : targetValidation.status === 'simulated'
+                    ? 'Simulator Isolated'
+                    : 'Unavailable'
                 }
-                variant="outline"
-                size="sm"
-                onPress={async () => {
-                  const res = isSelectedDeviceBoundToPhone
-                    ? await unbindPhoneFromDevice(selectedDevice.id)
-                    : await bindPhoneToDevice(selectedDevice.id);
-                  setQuickMsg(
-                    res.ok
-                      ? isSelectedDeviceBoundToPhone
-                        ? 'Phone unbound. Local phone battery will not sync to this charger.'
-                        : 'Phone bound cleanly as charging target.'
-                      : res.error.message
-                  );
-                }}
+                sourceLabel={targetValidation.sourceLabel}
               />
+              <Text style={{ fontSize: 13, color: palette.textSecondary }}>
+                Status: {confirmedOn ? 'Charging' : 'Not Charging'} • Confirmed Relay: {selectedDevice?.relayState ?? 'OFF'}
+              </Text>
+              <Text style={{ fontSize: 13, color: palette.textSecondary }}>
+                Voltage: {liveTelemetry.voltage.display} • Current: {liveTelemetry.current.display} • Power: {liveTelemetry.power.display}
+              </Text>
+              <Text style={{ fontSize: 13, color: palette.textSecondary }}>
+                Temp: {liveTelemetry.chargerTemp.display} • Energy: {liveTelemetry.energy.display}
+              </Text>
+              <Text style={{ fontSize: 12, color: palette.textMuted }}>
+                Protocol: {formatChargingProtocolLabel(selectedDevice?.chargingCapability?.detectedProtocol)} • Updated:{' '}
+                {liveTelemetry.lastUpdatedAt ? new Date(liveTelemetry.lastUpdatedAt).toLocaleTimeString() : 'Unavailable'}
+              </Text>
             </View>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-            <View style={{ flex: 1 }}>
-              <AppButton
-                title="Power ON"
-                variant="success"
-                size="sm"
-                disabled={!selectedDevice.isOnline || quickCmdStatus === 'SENDING'}
-                onPress={() => void sendQuickPower('POWER_ON')}
-              />
+          </AppCard>
+
+          <AppCard>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 6 }}>
+              Target Charging Stop % ({activeRule?.mode === 'AUTO_SOC' && targetValidation.eligible ? `Active: ${targetStopPct}%` : 'Unavailable'})
+            </Text>
+            {!targetValidation.eligible && (
+              <Text style={{ fontSize: 12, color: palette.warning, marginBottom: 8 }}>
+                {targetValidation.reason}
+              </Text>
+            )}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {[80, 85, 90, 95, 100].map((pct) => (
+                <View key={pct} style={{ minWidth: 58, flexGrow: 1 }}>
+                  <AppButton
+                    title={`${pct}%`}
+                    accessibilityLabel={`Set target charging stop to ${pct} percent`}
+                    size="sm"
+                    variant={targetStopPct === pct ? 'primary' : 'outline'}
+                    disabled={!targetValidation.eligible || targetSaving || isFaulted}
+                    onPress={() => void handleSaveTarget(pct)}
+                  />
+                </View>
+              ))}
             </View>
-            <View style={{ flex: 1 }}>
-              <AppButton
-                title="Power OFF"
-                variant="danger"
-                size="sm"
-                disabled={!selectedDevice.isOnline || quickCmdStatus === 'SENDING'}
-                onPress={() => void sendQuickPower('POWER_OFF')}
-              />
+            <Text style={{ fontSize: 12, color: palette.textMuted, marginTop: 8 }}>
+              Restart: {activeRule?.startPercent ?? targetStartPct}% • Hysteresis: {Math.max(0, targetStopPct - (activeRule?.startPercent ?? targetStartPct))}%
+            </Text>
+            {targetMsg && (
+              <Text accessibilityLiveRegion="polite" style={{ fontSize: 12, color: palette.info, marginTop: 6 }}>
+                {targetMsg}
+              </Text>
+            )}
+          </AppCard>
+
+          <AppCard>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: palette.textPrimary, marginBottom: 6 }}>
+              Charging Timer ({timerOutcome})
+            </Text>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: palette.textPrimary, marginBottom: 4 }}>
+              Remaining: {timerRemainingSec > 0 ? `${Math.floor(timerRemainingSec / 60)}m ${timerRemainingSec % 60}s` : 'No active timer'}
+            </Text>
+            <Text style={{ fontSize: 12, color: palette.textSecondary, marginBottom: 8 }}>
+              {timerExecutionText}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+              {[15, 30, 60, 90].map((m) => (
+                <View key={m} style={{ flex: 1 }}>
+                  <AppButton
+                    title={`${m}m`}
+                    accessibilityLabel={`Select ${m} minutes`}
+                    size="sm"
+                    variant={timerMinutes === m ? 'primary' : 'outline'}
+                    disabled={timerBusy}
+                    onPress={() => {
+                      setTimerMinutes(m);
+                      setCustomMinutesText(String(m));
+                      setTimerMsg(null);
+                    }}
+                  />
+                </View>
+              ))}
             </View>
-          </View>
-          {quickMsg && (
-            <Text style={{ fontSize: 12, color: palette.textSecondary, marginTop: 8 }}>{quickMsg}</Text>
-          )}
-          <View style={{ marginTop: 10 }}>
+            <AppInput
+              label="Custom Duration (1–720 min)"
+              keyboardType="numeric"
+              value={customMinutesText}
+              onChangeText={setCustomMinutesText}
+              error={customDurationValidation.valid ? undefined : 'Enter 1 to 720 minutes.'}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <AppButton
+                  title={customDurationValidation.valid ? `Start ${parsedCustomMinutes}m` : 'Start Timer'}
+                  size="sm"
+                  loading={timerBusy}
+                  disabled={isFaulted || timerBusy || !customDurationValidation.valid}
+                  onPress={() => void handleStartTimer()}
+                />
+              </View>
+              {timerRemainingSec > 0 && (
+                <View style={{ flex: 1 }}>
+                  <AppButton
+                    title="Cancel Timer"
+                    variant="danger"
+                    size="sm"
+                    loading={timerBusy}
+                    disabled={timerBusy}
+                    onPress={() => void handleCancelTimer()}
+                  />
+                </View>
+              )}
+            </View>
+            {timerMsg && (
+              <Text accessibilityLiveRegion="polite" style={{ fontSize: 12, color: palette.info, marginTop: 8 }}>
+                {timerMsg}
+              </Text>
+            )}
+          </AppCard>
+        </>
+      )}
+
+      {!isConnected && selectedDevice && (
+        <View style={{ marginBottom: 8 }}>
+          <BatteryPercentageCard
+            battery={battery}
+            hardwareRelayState={selectedDevice.relayState}
+            selectedDeviceName={selectedDevice.name}
+            isBoundToPhone={isSelectedDeviceBoundToPhone}
+          />
+          <View style={{ gap: 8, marginTop: 6 }}>
+            <AppButton
+              title={
+                isSelectedDeviceBoundToPhone
+                  ? 'Unbind This Phone from Charger'
+                  : 'Use This Phone as Charging Target'
+              }
+              variant="outline"
+              size="sm"
+              onPress={async () => {
+                const res = isSelectedDeviceBoundToPhone
+                  ? await unbindPhoneFromDevice(selectedDevice.id)
+                  : await bindPhoneToDevice(selectedDevice.id);
+                setQuickMsg(
+                  res.ok
+                    ? isSelectedDeviceBoundToPhone
+                      ? 'Phone unbound. Local phone battery will not sync to this charger.'
+                      : 'Phone bound cleanly as charging target.'
+                    : res.error.message
+                );
+              }}
+            />
             <AppButton
               title="Open Full Charging Control"
               variant="outline"
@@ -291,17 +669,10 @@ export const HomeScreen: React.FC = () => {
               onPress={() => nav.navigate('ChargingControl', { deviceId: selectedDevice.id })}
             />
           </View>
-        </AppCard>
-      ) : (
-        <EmptyState
-          title="No SMART SWITCH Selected"
-          description="Pair a SMART SWITCH device via QR code or Bluetooth to monitor and control charging."
-          actionTitle="Add Device"
-          onAction={() => nav.navigate('AddDevice')}
-        />
+        </View>
       )}
 
-      {devices.length > 0 && overview?.recentActivity && overview.recentActivity.length > 0 && (
+      {!isConnected && devices.length > 0 && overview?.recentActivity && overview.recentActivity.length > 0 && (
         <View style={{ marginTop: 8 }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
             Recent Activity

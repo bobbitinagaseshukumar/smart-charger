@@ -7,7 +7,7 @@ import type {
   DeviceActivityEntry,
   DeviceFaultDto,
 } from '@smart-switch/shared-types';
-import { AppButton, AppHeader, AppInput, AppLoader, EmptyState, ErrorState } from '../../components';
+import { AppButton, AppHeader, AppInput, AppLoader, EmptyState, ErrorState, SmartChargingHome } from '../../components';
 import { InteractiveBarChart } from '../../components/domain/AnalyticsCharts';
 import { useAuth } from '../../context/AuthContext';
 import { useAdmin } from '../../context/AdminContext';
@@ -55,82 +55,132 @@ export const AdminLoginPage: React.FC = () => {
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'var(--bg)' }}>
-      <div className="card" style={{ width: '100%', maxWidth: 440, padding: 28 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <span className="brand-icon" style={{ background: '#0f172a', color: '#38bdf8' }}>
-            <ShieldCheck size={20} />
-          </span>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 22 }}>SMART SWITCH Admin Portal</h1>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
-              Restricted operational access for verified administrators only.
-            </p>
+    <section className="auth-page">
+      <div className="auth-shell">
+        <aside className="auth-brand-panel" aria-label="Smart Switch Admin Portal Highlights">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderRadius: 999, background: 'rgba(56, 189, 248, 0.16)', color: '#7dd3fc', fontSize: 12, fontWeight: 700, alignSelf: 'flex-start' }}>
+              <ShieldCheck size={14} /> Administrator Control Workspace
+            </div>
+            <div>
+              <h2 style={{ margin: '0 0 10px', fontSize: 28, lineHeight: 1.2, color: '#ffffff' }}>
+                Direct Hardware Connection &amp; Safe Charging Command
+              </h2>
+              <p style={{ margin: 0, fontSize: 14, color: 'rgba(226, 232, 240, 0.85)', lineHeight: 1.6 }}>
+                Sign in with your verified administrator account to open the redesigned Smart
+                Charging Home, pair physical switches via Wi-Fi or Bluetooth, and supervise
+                confirmed hardware power controls.
+              </p>
+            </div>
+            <div style={{ display: 'grid', gap: 12 }}>
+              <div style={{ padding: 12, borderRadius: 12, background: 'rgba(15, 23, 42, 0.45)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: '#f8fafc' }}>Device-First Post-Login Home</div>
+                <div style={{ fontSize: 12.5, color: 'rgba(226, 232, 240, 0.78)', marginTop: 2 }}>
+                  Opens straight to hardware pairing &amp; live 3D ON/OFF control before platform reports.
+                </div>
+              </div>
+              <div style={{ padding: 12, borderRadius: 12, background: 'rgba(15, 23, 42, 0.45)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: '#f8fafc' }}>RBAC &amp; Audit Protected</div>
+                <div style={{ fontSize: 12.5, color: 'rgba(226, 232, 240, 0.78)', marginTop: 2 }}>
+                  Server-verified Supabase roles with cryptographically signed device commands.
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+          <div style={{ fontSize: 12, color: 'rgba(226, 232, 240, 0.7)' }}>
+            SMART SWITCH • Safety-Enforced Charging Infrastructure
+          </div>
+        </aside>
 
-        <form onSubmit={handleSubmit}>
-          <AppInput
-            label="Administrator Email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-          <div style={{ position: 'relative' }}>
+        <div className="auth-form-panel">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
+            <span className="brand-icon" style={{ background: '#0f172a', color: '#38bdf8' }}>
+              <ShieldCheck size={20} />
+            </span>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 22 }}>SMART SWITCH Admin Portal</h1>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+                Restricted operational access for verified administrators only.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit}>
             <AppInput
-              label="Password"
-              type={showPwd ? 'text' : 'password'}
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              label="Administrator Email"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               required
             />
-            <button
-              type="button"
-              aria-label={showPwd ? 'Hide password' : 'Show password'}
-              onClick={() => setShowPwd((p) => !p)}
-              style={{
-                position: 'absolute',
-                right: 10,
-                top: 34,
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {showPwd ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
+            <div style={{ position: 'relative' }}>
+              <AppInput
+                label="Password"
+                type={showPwd ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              <button
+                type="button"
+                aria-label={showPwd ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPwd((p) => !p)}
+                style={{
+                  position: 'absolute',
+                  right: 10,
+                  top: 34,
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {showPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+
+            {errorMsg && (
+              <div role="alert" style={{ padding: 10, borderRadius: 8, background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>
+                {errorMsg}
+              </div>
+            )}
+
+            <AppButton type="submit" loading={loading} style={{ width: '100%' }}>
+              Verify &amp; Enter Admin Portal
+            </AppButton>
+          </form>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+            <Link to="/login" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              User Sign In
+            </Link>
+            <Link to="/forgot-password?portal=admin" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600 }}>
+              Forgot password?
+            </Link>
           </div>
 
-          {errorMsg && (
-            <div role="alert" style={{ padding: 10, borderRadius: 8, background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 13, marginBottom: 12 }}>
-              {errorMsg}
-            </div>
-          )}
-
-          <AppButton type="submit" loading={loading} style={{ width: '100%' }}>
-            Verify &amp; Enter Admin Portal
-          </AppButton>
-        </form>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-          <Link to="/forgot-password?portal=admin" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600 }}>
-            Forgot password?
-          </Link>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 14, marginBottom: 0 }}>
+            Public registration is disabled for administrative portals. Roles are verified strictly on the server via Supabase Auth &amp; RBAC.
+          </p>
         </div>
-
-        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 14, marginBottom: 0 }}>
-          Public registration is disabled for administrative portals. Roles are verified strictly on the server via Supabase Auth &amp; RBAC.
-        </p>
       </div>
-    </div>
+    </section>
   );
 };
 
-export const AdminDashboardPage: React.FC = () => {
+export const AdminDashboardPage: React.FC = () => (
+  <SmartChargingHome
+    portalMode="admin"
+    addDevicePath="/admin/devices"
+    controlPath="/admin/charging"
+    schedulesPath="/app/schedules"
+    platformOverviewPath="/admin/overview"
+  />
+);
+
+export const AdminPlatformOverviewPage: React.FC = () => {
   const [data, setData] = useState<AdminDashboardOverviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

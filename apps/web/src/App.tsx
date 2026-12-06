@@ -54,6 +54,7 @@ const TariffChargingPlannerPage = lazy(() => import('./pages/dashboard/TariffCha
 const DeviceDiagnosticsPage = lazy(() => import('./pages/dashboard/DeviceDiagnosticsPage').then((m) => ({ default: m.DeviceDiagnosticsPage })));
 
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminDashboardPage })));
+const AdminPlatformOverviewPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminPlatformOverviewPage })));
 const AdminActivityPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminActivityPage })));
 const AdminSystemHealthPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminSystemHealthPage })));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersAndDevicesPages').then((m) => ({ default: m.AdminUsersPage })));
@@ -244,6 +245,7 @@ export const AppRoutes: React.FC = () => (
     >
       <Route index element={<Navigate to="/admin/dashboard" replace />} />
       <Route path="dashboard" element={<AdminDashboardPage />} />
+      <Route path="overview" element={<AdminPlatformOverviewPage />} />
       <Route path="users" element={<AdminUsersPage />} />
       <Route path="devices" element={<AdminDevicesPage />} />
       <Route path="charging" element={<AdminChargingPage />} />

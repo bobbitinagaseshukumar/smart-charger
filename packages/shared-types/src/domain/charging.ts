@@ -1150,6 +1150,363 @@ export interface ElectricalTelemetrySample {
   isStale: boolean;
 }
 
+export type SwitchControlUiState =
+  | 'OFF'
+  | 'ON'
+  | 'SENDING_COMMAND'
+  | 'WAITING_CONFIRMATION'
+  | 'COMMAND_FAILED'
+  | 'DEVICE_OFFLINE'
+  | 'HARDWARE_FAULT';
+
+export function formatSwitchControlLabel(state: SwitchControlUiState): string {
+  switch (state) {
+    case 'ON':
+      return 'ON';
+    case 'OFF':
+      return 'OFF';
+    case 'SENDING_COMMAND':
+      return 'SENDING COMMAND';
+    case 'WAITING_CONFIRMATION':
+      return 'WAITING FOR DEVICE CONFIRMATION';
+    case 'COMMAND_FAILED':
+      return 'COMMAND FAILED';
+    case 'DEVICE_OFFLINE':
+      return 'DEVICE OFFLINE';
+    case 'HARDWARE_FAULT':
+      return 'HARDWARE FAULT';
+  }
+}
+
+export function resolveSwitchControlState(input: {
+  device: SmartSwitchDevice | null | undefined;
+  safetyLocked?: boolean;
+  cmdStatus: CommandLifecycleStatus;
+  nowMs?: number;
+}): SwitchControlUiState {
+  const { device, safetyLocked = false, cmdStatus, nowMs = Date.now() } = input;
+  if (!device || !device.isOnline) {
+    return 'DEVICE_OFFLINE';
+  }
+  if (safetyLocked || device.relayState === 'FAULT') {
+    return 'HARDWARE_FAULT';
+  }
+  if (cmdStatus === 'FAILED' || cmdStatus === 'REJECTED' || cmdStatus === 'EXPIRED') {
+    return 'COMMAND_FAILED';
+  }
+  if (cmdStatus === 'SENDING') {
+    return 'SENDING_COMMAND';
+  }
+  if (cmdStatus === 'AWAITING_ACK') {
+    return 'WAITING_CONFIRMATION';
+  }
+  if (device.pendingCommand) {
+    const expMs = device.pendingCommand.expiresAt
+      ? new Date(device.pendingCommand.expiresAt).getTime()
+      : Infinity;
+    if (!Number.isFinite(expMs) || expMs > nowMs) {
+      return 'WAITING_CONFIRMATION';
+    }
+  }
+  return device.relayState === 'ON' ? 'ON' : 'OFF';
+}
+
+export interface TargetTelemetryValidationResult {
+  eligible: boolean;
+  percentage: number | null;
+  sourceCategory: CanonicalBatterySource;
+  sourceLabel: string;
+  reportedAt: string | null;
+  status: 'verified' | 'unavailable' | 'stale' | 'unverified' | 'simulated';
+  reason: string;
+}
+
+const DEFAULT_BATTERY_STALE_TIMEOUT_MS = 15 * 60 * 1000;
+const TELEMETRY_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+export function isSimulatedDeviceOrSensor(
+  publicDeviceId?: string | null,
+  sensorId?: string | null
+): boolean {
+  const pid = (publicDeviceId ?? '').trim().toLowerCase();
+  const sid = (sensorId ?? '').trim().toLowerCase();
+  return (
+    pid.startsWith('sim_') ||
+    pid.startsWith('sim-') ||
+    sid.startsWith('sim_') ||
+    sid.startsWith('sim-') ||
+    sid === 'simulator'
+  );
+}
+
+export function validateTargetBatteryTelemetry(input: {
+  device: SmartSwitchDevice | null | undefined;
+  status?: {
+    telemetry?: {
+      percentage?: number | null;
+      sourceCategory?: string | null;
+      freshness?: string | null;
+      reportedAt?: string | null;
+    } | null;
+  } | null;
+  staleTimeoutSec?: number;
+  currentMobileClientId?: string | null;
+  nowMs?: number;
+}): TargetTelemetryValidationResult {
+  const { device, status, staleTimeoutSec, currentMobileClientId, nowMs = Date.now() } = input;
+  if (!device || !device.isOnline) {
+    return {
+      eligible: false,
+      percentage: null,
+      sourceCategory: 'UNAVAILABLE',
+      sourceLabel: 'Unavailable',
+      reportedAt: null,
+      status: 'unavailable',
+      reason: 'Target-device battery automation requires an online Smart Switch connection.',
+    };
+  }
+
+  if (isSimulatedDeviceOrSensor(device.publicDeviceId, device.liveElectrical?.sensorId)) {
+    return {
+      eligible: false,
+      percentage: null,
+      sourceCategory: 'UNAVAILABLE',
+      sourceLabel: 'Simulated (Excluded)',
+      reportedAt: null,
+      status: 'simulated',
+      reason: 'Simulated telemetry cannot be used for real hardware battery target automation.',
+    };
+  }
+
+  const rawPct = status?.telemetry?.percentage ?? device.latestBatteryPercent ?? null;
+  const rawSource = status?.telemetry?.sourceCategory ?? device.latestBatterySource ?? 'UNAVAILABLE';
+  const sourceCategory = normalizeBatterySourceCategory(rawSource);
+  const sourceLabel = formatBatterySourceLabel(sourceCategory);
+  const reportedAt = status?.telemetry?.reportedAt ?? device.batteryTelemetryReportedAt ?? null;
+
+  if (rawPct === null || typeof rawPct !== 'number' || !Number.isFinite(rawPct) || rawPct < 0 || rawPct > 100) {
+    return {
+      eligible: false,
+      percentage: null,
+      sourceCategory: 'UNAVAILABLE',
+      sourceLabel: 'Unavailable',
+      reportedAt,
+      status: 'unavailable',
+      reason: 'No valid target-device battery percentage telemetry is available.',
+    };
+  }
+
+  if (sourceCategory === 'UNAVAILABLE') {
+    return {
+      eligible: false,
+      percentage: null,
+      sourceCategory: 'UNAVAILABLE',
+      sourceLabel: 'Unavailable',
+      reportedAt,
+      status: 'unverified',
+      reason: 'Target-device battery source is unverified.',
+    };
+  }
+
+  if (sourceCategory === 'MOBILE_LOCAL') {
+    const isBoundPhoneTarget =
+      device.targetDeviceKind === 'controller_phone' && Boolean(device.pairedPhoneClientId);
+    const matchesCurrentPhone =
+      !currentMobileClientId || device.pairedPhoneClientId === currentMobileClientId;
+    if (!isBoundPhoneTarget || !matchesCurrentPhone) {
+      return {
+        eligible: false,
+        percentage: null,
+        sourceCategory: 'MOBILE_LOCAL',
+        sourceLabel,
+        reportedAt,
+        status: 'unverified',
+        reason:
+          'Target telemetry must come from the paired charging target. Phone battery is never substituted for another target device.',
+      };
+    }
+  }
+
+  const explicitlyStale =
+    Boolean(device.batteryTelemetryIsStale) || status?.telemetry?.freshness === 'STALE';
+  let timestampStale = false;
+  if (reportedAt) {
+    const reportedMs = new Date(reportedAt).getTime();
+    const maxAgeMs =
+      staleTimeoutSec && staleTimeoutSec > 0
+        ? staleTimeoutSec * 1000
+        : DEFAULT_BATTERY_STALE_TIMEOUT_MS;
+    if (
+      !Number.isFinite(reportedMs) ||
+      reportedMs > nowMs + TELEMETRY_FUTURE_SKEW_MS ||
+      nowMs - reportedMs > maxAgeMs
+    ) {
+      timestampStale = true;
+    }
+  }
+
+  if (explicitlyStale || timestampStale) {
+    return {
+      eligible: false,
+      percentage: Math.round(rawPct),
+      sourceCategory,
+      sourceLabel,
+      reportedAt,
+      status: 'stale',
+      reason: 'Target-device battery telemetry is stale. Waiting for a fresh verified reading.',
+    };
+  }
+
+  return {
+    eligible: true,
+    percentage: Math.round(rawPct),
+    sourceCategory,
+    sourceLabel,
+    reportedAt,
+    status: 'verified',
+    reason: 'Verified fresh target-device battery telemetry active.',
+  };
+}
+
+export type TelemetryMetricQuality = 'valid' | 'unavailable' | 'stale' | 'invalid' | 'simulated';
+
+export interface SanitizedTelemetryMetric {
+  value: number | null;
+  status: TelemetryMetricQuality;
+  display: string;
+}
+
+export interface SanitizedLiveTelemetry {
+  voltage: SanitizedTelemetryMetric;
+  current: SanitizedTelemetryMetric;
+  power: SanitizedTelemetryMetric;
+  chargerTemp: SanitizedTelemetryMetric;
+  connectorTemp: SanitizedTelemetryMetric;
+  energy: SanitizedTelemetryMetric;
+  lastUpdatedAt: string | null;
+  isSimulated: boolean;
+  isStale: boolean;
+}
+
+function sanitizeNumberMetric(
+  raw: number | null | undefined,
+  unit: string,
+  min: number,
+  max: number,
+  decimals: number,
+  flags: { simulated: boolean; stale: boolean; invalid: boolean }
+): SanitizedTelemetryMetric {
+  if (flags.simulated) {
+    return { value: null, status: 'simulated', display: 'Simulator Isolated' };
+  }
+  if (raw === null || raw === undefined) {
+    return { value: null, status: 'unavailable', display: 'Unavailable' };
+  }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < min || raw > max || flags.invalid) {
+    return { value: null, status: 'invalid', display: 'Invalid Reading' };
+  }
+  if (flags.stale) {
+    return { value: null, status: 'stale', display: 'Stale' };
+  }
+  const rounded = decimals > 0 ? Number(raw.toFixed(decimals)) : Number(raw.toFixed(2));
+  const formatted = decimals > 0 ? rounded.toFixed(decimals) : String(rounded);
+  return { value: rounded, status: 'valid', display: `${formatted} ${unit}` };
+}
+
+export function validateLiveElectricalMetrics(input: {
+  device: SmartSwitchDevice | null | undefined;
+  health?: {
+    liveElectrical?: LiveElectricalSnapshot | null;
+    metrics?: {
+      outputVoltage?: { available?: boolean; value?: number | null };
+      outputCurrent?: { available?: boolean; value?: number | null };
+      computedOutputPower?: { available?: boolean; value?: number | null };
+      controllerTemperature?: { available?: boolean; value?: number | null };
+    };
+  } | null;
+  wsConnected?: boolean;
+}): SanitizedLiveTelemetry {
+  const { device, health, wsConnected = true } = input;
+  const live = device?.liveElectrical ?? health?.liveElectrical ?? null;
+  const simulated = Boolean(
+    device && isSimulatedDeviceOrSensor(device.publicDeviceId, live?.sensorId)
+  );
+  const stale = Boolean(!device?.isOnline || live?.isStale || (!wsConnected && live !== null));
+  const invalid = Boolean(live && live.measurementValid === false);
+  const flags = { simulated, stale, invalid };
+
+  const rawVolt =
+    live?.voltageV ??
+    (health?.metrics?.outputVoltage?.available ? health.metrics.outputVoltage.value : null);
+  const rawCurr =
+    live?.currentA ??
+    (health?.metrics?.outputCurrent?.available ? health.metrics.outputCurrent.value : null);
+  const rawPower =
+    live?.calculatedPowerW ??
+    (health?.metrics?.computedOutputPower?.available
+      ? health.metrics.computedOutputPower.value
+      : null);
+  const rawTemp =
+    live?.chargerTempC ??
+    (health?.metrics?.controllerTemperature?.available
+      ? health.metrics.controllerTemperature.value
+      : null);
+  const rawConnTemp = live?.connectorTempC ?? null;
+  const rawEnergy = live?.energyWh ?? null;
+
+  return {
+    voltage: sanitizeNumberMetric(rawVolt, 'V', 0, 100, 0, flags),
+    current: sanitizeNumberMetric(rawCurr, 'A', 0, 50, 0, flags),
+    power: sanitizeNumberMetric(rawPower, 'W', 0, 5000, 0, flags),
+    chargerTemp: sanitizeNumberMetric(rawTemp, '°C', -40, 160, 0, flags),
+    connectorTemp: sanitizeNumberMetric(rawConnTemp, '°C', -40, 160, 0, flags),
+    energy: sanitizeNumberMetric(rawEnergy, 'Wh', 0, 1000000, 2, {
+      simulated,
+      stale: Boolean(!device?.isOnline),
+      invalid,
+    }),
+    lastUpdatedAt: !simulated ? live?.lastTelemetryAt ?? device?.lastTelemetryAt ?? null : null,
+    isSimulated: simulated,
+    isStale: stale,
+  };
+}
+
+export type TimerUiStatus = 'IDLE' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
+
+export function describeTimerExecutionState(input: {
+  status: TimerUiStatus;
+  remainingSec: number;
+  relayState: RelayState | string;
+  syncHealthy: boolean;
+}): string {
+  const { status, remainingSec, relayState, syncHealthy } = input;
+  if (!syncHealthy && status === 'ACTIVE') {
+    return 'Sync Interrupted — Countdown is app-side only; reconnecting to verify hardware timer.';
+  }
+  switch (status) {
+    case 'ACTIVE':
+      if (remainingSec <= 0) {
+        return 'Countdown Elapsed — Verifying hardware cutoff confirmation with controller...';
+      }
+      return relayState === 'ON'
+        ? 'Backend timer active • Controller output confirmed ON'
+        : 'Backend timer requested • Awaiting controller ON confirmation';
+    case 'COMPLETED':
+      return relayState === 'OFF'
+        ? 'Timer completed • Hardware output confirmed OFF'
+        : 'Countdown ended • Verifying hardware output OFF state';
+    case 'CANCELLED':
+      return relayState === 'OFF'
+        ? 'Timer cancelled • Hardware output confirmed OFF'
+        : 'Timer cancelled • Waiting for hardware OFF confirmation';
+    case 'FAILED':
+      return 'Timer command rejected or failed — check controller connection.';
+    case 'IDLE':
+    default:
+      return 'Idle — Hardware timer not active.';
+  }
+}
+
 
 
 

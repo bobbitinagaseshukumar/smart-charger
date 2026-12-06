@@ -629,19 +629,21 @@ export interface RealtimeDeviceEvent {
     | 'device.status.updated'
     | 'device.connected'
     | 'device.disconnected'
+    | 'charging.started'
+    | 'charging.stopped'
     | 'telemetry.received'
     | 'command.ack'
     | 'command.acknowledged'
     | 'command.executed'
     | 'command.failed'
-      | 'charging.configuration.updated'
-      | 'notification.created'
-      | 'notification.updated'
-      | 'notification.read'
-      | 'notification.deleted'
-      | 'critical_alert.created'
-      | 'critical_alert.updated'
-      | 'session.updated';
+    | 'charging.configuration.updated'
+    | 'notification.created'
+    | 'notification.updated'
+    | 'notification.read'
+    | 'notification.deleted'
+    | 'critical_alert.created'
+    | 'critical_alert.updated'
+    | 'session.updated';
   deviceId?: string;
   payload: Record<string, unknown>;
   timestamp: string;

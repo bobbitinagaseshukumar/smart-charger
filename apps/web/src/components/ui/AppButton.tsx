@@ -22,6 +22,7 @@ export const AppButton: React.FC<AppButtonProps> = ({
     <button
       type={type}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={`btn btn-${variant} btn-${size} ${className}`.trim()}
       {...rest}
     >

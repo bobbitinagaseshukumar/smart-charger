@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Appearance, AppState, type AppStateStatus } from 'react-native';
 import { darkPalette, lightPalette } from '@smart-switch/shared-types';
 import type {
@@ -73,6 +73,12 @@ interface MobileAppContextValue {
   criticalAlerts: CriticalAlertItem[];
   activeCriticalAlertsCount: number;
   wsState: WebSocketConnectionState;
+  lastCommandEvent: {
+    type: string;
+    deviceId?: string;
+    payload?: Record<string, unknown>;
+    timestamp?: string;
+  } | null;
   dashboardLoading: boolean;
   dashboardError: ApiError | null;
   login: (payload: LoginRequest) => Promise<ApiResult<LoginResponse>>;
@@ -126,6 +132,12 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     mobileServices.websocket.getState()
   );
   const prevWsStateRef = useRef<WebSocketConnectionState>(wsState);
+  const [lastCommandEvent, setLastCommandEvent] = useState<{
+    type: string;
+    deviceId?: string;
+    payload?: Record<string, unknown>;
+    timestamp?: string;
+  } | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState<ApiError | null>(null);
 
@@ -369,8 +381,42 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         evt.type === 'device.status.updated' ||
         evt.type === 'device.connected' ||
         evt.type === 'device.disconnected' ||
-        evt.type === 'charging.configuration.updated'
+        evt.type === 'charging.started' ||
+        evt.type === 'charging.stopped' ||
+        evt.type === 'charging.configuration.updated' ||
+        evt.type === 'session.updated' ||
+        evt.type === 'command.ack' ||
+        evt.type === 'command.acknowledged' ||
+        evt.type === 'command.executed' ||
+        evt.type === 'command.failed'
       ) {
+        if (evt.type === 'device.disconnected' && evt.deviceId) {
+          setDevices((prev) =>
+            prev.map((d) =>
+              d.id === evt.deviceId
+                ? {
+                    ...d,
+                    isOnline: false,
+                    transport: 'DISCONNECTED',
+                    liveElectrical: d.liveElectrical ? { ...d.liveElectrical, isStale: true } : d.liveElectrical,
+                  }
+                : d
+            )
+          );
+        }
+        if (
+          evt.type === 'command.ack' ||
+          evt.type === 'command.acknowledged' ||
+          evt.type === 'command.executed' ||
+          evt.type === 'command.failed'
+        ) {
+          setLastCommandEvent({
+            type: evt.type,
+            deviceId: evt.deviceId,
+            payload: evt.payload,
+            timestamp: evt.timestamp,
+          });
+        }
         void refreshDashboard();
       } else if (
         evt.type === 'notification.created' ||
@@ -506,7 +552,10 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     handleForceLogout();
   };
 
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
+  const selectedDevice = useMemo(
+    () => devices.find((d) => d.id === selectedDeviceId) ?? null,
+    [devices, selectedDeviceId]
+  );
   const isSelectedDeviceBoundToPhone = Boolean(
     selectedDevice &&
       mobileClientId &&
@@ -599,7 +648,10 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [refreshDashboard]
   );
 
-  const activeCriticalAlertsCount = criticalAlerts.filter((a) => a.status === 'ACTIVE').length;
+  const activeCriticalAlertsCount = useMemo(
+    () => criticalAlerts.filter((a) => a.status === 'ACTIVE').length,
+    [criticalAlerts]
+  );
 
   const enablePushNotifications = useCallback(async (): Promise<PushRegistrationOutcome> => {
     const outcome = await pushRegistrationService.registerForPushNotifications({
@@ -675,6 +727,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         criticalAlerts,
         activeCriticalAlertsCount,
         wsState,
+        lastCommandEvent,
         dashboardLoading,
         dashboardError,
         login,

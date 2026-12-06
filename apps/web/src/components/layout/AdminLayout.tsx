@@ -28,7 +28,8 @@ import { resolveActiveNavTarget } from '../../utils/navigation';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
 
 const ROUTE_BREADCRUMBS: Record<string, string> = {
-  '/admin/dashboard': 'Dashboard Overview',
+  '/admin/dashboard': 'Smart Charging Home',
+  '/admin/overview': 'Platform Overview',
   '/admin/users': 'User Management',
   '/admin/devices': 'Device Management',
   '/admin/charging': 'Charging Activity',
@@ -54,7 +55,8 @@ export const AdminLayout: React.FC = () => {
   const [quickQuery, setQuickQuery] = useState('');
 
   const links = [
-    { to: '/admin/dashboard', label: 'Overview', icon: LayoutDashboard, visible: hasPermission('users:read') },
+    { to: '/admin/dashboard', label: 'Dashboard', icon: Zap, visible: true },
+    { to: '/admin/overview', label: 'Platform Overview', icon: LayoutDashboard, visible: hasPermission('users:read') },
     { to: '/admin/users', label: 'Users', icon: Users, visible: hasPermission('users:read') },
     { to: '/admin/devices', label: 'Devices', icon: Cpu, visible: hasPermission('devices:read') },
     { to: '/admin/charging', label: 'Charging Activity', icon: Zap, visible: hasPermission('charging:read') },
@@ -201,6 +203,10 @@ export const AdminLayout: React.FC = () => {
                 />
               </div>
             </form>
+
+            <Link to="/admin/dashboard" className="btn btn-primary btn-sm">
+              Connect Device
+            </Link>
 
             <Link to="/admin/support" className="btn btn-ghost btn-sm" aria-label="Support Inbox">
               <Bell size={16} />

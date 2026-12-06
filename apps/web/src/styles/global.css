@@ -1784,3 +1784,393 @@ textarea {
     transform: none;
   }
 }
+
+/* ============================================================================
+   Smart Charging Home — 3D Hardware Hero, Power Orb & Connection Animations
+   ============================================================================ */
+.ss-hero-connect-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: clamp(20px, 3.5vw, 32px);
+  background:
+    radial-gradient(circle at 82% 18%, rgba(56, 189, 248, 0.16), transparent 44%),
+    radial-gradient(circle at 12% 85%, rgba(99, 102, 241, 0.14), transparent 48%),
+    var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 22px 48px -20px rgba(2, 132, 199, 0.3);
+  margin-bottom: 22px;
+}
+
+.ss-hero-charging-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: clamp(18px, 3vw, 28px);
+  background:
+    radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.14), transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(56, 189, 248, 0.12), transparent 45%),
+    var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 22px 48px -20px rgba(15, 23, 42, 0.35);
+  margin-bottom: 22px;
+}
+
+.ss-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: clamp(18px, 3vw, 32px);
+  align-items: center;
+}
+
+.ss-hero-grid > * {
+  min-width: 0;
+}
+
+.ss-hero-orb-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.ss-3d-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 8px;
+  perspective: 950px;
+}
+
+.ss-3d-chassis {
+  position: relative;
+  width: 100%;
+  max-width: 240px;
+  z-index: 2;
+  transform: rotateX(8deg) rotateY(-10deg);
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), filter 0.35s ease;
+  filter: drop-shadow(0 18px 28px var(--ss-core-glow, rgba(14, 165, 233, 0.25)));
+  animation: ss-float-device 4.6s ease-in-out infinite;
+}
+
+.ss-3d-stage:hover .ss-3d-chassis {
+  transform: rotateX(2deg) rotateY(4deg) translateY(-4px) scale(1.03);
+}
+
+.ss-3d-orbit {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 1.5px dashed rgba(56, 189, 248, 0.35);
+}
+
+.ss-3d-orbit-outer {
+  width: 230px;
+  height: 230px;
+  animation: ss-orbit 14s linear infinite;
+}
+
+.ss-3d-orbit-inner {
+  width: 184px;
+  height: 184px;
+  border-color: rgba(99, 102, 241, 0.35);
+  animation: ss-orbit 10s linear infinite reverse;
+}
+
+.ss-3d-state-on .ss-3d-orbit-outer {
+  border-color: rgba(16, 185, 129, 0.52);
+  box-shadow: 0 0 32px rgba(16, 185, 129, 0.22);
+}
+
+.ss-3d-state-fault .ss-3d-orbit-outer {
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+@keyframes ss-float-device {
+  0%, 100% { transform: rotateX(8deg) rotateY(-10deg) translateY(0px); }
+  50% { transform: rotateX(5deg) rotateY(-5deg) translateY(-7px); }
+}
+
+/* Large interactive 3D ON/OFF Orb */
+.ss-3d-power-orb {
+  position: relative;
+  width: 146px;
+  height: 146px;
+  border-radius: 50%;
+  border: none;
+  padding: 8px;
+  cursor: pointer;
+  background: linear-gradient(145deg, rgba(148, 163, 184, 0.24), rgba(15, 23, 42, 0.65));
+  box-shadow:
+    0 18px 34px -10px rgba(2, 6, 23, 0.6),
+    inset 0 2px 4px rgba(255, 255, 255, 0.2);
+  transform: perspective(700px) translateY(0) scale(1);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+  flex-shrink: 0;
+}
+
+.ss-3d-power-orb:hover:not(:disabled) {
+  transform: perspective(700px) translateY(-4px) scale(1.045);
+}
+
+.ss-3d-power-orb:active:not(:disabled) {
+  transform: perspective(700px) translateY(1px) scale(0.96);
+}
+
+.ss-3d-power-orb:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 6px var(--accent-soft), 0 18px 34px -10px rgba(2, 6, 23, 0.6);
+}
+
+.ss-3d-power-orb:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.ss-3d-orb-face {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: var(--surface);
+  color: var(--text-primary);
+  border: 2.5px solid var(--border-strong);
+  box-shadow: inset 0 -6px 14px rgba(2, 6, 23, 0.22);
+}
+
+.ss-3d-orb-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.ss-3d-orb-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ss-3d-orb-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.35;
+}
+
+.ss-3d-power-orb.is-on .ss-3d-orb-face {
+  border-color: var(--success);
+  color: var(--success);
+  background: radial-gradient(circle at 50% 30%, rgba(16, 185, 129, 0.22), var(--surface) 72%);
+}
+
+.ss-3d-power-orb.is-on .ss-3d-orb-halo {
+  opacity: 1;
+  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.16), 0 0 36px rgba(16, 185, 129, 0.48);
+  animation: ss-electric-pulse 2.1s ease-in-out infinite;
+}
+
+.ss-3d-power-orb.is-switching .ss-3d-orb-face {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.ss-3d-power-orb.is-switching .ss-3d-orb-halo {
+  opacity: 1;
+  border: 2px dashed rgba(245, 158, 11, 0.7);
+  animation: ss-orbit 2.2s linear infinite;
+}
+
+.ss-3d-power-orb.is-off .ss-3d-orb-face {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ss-3d-power-orb.is-fault .ss-3d-orb-face {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.ss-3d-power-orb.is-failed .ss-3d-orb-face {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.ss-3d-power-orb.is-offline .ss-3d-orb-face {
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+.ss-3d-orb-label {
+  max-width: 112px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.ss-spin-icon {
+  animation: ss-orbit 1.1s linear infinite;
+}
+
+/* Smooth fade between disconnected & connected workspace panels */
+.ss-connected-focus-shell {
+  display: grid;
+  gap: 20px;
+  animation: ss-fade-rise 0.35s ease;
+}
+
+@keyframes ss-fade-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ss-range-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+@keyframes ss-electric-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.06); opacity: 0.45; }
+}
+
+/* Battery Capsule Visualization */
+.ss-battery-capsule-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.ss-battery-capsule {
+  position: relative;
+  height: 44px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-muted);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.ss-battery-cap-tip {
+  display: none;
+}
+
+.ss-battery-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, rgba(2, 132, 199, 0.35), rgba(16, 185, 129, 0.45));
+  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ss-battery-capsule.is-charging .ss-battery-fill {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.45), rgba(56, 189, 248, 0.52));
+  animation: ss-electric-pulse 2s ease-in-out infinite;
+}
+
+.ss-battery-overlay {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+
+/* Connection Progress Animation */
+.ss-connect-progress-wrap {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+}
+
+.ss-connect-progress-bar {
+  width: 42%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #6366f1, #10b981);
+  animation: ss-progress-sweep 1.35s ease-in-out infinite;
+}
+
+.ss-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.ss-telemetry-tile {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.ss-telemetry-tile-wide {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 540px) {
+  .ss-telemetry-tile-wide {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 780px) {
+  .ss-hero-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .ss-hero-orb-row {
+    justify-content: center;
+  }
+  .ss-3d-orbit-outer {
+    width: 196px;
+    height: 196px;
+  }
+  .ss-3d-orbit-inner {
+    width: 156px;
+    height: 156px;
+  }
+  .ss-3d-power-orb {
+    width: 132px;
+    height: 132px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-3d-chassis,
+  .ss-3d-orbit-outer,
+  .ss-3d-orbit-inner,
+  .ss-3d-power-orb.is-on .ss-3d-orb-halo,
+  .ss-3d-power-orb.is-switching .ss-3d-orb-halo,
+  .ss-battery-capsule.is-charging .ss-battery-fill,
+  .ss-connect-progress-bar,
+  .ss-spin-icon,
+  .ss-connected-focus-shell {
+    animation: none;
+  }
+  .ss-3d-chassis,
+  .ss-3d-power-orb:hover:not(:disabled),
+  .ss-3d-stage:hover .ss-3d-chassis {
+    transform: none;
+    filter: none;
+  }
+}

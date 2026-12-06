@@ -76,7 +76,7 @@ export const DashboardLayout: React.FC = () => {
   }, [bellOpen, userMenuOpen]);
 
   const links = [
-    { to: '/app', label: 'Overview', icon: LayoutDashboard },
+    { to: '/app', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/app/devices', label: 'My Devices', icon: Cpu },
     { to: '/app/devices/add', label: 'Add Device', icon: PlusCircle },
     { to: '/app/control', label: 'Charging Control', icon: Power },

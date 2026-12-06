@@ -64,9 +64,16 @@ interface NavigatorWithBluetooth extends Navigator {
 
 export const DeviceConnectionWizard: React.FC<{
   compact?: boolean;
+  mode?: PairingMode;
+  onModeChange?: (mode: PairingMode) => void;
   onPairedRefresh?: () => Promise<void>;
-}> = ({ compact = false, onPairedRefresh }) => {
-  const [mode, setMode] = useState<PairingMode>('wifi');
+}> = ({ compact = false, mode: controlledMode, onModeChange, onPairedRefresh }) => {
+  const [uncontrolledMode, setUncontrolledMode] = useState<PairingMode>('wifi');
+  const mode = controlledMode ?? uncontrolledMode;
+  const setMode = (next: PairingMode) => {
+    setUncontrolledMode(next);
+    onModeChange?.(next);
+  };
 
   // Cloud pairing / registration state
   const [rawCode, setRawCode] = useState('');
@@ -354,6 +361,17 @@ export const DeviceConnectionWizard: React.FC<{
           </AppButton>
         </div>
       </div>
+
+      {wifiLoading || bleSearching || bleProvisioning || provState === 'PROVISIONING' || provState === 'CONNECTING' ? (
+        <div
+          role="progressbar"
+          aria-label="Connection progress"
+          aria-valuetext={provState}
+          className="ss-connect-progress-wrap"
+        >
+          <div className="ss-connect-progress-bar" />
+        </div>
+      ) : null}
 
       {mode === 'wifi' ? (
         <div className="grid-2" style={{ gap: 20 }}>
