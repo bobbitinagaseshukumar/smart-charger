@@ -193,6 +193,11 @@ textarea {
   gap: 8px;
 }
 
+.nav-actions .mobile-only-actions {
+  display: none;
+  align-items: center;
+}
+
 .mobile-menu-btn {
   display: none;
   align-items: center;
@@ -923,8 +928,30 @@ textarea {
   .nav-actions .desktop-only {
     display: none;
   }
+  .nav-actions .mobile-only-actions {
+    display: flex;
+  }
   .mobile-menu-btn {
     display: inline-flex;
+  }
+}
+
+@media (max-width: 480px) {
+  .site-header-inner {
+    gap: 8px;
+  }
+  .nav-actions {
+    gap: 6px;
+  }
+  .nav-actions .mobile-only-actions .btn {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 13px;
+  }
+  .mobile-menu-btn {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 6px;
   }
 }
 

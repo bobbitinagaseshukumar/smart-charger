@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminProvider, useAdmin } from './context/AdminContext';
@@ -135,8 +135,29 @@ const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   return <>{children}</>;
 };
 
+const RouteScrollReset: React.FC = () => {
+  const { pathname, search, key } = useLocation();
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+    }
+  }, [pathname, search, key]);
+
+  return null;
+};
+
 export const AppRoutes: React.FC = () => (
   <Suspense fallback={<AppLoader fullScreen label="Loading page..." />}>
+    <RouteScrollReset />
     <Routes>
     <Route element={<PublicLayout />}>
       <Route path="/" element={<PublicHomeRoute />} />

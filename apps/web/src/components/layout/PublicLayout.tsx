@@ -75,6 +75,18 @@ export const PublicLayout: React.FC = () => {
               )}
             </div>
 
+            <div className="mobile-only-actions">
+              {isAuthenticated ? (
+                <Link to="/app" className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
+                  Dashboard
+                </Link>
+              ) : (
+                <Link to="/login" className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
+                  Login
+                </Link>
+              )}
+            </div>
+
             <button
               type="button"
               className="mobile-menu-btn"

@@ -1380,4 +1380,33 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
       cleanup();
     }
   });
+
+  it('shows mobile top-right Login button, scrolls to top on Sign in navigation, and renders Google symbol on Continue with Google', async () => {
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    const home = renderAt('/');
+    const mobileActions = home.container.querySelector('.mobile-only-actions');
+    expect(mobileActions).toBeTruthy();
+    expect(mobileActions?.querySelector('a[href="/login"]')?.textContent).toBe('Login');
+    home.unmount();
+
+    const reg = renderAt('/register');
+    const regGoogleBtn = reg.getByRole('button', { name: /Continue with Google/i });
+    expect(regGoogleBtn).toBeInTheDocument();
+    expect(regGoogleBtn.querySelector('svg')).toBeTruthy();
+
+    scrollSpy.mockClear();
+    fireEvent.click(reg.getByRole('link', { name: /^Sign in$/i }));
+    await waitFor(() => {
+      expect(reg.getByRole('heading', { name: /Welcome Back/i })).toBeInTheDocument();
+    });
+    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 0, left: 0 }));
+
+    const loginGoogleBtn = reg.getByRole('button', { name: /Continue with Google/i });
+    expect(loginGoogleBtn).toBeInTheDocument();
+    expect(loginGoogleBtn.querySelector('svg')).toBeTruthy();
+
+    scrollSpy.mockRestore();
+    reg.unmount();
+  });
 });
