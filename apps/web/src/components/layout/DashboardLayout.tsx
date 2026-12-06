@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
   Bell,
   CalendarClock,
+  ChevronDown,
   Cpu,
   FileText,
   HelpCircle,
@@ -48,7 +49,31 @@ export const DashboardLayout: React.FC = () => {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
+  const topbarActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!bellOpen && !userMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (topbarActionsRef.current && !topbarActionsRef.current.contains(event.target as Node)) {
+        setBellOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setBellOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [bellOpen, userMenuOpen]);
 
   const links = [
     { to: '/app', label: 'Overview', icon: LayoutDashboard },
@@ -168,13 +193,16 @@ export const DashboardLayout: React.FC = () => {
             <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, position: 'relative' }}>
+          <div ref={topbarActionsRef} style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-icon"
               aria-label="Notification Center Menu"
-              onClick={() => setBellOpen((prev) => !prev)}
-              style={{ position: 'relative' }}
+              onClick={() => {
+                setUserMenuOpen(false);
+                setBellOpen((prev) => !prev);
+              }}
+              style={{ position: 'relative', width: unreadCount > 0 ? 'auto' : undefined, padding: unreadCount > 0 ? '0 10px' : undefined }}
             >
               <Bell size={16} color={criticalUnreadCount > 0 || activeCriticalAlertsCount > 0 ? 'var(--danger)' : undefined} />
               {unreadCount > 0 && (
@@ -285,16 +313,75 @@ export const DashboardLayout: React.FC = () => {
 
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-icon"
               aria-label="Toggle theme"
               onClick={toggleTheme}
             >
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
             {user && (
-              <span className="topbar-user-label">
-                {user.fullName || user.email}
-              </span>
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="topbar-user-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
+                  aria-label="Account menu"
+                  onClick={() => {
+                    setBellOpen(false);
+                    setUserMenuOpen((prev) => !prev);
+                  }}
+                >
+                  <span className="topbar-user-avatar" aria-hidden="true">
+                    {(user.fullName || user.email || 'U').trim().charAt(0).toUpperCase()}
+                  </span>
+                  <span className="topbar-user-label">
+                    {user.fullName || user.email}
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+
+                {userMenuOpen && (
+                  <div className="topbar-user-menu" role="menu" aria-label="Account options">
+                    <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid var(--border)', marginBottom: 4 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {user.fullName || 'SMART SWITCH User'}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {user.email}
+                      </div>
+                    </div>
+                    <Link
+                      to="/app/profile"
+                      role="menuitem"
+                      className="topbar-user-menu-item"
+                      onClick={() => setUserMenuOpen(false)}
+                    >
+                      <User size={15} /> Account Profile
+                    </Link>
+                    <Link
+                      to="/app/security"
+                      role="menuitem"
+                      className="topbar-user-menu-item"
+                      onClick={() => setUserMenuOpen(false)}
+                    >
+                      <Shield size={15} /> Security Settings
+                    </Link>
+                    <div style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="topbar-user-menu-item danger"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setLogoutDialogOpen(true);
+                      }}
+                    >
+                      <LogOut size={15} /> Log out
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </header>

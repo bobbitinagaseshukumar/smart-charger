@@ -51,7 +51,7 @@ export const PublicLayout: React.FC = () => {
           <div className="nav-actions">
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-icon"
               aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
               onClick={toggleTheme}
             >

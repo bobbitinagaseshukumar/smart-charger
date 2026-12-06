@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Bell,
+  ChevronDown,
   ChevronRight,
   Cpu,
   FileSearch,
@@ -48,6 +49,7 @@ export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
 
@@ -206,12 +208,57 @@ export const AdminLayout: React.FC = () => {
 
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-icon"
               aria-label="Toggle admin theme"
               onClick={toggleTheme}
             >
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
+
+            {adminSession && (
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="topbar-user-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
+                  aria-label="Admin account menu"
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                >
+                  <span className="topbar-user-avatar" aria-hidden="true">
+                    {(adminSession.email || 'A').trim().charAt(0).toUpperCase()}
+                  </span>
+                  <span className="topbar-user-label">
+                    {adminSession.email}
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+
+                {userMenuOpen && (
+                  <div className="topbar-user-menu" role="menu" aria-label="Admin account options">
+                    <div style={{ padding: '6px 10px 8px', borderBottom: '1px solid var(--border)', marginBottom: 4 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                        {adminSession.roleLabel}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
+                        {adminSession.email}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="topbar-user-menu-item danger"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setLogoutOpen(true);
+                      }}
+                    >
+                      <LogOut size={15} /> Log out
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </header>
 

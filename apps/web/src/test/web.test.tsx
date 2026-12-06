@@ -1329,6 +1329,11 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
     expect(await screen.findByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
     expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('direct-reset-ref');
+
+    // Top-right user name opens account dropdown with Log out option
+    fireEvent.click(screen.getByRole('button', { name: /Account menu/i }));
+    expect(screen.getByRole('menuitem', { name: /Log out/i })).toBeInTheDocument();
+
     cleanup();
     window.localStorage.clear();
   });
