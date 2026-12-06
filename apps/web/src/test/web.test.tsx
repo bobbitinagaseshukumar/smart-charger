@@ -118,6 +118,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
   it('validates login form and toggles password visibility cleanly', () => {
     renderAt('/login');
+    expect(screen.getByText(/Your smart charging command center\./i)).toBeInTheDocument();
     const pwInput = screen.getByLabelText('Password') as HTMLInputElement;
     expect(pwInput.type).toBe('password');
     fireEvent.click(screen.getByRole('button', { name: /Show Password/i }));
@@ -896,6 +897,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     );
 
     renderAt('/register');
+    expect(screen.getByText(/Take control of your charging\./i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Seshu Kumar' } });
     fireEvent.change(screen.getByLabelText('Email Address'), { target: { value: 'wrong-email' } });
     fireEvent.blur(screen.getByLabelText('Email Address'));

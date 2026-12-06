@@ -885,11 +885,11 @@ textarea {
 .auth-brand-panel {
   background: linear-gradient(155deg, #0b192e 0%, #102a52 62%, #1d4ed8 100%);
   color: #f8fafc;
-  padding: 44px 36px;
+  padding: 34px 30px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 28px;
+  gap: 20px;
 }
 
 .auth-form-panel {

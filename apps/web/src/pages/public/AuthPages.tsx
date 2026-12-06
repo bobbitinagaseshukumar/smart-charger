@@ -33,87 +33,226 @@ function validateEnteredEmail(
   return undefined;
 }
 
-const AuthSidePanel: React.FC = () => {
+const AUTH_SIDE_CONTENT: Record<
+  'login' | 'register',
+  {
+    eyebrow: string;
+    heading: string;
+    description: string;
+    highlights: Array<{ icon: 'zap' | 'battery' | 'shield' | 'key'; title: string; detail: string }>;
+  }
+> = {
+  login: {
+    eyebrow: 'Cloud + BLE Control',
+    heading: 'Your smart charging command center.',
+    description:
+      'Sign in to view live device status, control relay switching, optimize charging targets, and review energy usage from one workspace.',
+    highlights: [
+      {
+        icon: 'zap',
+        title: 'Live Controller & Relay Sync',
+        detail: 'Monitor connected units over Wi-Fi cloud or nearby Bluetooth in real time.',
+      },
+      {
+        icon: 'battery',
+        title: 'Longevity & Tariff Schedules',
+        detail: 'Keep your 20%–80% battery rules, timers, and off-peak charging windows active.',
+      },
+      {
+        icon: 'key',
+        title: 'OTP-Verified Account Security',
+        detail: 'Every sign-in is verified via 6-digit email OTP with signed hardware commands.',
+      },
+    ],
+  },
+  register: {
+    eyebrow: 'Smart Charging Ecosystem',
+    heading: 'Take control of your charging.',
+    description:
+      'Create your account to pair Smart Switch hardware via Wi-Fi or Bluetooth, automate safe charging thresholds, and track energy costs.',
+    highlights: [
+      {
+        icon: 'battery',
+        title: 'Automated Thresholds (20%–80%)',
+        detail: 'Stop overcharging automatically with customizable start/stop targets and timers.',
+      },
+      {
+        icon: 'zap',
+        title: 'Quick Wi-Fi & Bluetooth Pairing',
+        detail: 'Claim your controller with a QR payload or pair directly over local BLE.',
+      },
+      {
+        icon: 'shield',
+        title: 'Hardware-First Safety Protection',
+        detail: 'Enforces thermal cutoffs, stale-telemetry fail-safes, and replay-proof commands.',
+      },
+    ],
+  },
+};
+
+function renderSideHighlightIcon(kind: 'zap' | 'battery' | 'shield' | 'key') {
+  if (kind === 'battery') return <BatteryCharging size={16} />;
+  if (kind === 'key') return <KeyRound size={16} />;
+  if (kind === 'shield') return <ShieldCheck size={16} />;
+  return <Zap size={16} />;
+}
+
+const AuthSidePanel: React.FC<{ mode?: 'login' | 'register' }> = ({ mode = 'login' }) => {
   useEffect(() => {
     warmBackendServer();
   }, []);
+
+  const content = AUTH_SIDE_CONTENT[mode];
+
   return (
-  <aside className="auth-brand-panel" aria-label="Smart Switch platform highlights">
-    <div>
-      <div
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 10,
-          marginBottom: 28,
-        }}
-      >
-        <span
+    <aside className="auth-brand-panel" aria-label="Smart Switch platform highlights">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div
           style={{
-            width: 36,
-            height: 36,
-            borderRadius: 10,
-            background: '#2563eb',
-            color: '#ffffff',
-            display: 'inline-flex',
+            display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
           }}
         >
-          <Zap size={18} />
-        </span>
-        <span style={{ fontWeight: 800, letterSpacing: '0.06em', fontSize: 15 }}>
-          SMART SWITCH
-        </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: '#2563eb',
+                color: '#ffffff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 4px 12px rgba(37, 99, 235, 0.4)',
+              }}
+            >
+              <Zap size={18} />
+            </span>
+            <span style={{ fontWeight: 800, letterSpacing: '0.06em', fontSize: 15 }}>
+              SMART SWITCH
+            </span>
+          </div>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              letterSpacing: '0.04em',
+              padding: '4px 10px',
+              borderRadius: 999,
+              background: 'rgba(56, 189, 248, 0.16)',
+              border: '1px solid rgba(147, 197, 253, 0.3)',
+              color: '#bae6fd',
+            }}
+          >
+            {content.eyebrow}
+          </span>
+        </div>
+
+        {/* Crisp lightweight SVG product visual */}
+        <div
+          style={{
+            background: 'rgba(255, 255, 255, 0.08)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+            borderRadius: 14,
+            padding: 16,
+          }}
+        >
+          <svg
+            viewBox="0 0 280 112"
+            role="img"
+            aria-label="Smart Switch automated charging overview"
+            style={{ width: '100%', height: 'auto', display: 'block' }}
+          >
+            <rect x="8" y="10" width="264" height="92" rx="14" fill="#0f2342" stroke="#3b82f6" strokeOpacity="0.45" />
+            <rect x="24" y="30" width="64" height="52" rx="10" fill="#1d4ed8" />
+            <path d="M59 38L47 57h9l-3 17 13-19h-9l2-17z" fill="#ffffff" />
+            <rect x="104" y="32" width="144" height="12" rx="6" fill="#1e3a66" />
+            <rect x="104" y="32" width="112" height="12" rx="6" fill="#38bdf8" />
+            <text x="104" y="64" fill="#e2e8f0" fontSize="11" fontFamily="sans-serif" fontWeight="600">
+              Auto Threshold: 20% – 80%
+            </text>
+            <text x="104" y="82" fill="#93c5fd" fontSize="10" fontFamily="sans-serif">
+              Hardware Safety Protection Active
+            </text>
+          </svg>
+        </div>
+
+        <div>
+          <h2 style={{ margin: '0 0 8px', fontSize: 23, fontWeight: 800, lineHeight: 1.25 }}>
+            {content.heading}
+          </h2>
+          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, color: '#cbd5e1' }}>
+            {content.description}
+          </p>
+        </div>
+
+        <div style={{ display: 'grid', gap: 10 }}>
+          {content.highlights.map((item) => (
+            <div
+              key={item.title}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.34)',
+                border: '1px solid rgba(147, 197, 253, 0.18)',
+              }}
+            >
+              <span
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 8,
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  color: '#7dd3fc',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  marginTop: 1,
+                }}
+              >
+                {renderSideHighlightIcon(item.icon)}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', lineHeight: 1.3 }}>
+                  {item.title}
+                </div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.45, marginTop: 2 }}>
+                  {item.detail}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
-      {/* Crisp lightweight SVG product visual */}
       <div
         style={{
-          background: 'rgba(255, 255, 255, 0.08)',
-          border: '1px solid rgba(255, 255, 255, 0.14)',
-          borderRadius: 16,
-          padding: 20,
-          marginBottom: 26,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          paddingTop: 14,
+          borderTop: '1px solid rgba(255, 255, 255, 0.14)',
+          fontSize: 12,
+          color: '#dbeafe',
         }}
       >
-        <svg
-          viewBox="0 0 280 120"
-          role="img"
-          aria-label="Smart Switch automated charging overview"
-          style={{ width: '100%', height: 'auto', display: 'block' }}
-        >
-          <rect x="8" y="14" width="264" height="92" rx="14" fill="#0f2342" stroke="#3b82f6" strokeOpacity="0.45" />
-          <rect x="24" y="34" width="64" height="52" rx="10" fill="#1d4ed8" />
-          <path d="M59 42L47 61h9l-3 17 13-19h-9l2-17z" fill="#ffffff" />
-          <rect x="104" y="36" width="144" height="12" rx="6" fill="#1e3a66" />
-          <rect x="104" y="36" width="112" height="12" rx="6" fill="#38bdf8" />
-          <text x="104" y="68" fill="#cbd5e1" fontSize="11" fontFamily="sans-serif" fontWeight="600">
-            Auto Threshold: 20% – 80%
-          </text>
-          <text x="104" y="86" fill="#93c5fd" fontSize="10" fontFamily="sans-serif">
-            Hardware Safety Protection Active
-          </text>
-        </svg>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <ShieldCheck size={15} /> Hardware-enforced cutoffs
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <CheckCircle2 size={15} /> Wi-Fi &amp; BLE Ready
+        </span>
       </div>
-
-      <h2 style={{ margin: '0 0 10px', fontSize: 24, fontWeight: 800, lineHeight: 1.25 }}>
-        Take control of your charging.
-      </h2>
-      <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.6, color: '#cbd5e1' }}>
-        Manage your devices, automate charging, and monitor charging activity from one place.
-      </p>
-    </div>
-
-    <div style={{ display: 'grid', gap: 10, fontSize: 13, color: '#dbeafe' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <ShieldCheck size={16} /> Hardware-enforced electrical &amp; thermal cutoffs
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <BatteryCharging size={16} /> Automated start/stop percentage thresholds
-      </div>
-    </div>
-  </aside>
+    </aside>
   );
 };
 
@@ -359,7 +498,7 @@ export const LoginPage: React.FC = () => {
   return (
     <section className="auth-page">
       <div className="auth-shell">
-        <AuthSidePanel />
+        <AuthSidePanel mode="login" />
         <div className="auth-form-panel">
           <AuthBrandHeader />
 
@@ -722,7 +861,7 @@ export const RegisterPage: React.FC = () => {
   return (
     <section className="auth-page">
       <div className="auth-shell">
-        <AuthSidePanel />
+        <AuthSidePanel mode="register" />
         <div className="auth-form-panel">
           <AuthBrandHeader />
 

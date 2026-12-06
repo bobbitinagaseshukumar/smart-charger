@@ -10,6 +10,8 @@ import { HomePage } from './pages/public/HomePage';
 import { HelpArticleDetailPage, HelpCenterPage } from './pages/public/HelpCenterPages';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/public/SupportAndLegalPages';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
+import { DashboardLayout } from './components/layout/DashboardLayout';
+import { OverviewPage } from './pages/dashboard/OverviewPage';
 import { AdminLoginPage } from './pages/admin/AdminAuthAndOverviewPages';
 
 // Code-split heavy secondary, dashboard, analytics, firmware, and admin chunks
@@ -21,9 +23,7 @@ const CompatibilityPage = lazy(() => import('./pages/public/ProductAndTechPages'
 const FaqPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.FaqPage })));
 const PublicSecurityPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.SecurityPage })));
 
-const DashboardLayout = lazy(() => import('./components/layout/DashboardLayout').then((m) => ({ default: m.DashboardLayout })));
 const AdminLayout = lazy(() => import('./components/layout/AdminLayout').then((m) => ({ default: m.AdminLayout })));
-const OverviewPage = lazy(() => import('./pages/dashboard/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const DevicesPage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.DevicesPage })));
 const AddDevicePage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.AddDevicePage })));
 const DeviceDetailPage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.DeviceDetailPage })));
