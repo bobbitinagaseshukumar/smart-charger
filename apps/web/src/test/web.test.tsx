@@ -1330,4 +1330,17 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     cleanup();
     window.localStorage.clear();
   });
+
+  it('defaults to dark theme on open and switches cleanly to light theme as secondary option', () => {
+    window.localStorage.clear();
+    renderAt('/');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    const toggleBtn = screen.getByRole('button', { name: /Switch to light theme/i });
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(window.localStorage.getItem('smart_switch_theme_pref')).toBe('light');
+    cleanup();
+    window.localStorage.clear();
+  });
 });
