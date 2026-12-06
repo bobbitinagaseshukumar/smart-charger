@@ -11,7 +11,7 @@ import { HelpArticleDetailPage, HelpCenterPage } from './pages/public/HelpCenter
 import { PrivacyPage, SupportPage, TermsPage } from './pages/public/SupportAndLegalPages';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
 import { DashboardLayout } from './components/layout/DashboardLayout';
-import { OverviewPage } from './pages/dashboard/OverviewPage';
+import { OverviewPage, SmartChargingHomePage } from './pages/dashboard/OverviewPage';
 import { AdminLoginPage } from './pages/admin/AdminAuthAndOverviewPages';
 
 // Code-split heavy secondary, dashboard, analytics, firmware, and admin chunks
@@ -53,8 +53,8 @@ const EnergyManagementPage = lazy(() => import('./pages/dashboard/EnergyManageme
 const TariffChargingPlannerPage = lazy(() => import('./pages/dashboard/TariffChargingPlannerPage').then((m) => ({ default: m.TariffChargingPlannerPage })));
 const DeviceDiagnosticsPage = lazy(() => import('./pages/dashboard/DeviceDiagnosticsPage').then((m) => ({ default: m.DeviceDiagnosticsPage })));
 
-const AdminDashboardPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminDashboardPage })));
-const AdminPlatformOverviewPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminPlatformOverviewPage })));
+const AdminHomePage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminHomePage })));
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminPlatformOverviewPage })));
 const AdminActivityPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminActivityPage })));
 const AdminSystemHealthPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminSystemHealthPage })));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersAndDevicesPages').then((m) => ({ default: m.AdminUsersPage })));
@@ -69,27 +69,33 @@ const AdminSimulatorPage = lazy(() => import('./pages/admin/AdminSimulatorPage')
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  const location = useLocation();
   if (isRestoringSession) {
     return <AppLoader fullScreen label="Restoring your session..." />;
   }
   if (!isAuthenticated || !otpVerified) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   return <>{children}</>;
 };
 
 const PublicHomeRoute: React.FC = () => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  const { adminSession } = useAdmin();
+
   if (!isRestoringSession && isAuthenticated && otpVerified) {
-    return <Navigate to="/app" replace />;
+    return <Navigate to={adminSession ? '/admin/home' : '/app'} replace />;
   }
   return <HomePage />;
 };
 
 const GuestAuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from;
+  const target = typeof from === 'string' && from.startsWith('/app/') ? from : '/app';
   if (!isRestoringSession && isAuthenticated && otpVerified) {
-    return <Navigate to="/app" replace />;
+    return <Navigate to={target} replace />;
   }
   return <>{children}</>;
 };
@@ -200,7 +206,9 @@ export const AppRoutes: React.FC = () => (
         </RequireAuth>
       }
     >
-      <Route index element={<OverviewPage />} />
+      <Route index element={<SmartChargingHomePage />} />
+      <Route path="dashboard" element={<OverviewPage />} />
+      <Route path="help" element={<HelpCenterPage />} />
       <Route path="devices" element={<DevicesPage />} />
       <Route path="devices/add" element={<AddDevicePage />} />
       <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
@@ -243,9 +251,11 @@ export const AppRoutes: React.FC = () => (
         </RequireAdmin>
       }
     >
-      <Route index element={<Navigate to="/admin/dashboard" replace />} />
+      <Route index element={<Navigate to="/admin/home" replace />} />
+      <Route path="home" element={<AdminHomePage />} />
       <Route path="dashboard" element={<AdminDashboardPage />} />
-      <Route path="overview" element={<AdminPlatformOverviewPage />} />
+      <Route path="overview" element={<Navigate to="/admin/dashboard" replace />} />
+      <Route path="help" element={<HelpCenterPage />} />
       <Route path="users" element={<AdminUsersPage />} />
       <Route path="devices" element={<AdminDevicesPage />} />
       <Route path="charging" element={<AdminChargingPage />} />

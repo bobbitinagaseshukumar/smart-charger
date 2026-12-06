@@ -111,11 +111,13 @@ describe('Prompt 1/3 — Admin Login Redesign, Device Connection Home & 3D Exper
 
     // Opens directly to redesigned Connection-First Smart Switch Home (not old Platform Administration overview)
     expect(await screen.findByRole('heading', { level: 1, name: /Connect Your Smart Switch/i })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /Platform Administration Overview/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Platform Administration/i })).not.toBeInTheDocument();
 
-    // Dashboard sidebar nav item is highlighted as active destination
+    // Home sidebar nav item is highlighted as active destination; Dashboard is separate and NOT highlighted
+    const homeNav = screen.getByRole('link', { name: /^Home$/i });
     const dashNav = screen.getByRole('link', { name: /^Dashboard$/i });
-    expect(dashNav).toHaveAttribute('aria-current', 'page');
+    expect(homeNav).toHaveAttribute('aria-current', 'page');
+    expect(dashNav).not.toHaveAttribute('aria-current', 'page');
 
     // Wi-Fi and Bluetooth pairing controls + Connect Device are clearly displayed
     expect(screen.getByRole('button', { name: /Connect Device/i })).toBeInTheDocument();

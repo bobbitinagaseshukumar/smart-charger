@@ -38,7 +38,7 @@ const GoogleLogoIcon: React.FC = () => (
     height="18"
     viewBox="0 0 24 24"
     aria-hidden="true"
-    style={{ flexShrink: 0 }}
+    style={{ display: 'block', flexShrink: 0 }}
   >
     <path
       fill="#4285F4"
@@ -380,6 +380,14 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
   );
 };
 
+function resolvePostLoginDestination(state: unknown): string {
+  const rawFrom = (state as { from?: string } | null)?.from;
+  if (typeof rawFrom === 'string' && rawFrom.startsWith('/app/') && !rawFrom.startsWith('/app//')) {
+    return rawFrom;
+  }
+  return '/app';
+}
+
 export const LoginPage: React.FC = () => {
   const {
     login,
@@ -391,6 +399,8 @@ export const LoginPage: React.FC = () => {
     isLoading,
   } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const postLoginTarget = resolvePostLoginDestination(location.state);
   const [email, setEmail] = useState('');
   const [emailTouched, setEmailTouched] = useState(false);
   const [emailApiError, setEmailApiError] = useState<string | null>(null);
@@ -437,7 +447,7 @@ export const LoginPage: React.FC = () => {
     const res = await loginWithGoogle();
     if (res.ok) {
       if (!('requiresOtp' in res.data && res.data.requiresOtp)) {
-        navigate('/app', { replace: true });
+        navigate(postLoginTarget, { replace: true });
       }
     } else {
       setErrorMsg(res.error.message);
@@ -471,7 +481,7 @@ export const LoginPage: React.FC = () => {
 
     if (res.ok) {
       if (!('requiresOtp' in res.data && res.data.requiresOtp)) {
-        navigate('/app', { replace: true });
+        navigate(postLoginTarget, { replace: true });
       }
     } else {
       if (
@@ -515,7 +525,7 @@ export const LoginPage: React.FC = () => {
     setSubmitting(false);
 
     if (res.ok) {
-      navigate('/app', { replace: true });
+      navigate(postLoginTarget, { replace: true });
     } else {
       setErrorMsg(res.error.message);
     }
@@ -610,11 +620,12 @@ export const LoginPage: React.FC = () => {
                 variant="outline"
                 loading={busy}
                 disabled={busy}
+                icon={<GoogleLogoIcon />}
+                className="auth-google-btn"
                 onClick={() => void handleGoogleSignIn()}
                 style={{ width: '100%' }}
               >
-                <GoogleLogoIcon />
-                <span>Continue with Google</span>
+                Continue with Google
               </AppButton>
 
               <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
@@ -1010,6 +1021,8 @@ export const RegisterPage: React.FC = () => {
                 variant="outline"
                 loading={busy}
                 disabled={busy}
+                icon={<GoogleLogoIcon />}
+                className="auth-google-btn"
                 onClick={async () => {
                   if (busy) return;
                   setErrorMsg(null);
@@ -1026,8 +1039,7 @@ export const RegisterPage: React.FC = () => {
                 }}
                 style={{ width: '100%' }}
               >
-                <GoogleLogoIcon />
-                <span>Continue with Google</span>
+                Continue with Google
               </AppButton>
 
               <p style={{ marginTop: 22, marginBottom: 0, fontSize: 13.5, textAlign: 'center', color: 'var(--text-secondary)' }}>
@@ -1308,7 +1320,7 @@ export const ForgotPasswordPage: React.FC = () => {
         if (isAdminPortal) {
           const adminCtx = await refreshAdminSession();
           if (adminCtx) {
-            navigate('/admin/dashboard', { replace: true });
+            navigate('/admin/home', { replace: true });
             return;
           }
         }

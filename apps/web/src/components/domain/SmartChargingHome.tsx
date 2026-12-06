@@ -492,7 +492,7 @@ export const SmartChargingHome: React.FC<SmartChargingHomeProps> = ({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                 <span className="badge badge-warning">
-                  {activeDevice ? 'Device Not Connected (Offline)' : 'No Active Device Connected'}
+                  {activeDevice ? 'NOT CONNECTED (Offline)' : 'NOT CONNECTED'}
                 </span>
                 <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
                 {portalMode === 'admin' && (
@@ -507,6 +507,23 @@ export const SmartChargingHome: React.FC<SmartChargingHomeProps> = ({
                 Connect your physical Smart Charging Switch hardware via authenticated Wi-Fi cloud pairing or
                 Bluetooth Low Energy before turning charging ON/OFF or reading real electrical telemetry.
               </p>
+
+              {activeDevice && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'var(--surface-muted)',
+                    border: '1px solid var(--border)',
+                    fontSize: 12.5,
+                    color: 'var(--text-secondary)',
+                    marginBottom: 14,
+                  }}
+                >
+                  <strong>Registered Unit:</strong> {activeDevice.name} ({activeDevice.publicDeviceId}) •
+                  Status: Offline — Device telemetry &amp; ON/OFF control unavailable until connected.
+                </div>
+              )}
 
               {(connCheckBusy || isLoading) && (
                 <div role="progressbar" aria-label="Checking device connection" className="ss-connect-progress-wrap">
@@ -605,34 +622,17 @@ export const SmartChargingHome: React.FC<SmartChargingHomeProps> = ({
               </div>
             </div>
           </div>
+
+          <div ref={wizardSectionRef}>
+            <DeviceConnectionWizard
+              embedded
+              compact
+              mode={pairingMode}
+              onModeChange={setPairingMode}
+              onPairedRefresh={refreshOverview}
+            />
+          </div>
         </section>
-
-        {activeDevice && (
-          <section className="card" style={{ marginBottom: 20 }} aria-label="Registered Offline Device Status">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title" style={{ marginBottom: 4 }}>{activeDevice.name}</h2>
-                <p className="card-subtitle">
-                  ID: {activeDevice.publicDeviceId} • Registered device offline — No Active Device Link
-                </p>
-              </div>
-              <span className="badge badge-warning">DEVICE OFFLINE</span>
-            </div>
-            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, color: 'var(--text-secondary)' }}>
-              <span>Device battery unavailable</span>
-              <span>• Voltage / Current / Power / Temperature / Energy: Unavailable</span>
-            </div>
-          </section>
-        )}
-
-        <div ref={wizardSectionRef}>
-          <DeviceConnectionWizard
-            compact
-            mode={pairingMode}
-            onModeChange={setPairingMode}
-            onPairedRefresh={refreshOverview}
-          />
-        </div>
       </div>
     );
   }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { MainTabParamList, AppStackParamList } from '../navigation/types';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import {
   describeTimerExecutionState,
@@ -37,15 +38,12 @@ import {
   HistoryItem,
   PercentageSlider,
 } from '../components/MobileDomain';
-import type { AppStackParamList } from '../navigation/types';
 
 export const HomeScreen: React.FC = () => {
   const nav = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const {
     palette,
     user,
-    overview,
-    devices,
     selectedDevice,
     battery,
     mobileClientId,
@@ -672,15 +670,134 @@ export const HomeScreen: React.FC = () => {
         </View>
       )}
 
-      {!isConnected && devices.length > 0 && overview?.recentActivity && overview.recentActivity.length > 0 && (
-        <View style={{ marginTop: 8 }}>
+    </ScrollView>
+  );
+};
+
+export const MobileDashboardScreen: React.FC = () => {
+  const nav = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
+  const tabNav = useNavigation<{ navigate: (name: keyof MainTabParamList) => void }>();
+  const {
+    palette,
+    overview,
+    devices,
+    selectedDevice,
+    selectDevice,
+    unreadCount,
+    activeCriticalAlertsCount,
+    wsState,
+    dashboardLoading,
+    dashboardError,
+    refreshDashboard,
+  } = useMobileApp();
+
+  const totalDevices = overview?.totalDevices ?? devices.length;
+  const onlineDevices = overview?.connectedDevices ?? devices.filter((d) => d.isOnline).length;
+  const offlineDevices = Math.max(0, totalDevices - onlineDevices);
+  const activeCharging = overview?.activeChargingDevices ?? devices.filter((d) => d.isOnline && d.relayState === 'ON').length;
+
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: palette.background }}
+      contentContainerStyle={{ padding: spacing.lg }}
+      refreshControl={<RefreshControl refreshing={dashboardLoading} onRefresh={() => void refreshDashboard()} />}
+    >
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="SMART SWITCH Home"
+          onPress={() => tabNav.navigate('Home')}
+        >
+          <Text style={{ fontSize: 16, fontWeight: '800', color: palette.accent }}>⚡ SMART SWITCH</Text>
+        </TouchableOpacity>
+        <AppButton
+          title={activeCriticalAlertsCount > 0 ? `Alerts (${unreadCount})` : `Notifications (${unreadCount})`}
+          variant={activeCriticalAlertsCount > 0 ? 'danger' : 'outline'}
+          size="sm"
+          onPress={() => nav.navigate('Notifications')}
+        />
+      </View>
+
+      <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary, marginBottom: 4 }}>
+        Dashboard Overview
+      </Text>
+      <Text style={{ fontSize: 13, color: palette.textMuted, marginBottom: 12 }}>
+        Device fleet counts, charging sessions, and notifications.
+      </Text>
+
+      <View style={{ marginBottom: spacing.md }}>
+        <ConnectionIndicator wsState={wsState} />
+      </View>
+
+      {dashboardError && (
+        <ErrorState
+          title="Backend sync unavailable"
+          message={dashboardError.message}
+          code={dashboardError.code}
+          onRetry={() => void refreshDashboard()}
+        />
+      )}
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: spacing.md }}>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <AppCard>
+            <Text style={{ fontSize: 12, color: palette.textMuted }}>Registered Devices</Text>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: palette.textPrimary }}>{totalDevices}</Text>
+          </AppCard>
+        </View>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <AppCard>
+            <Text style={{ fontSize: 12, color: palette.textMuted }}>Online / Offline</Text>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: palette.success }}>
+              {onlineDevices} / {offlineDevices}
+            </Text>
+          </AppCard>
+        </View>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <AppCard>
+            <Text style={{ fontSize: 12, color: palette.textMuted }}>Active Charging</Text>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: palette.accent }}>{activeCharging}</Text>
+          </AppCard>
+        </View>
+      </View>
+
+      {devices.length === 0 ? (
+        <EmptyState
+          title="No devices registered yet."
+          description="Open Smart Charging Home to pair and connect a Smart Switch device."
+          actionTitle="Connect Device"
+          onAction={() => tabNav.navigate('Home')}
+        />
+      ) : (
+        <View style={{ marginBottom: spacing.md }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
-            Recent Activity
+            Saved Devices
           </Text>
-          {overview.recentActivity.slice(0, 3).map((item) => (
-            <HistoryItem key={item.id} entry={item} />
+          {devices.map((d) => (
+            <DeviceCard
+              key={d.id}
+              device={d}
+              selected={selectedDevice?.id === d.id}
+              onPress={() => {
+                selectDevice(d.id);
+                nav.navigate('DeviceDetails', { deviceId: d.id });
+              }}
+            />
           ))}
         </View>
+      )}
+
+      <Text style={{ fontSize: 16, fontWeight: '700', color: palette.textPrimary, marginBottom: 8 }}>
+        Recent Charging Activity
+      </Text>
+      {overview?.recentActivity && overview.recentActivity.length > 0 ? (
+        overview.recentActivity.slice(0, 5).map((item) => <HistoryItem key={item.id} entry={item} />)
+      ) : (
+        <AppCard>
+          <Text style={{ fontSize: 13, color: palette.textMuted }}>
+            No recent charging activity recorded yet.
+          </Text>
+        </AppCard>
       )}
     </ScrollView>
   );

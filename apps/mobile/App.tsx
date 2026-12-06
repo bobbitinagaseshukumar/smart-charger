@@ -7,7 +7,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { Activity, Cpu, Home, Sliders, User } from 'lucide-react-native';
+import { Activity, Cpu, Home, LayoutDashboard, Sliders, User } from 'lucide-react-native';
 import { MobileAppProvider, useMobileApp } from './src/context/MobileAppContext';
 import type {
   AppStackParamList,
@@ -27,6 +27,7 @@ import {
   AutomationScreen,
   HistoryScreen,
   HomeScreen,
+  MobileDashboardScreen,
   ProfileScreen,
 } from './src/screens/MainTabScreens';
 import {
@@ -117,9 +118,18 @@ const MainTabs: React.FC = () => {
         name="Home"
         component={HomeScreen}
         options={{
+          title: 'Home',
+          tabBarLabel: 'Home',
+          tabBarIcon: ({ color, size }) => <Home color={color} size={size} />,
+        }}
+      />
+      <Tab.Screen
+        name="Dashboard"
+        component={MobileDashboardScreen}
+        options={{
           title: 'Dashboard',
           tabBarLabel: 'Dashboard',
-          tabBarIcon: ({ color, size }) => <Home color={color} size={size} />,
+          tabBarIcon: ({ color, size }) => <LayoutDashboard color={color} size={size} />,
         }}
       />
       <Tab.Screen

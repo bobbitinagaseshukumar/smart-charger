@@ -9,7 +9,9 @@ import {
   Cpu,
   FileText,
   HelpCircle,
+  Home,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Menu,
   Moon,
@@ -76,7 +78,8 @@ export const DashboardLayout: React.FC = () => {
   }, [bellOpen, userMenuOpen]);
 
   const links = [
-    { to: '/app', label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/app', label: 'Home', icon: Home },
+    { to: '/app/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/app/devices', label: 'My Devices', icon: Cpu },
     { to: '/app/devices/add', label: 'Add Device', icon: PlusCircle },
     { to: '/app/control', label: 'Charging Control', icon: Power },
@@ -97,10 +100,11 @@ export const DashboardLayout: React.FC = () => {
       badge: activeCriticalAlertsCount,
       dangerBadge: activeCriticalAlertsCount > 0,
     },
+    { to: '/app/help', label: 'Help & Support', icon: HelpCircle },
+    { to: '/app/support', label: 'Complaints / Contact Support', icon: LifeBuoy },
     { to: '/app/profile', label: 'Account Profile', icon: User },
     { to: '/app/security', label: 'Security Settings', icon: Shield },
     { to: '/app/preferences', label: 'Preferences', icon: Settings },
-    { to: '/app/support', label: 'Help & Support', icon: HelpCircle },
   ];
 
   const activeNavTarget = resolveActiveNavTarget(
@@ -112,7 +116,7 @@ export const DashboardLayout: React.FC = () => {
   const handleConfirmLogout = async () => {
     setLogoutDialogOpen(false);
     await logout();
-    navigate('/login');
+    navigate('/');
   };
 
   return (
@@ -126,7 +130,7 @@ export const DashboardLayout: React.FC = () => {
       )}
       <aside className={`dash-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Dashboard Navigation">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
-          <Link to="/app" className="brand-mark" onClick={() => setSidebarOpen(false)}>
+          <Link to="/app" className="brand-mark" aria-label="SMART SWITCH Home" onClick={() => setSidebarOpen(false)}>
             <span className="brand-icon">
               <Zap size={18} />
             </span>
@@ -181,7 +185,7 @@ export const DashboardLayout: React.FC = () => {
 
       <div className="dash-main">
         <header className="dash-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div className="dash-topbar-left">
             <button
               type="button"
               className="mobile-menu-btn"
@@ -190,26 +194,35 @@ export const DashboardLayout: React.FC = () => {
             >
               <Menu size={18} />
             </button>
-            <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
+            <Link
+              to="/app"
+              className="brand-mark dash-mobile-brand"
+              aria-label="SMART SWITCH Home"
+            >
+              <span className="brand-icon">
+                <Zap size={16} />
+              </span>
+              <span>SMART SWITCH</span>
+            </Link>
+            <div className="dash-topbar-sync">
+              <ConnectionIndicator wsState={wsState} onRetry={retryRealtimeConnection} />
+            </div>
           </div>
 
-          <div ref={topbarActionsRef} style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
+          <div ref={topbarActionsRef} className="dash-topbar-actions">
             <button
               type="button"
-              className="btn btn-ghost btn-icon"
+              className="topbar-notif-btn"
               aria-label="Notification Center Menu"
+              aria-expanded={bellOpen}
               onClick={() => {
                 setUserMenuOpen(false);
                 setBellOpen((prev) => !prev);
               }}
-              style={{ position: 'relative', width: unreadCount > 0 ? 'auto' : undefined, padding: unreadCount > 0 ? '0 10px' : undefined }}
             >
               <Bell size={16} color={criticalUnreadCount > 0 || activeCriticalAlertsCount > 0 ? 'var(--danger)' : undefined} />
               {unreadCount > 0 && (
-                <span
-                  className={`badge ${criticalUnreadCount > 0 ? 'badge-danger' : 'badge-info'}`}
-                  style={{ marginLeft: 4, fontSize: 11 }}
-                >
+                <span className={`topbar-notif-count ${criticalUnreadCount > 0 ? 'is-critical' : ''}`}>
                   {unreadCount}
                 </span>
               )}
@@ -217,22 +230,11 @@ export const DashboardLayout: React.FC = () => {
 
             {bellOpen && (
               <div
-                className="card"
+                className="card topbar-notif-popover"
                 role="region"
                 aria-label="Latest Notifications Preview"
-                style={{
-                  position: 'absolute',
-                  top: 44,
-                  right: 0,
-                  width: 'min(340px, calc(100vw - 24px))',
-                  maxHeight: '72dvh',
-                  overflowY: 'auto',
-                  zIndex: 50,
-                  padding: 14,
-                  boxShadow: '0 12px 32px rgba(15, 23, 42, 0.18)',
-                }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
                   <strong style={{ fontSize: 14 }}>Notifications ({unreadCount} unread)</strong>
                   {unreadCount > 0 && (
                     <button
@@ -286,7 +288,7 @@ export const DashboardLayout: React.FC = () => {
                         }}
                         style={{
                           display: 'block',
-                          padding: 8,
+                          padding: '9px 10px',
                           borderRadius: 8,
                           border: '1px solid var(--border)',
                           background: n.isRead ? 'transparent' : 'var(--accent-soft)',
@@ -294,17 +296,17 @@ export const DashboardLayout: React.FC = () => {
                         }}
                       >
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{n.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{n.body}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{n.body}</div>
                       </Link>
                     ))}
                   </div>
                 )}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-                  <Link to="/app/notifications" onClick={() => setBellOpen(false)} style={{ fontWeight: 600 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 12.5 }}>
+                  <Link to="/app/notifications" onClick={() => setBellOpen(false)} style={{ fontWeight: 600, color: 'var(--accent)' }}>
                     View all notifications
                   </Link>
-                  <Link to="/app/notifications/settings" onClick={() => setBellOpen(false)}>
+                  <Link to="/app/notifications/settings" onClick={() => setBellOpen(false)} style={{ color: 'var(--text-secondary)' }}>
                     Settings
                   </Link>
                 </div>

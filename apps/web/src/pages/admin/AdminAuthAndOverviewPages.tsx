@@ -30,7 +30,7 @@ export const AdminLoginPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (adminSession) {
-    return <Navigate to="/admin/dashboard" replace />;
+    return <Navigate to="/admin/home" replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -51,7 +51,7 @@ export const AdminLoginPage: React.FC = () => {
 
     applyAuthSession(res.data, false);
     establishAdminSession(res.data.admin);
-    navigate('/admin/dashboard', { replace: true });
+    navigate('/admin/home', { replace: true });
   };
 
   return (
@@ -170,13 +170,13 @@ export const AdminLoginPage: React.FC = () => {
   );
 };
 
-export const AdminDashboardPage: React.FC = () => (
+export const AdminHomePage: React.FC = () => (
   <SmartChargingHome
     portalMode="admin"
     addDevicePath="/admin/devices"
     controlPath="/admin/charging"
     schedulesPath="/app/schedules"
-    platformOverviewPath="/admin/overview"
+    platformOverviewPath="/admin/dashboard"
   />
 );
 
@@ -214,14 +214,33 @@ export const AdminPlatformOverviewPage: React.FC = () => {
   return (
     <div>
       <AppHeader
-        title="Platform Administration Overview"
-        subtitle="Live database counts and real backend service probes across SMART SWITCH."
+        title="Platform Administration Dashboard"
+        subtitle="Live database counts, connected fleet overview, and real backend service probes."
         actions={
-          <AppButton size="sm" variant="outline" onClick={() => void load()} loading={loading}>
-            <RefreshCw size={14} /> Refresh
-          </AppButton>
+          <>
+            <Link to="/admin/home" className="btn btn-primary btn-sm">
+              Connect Device
+            </Link>
+            <AppButton size="sm" variant="outline" onClick={() => void load()} loading={loading}>
+              <RefreshCw size={14} /> Refresh
+            </AppButton>
+          </>
         }
       />
+
+      {s.totalDevices === 0 && (
+        <div style={{ marginBottom: 20 }}>
+          <EmptyState
+            title="No devices registered yet."
+            description="Open Admin Smart Charging Home to connect and verify physical Smart Switch controllers."
+            action={
+              <Link to="/admin/home" className="btn btn-primary btn-sm">
+                Connect Device
+              </Link>
+            }
+          />
+        </div>
+      )}
 
       <div className="grid-3" style={{ marginBottom: 20 }}>
         {statsCards.map((c) => (

@@ -64,10 +64,11 @@ interface NavigatorWithBluetooth extends Navigator {
 
 export const DeviceConnectionWizard: React.FC<{
   compact?: boolean;
+  embedded?: boolean;
   mode?: PairingMode;
   onModeChange?: (mode: PairingMode) => void;
   onPairedRefresh?: () => Promise<void>;
-}> = ({ compact = false, mode: controlledMode, onModeChange, onPairedRefresh }) => {
+}> = ({ compact = false, embedded = false, mode: controlledMode, onModeChange, onPairedRefresh }) => {
   const [uncontrolledMode, setUncontrolledMode] = useState<PairingMode>('wifi');
   const mode = controlledMode ?? uncontrolledMode;
   const setMode = (next: PairingMode) => {
@@ -319,8 +320,15 @@ export const DeviceConnectionWizard: React.FC<{
   };
 
   return (
-    <div className="card" style={{ marginBottom: compact ? 20 : 24 }}>
-      <div className="card-header">
+    <div
+      className={embedded ? 'ss-embedded-wizard' : 'card'}
+      style={
+        embedded
+          ? { marginTop: 22, paddingTop: 20, borderTop: '1px solid var(--border)' }
+          : { marginBottom: compact ? 20 : 24 }
+      }
+    >
+      <div className="card-header" style={embedded ? { marginBottom: 14 } : undefined}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
             <span className="badge badge-warning">
@@ -329,11 +337,13 @@ export const DeviceConnectionWizard: React.FC<{
             <span className={`badge ${provState === 'ONLINE' ? 'badge-success' : provState === 'FAILED' ? 'badge-danger' : 'badge-neutral'}`}>
               Provisioning State: {provState}
             </span>
-            <span className="badge badge-neutral">Switch: Not controlling a device</span>
+            {!embedded && <span className="badge badge-neutral">Switch: Not controlling a device</span>}
           </div>
-          <h2 className="card-title" style={{ fontSize: 20 }}>
-            Connect Your SMART SWITCH Device
-          </h2>
+          {!embedded && (
+            <h2 className="card-title" style={{ fontSize: 20 }}>
+              Connect Your SMART SWITCH Device
+            </h2>
+          )}
           <p className="card-subtitle">
             Pair physical hardware via Wi-Fi cloud onboarding or Bluetooth Low Energy (GATT {BLE_SERVICE_UUID.slice(0, 8)}...).
             Devices stay Offline/Connecting until verified hardware heartbeat succeeds.

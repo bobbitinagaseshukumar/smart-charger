@@ -8,6 +8,8 @@ import {
   Cpu,
   FileSearch,
   HeartPulse,
+  HelpCircle,
+  Home,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -28,13 +30,15 @@ import { resolveActiveNavTarget } from '../../utils/navigation';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
 
 const ROUTE_BREADCRUMBS: Record<string, string> = {
-  '/admin/dashboard': 'Smart Charging Home',
-  '/admin/overview': 'Platform Overview',
+  '/admin/home': 'Smart Charging Home',
+  '/admin/dashboard': 'Platform Dashboard',
+  '/admin/overview': 'Platform Dashboard',
   '/admin/users': 'User Management',
   '/admin/devices': 'Device Management',
   '/admin/charging': 'Charging Activity',
   '/admin/notifications': 'Notifications & Brevo',
-  '/admin/support': 'Support Desk',
+  '/admin/support': 'Complaints & Support Desk',
+  '/admin/help': 'Help & Support Center',
   '/admin/firmware': 'Firmware & OTA',
   '/admin/simulator': 'Hardware Simulator',
   '/admin/activity': 'System Activity Feed',
@@ -55,13 +59,14 @@ export const AdminLayout: React.FC = () => {
   const [quickQuery, setQuickQuery] = useState('');
 
   const links = [
-    { to: '/admin/dashboard', label: 'Dashboard', icon: Zap, visible: true },
-    { to: '/admin/overview', label: 'Platform Overview', icon: LayoutDashboard, visible: hasPermission('users:read') },
+    { to: '/admin/home', label: 'Home', icon: Home, visible: true },
+    { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard, visible: hasPermission('users:read') },
     { to: '/admin/users', label: 'Users', icon: Users, visible: hasPermission('users:read') },
     { to: '/admin/devices', label: 'Devices', icon: Cpu, visible: hasPermission('devices:read') },
     { to: '/admin/charging', label: 'Charging Activity', icon: Zap, visible: hasPermission('charging:read') },
     { to: '/admin/notifications', label: 'Notifications & Email', icon: Bell, visible: hasPermission('notifications:read') },
-    { to: '/admin/support', label: 'Support Requests', icon: LifeBuoy, visible: hasPermission('support:read') },
+    { to: '/admin/support', label: 'Complaints & Support', icon: LifeBuoy, visible: hasPermission('support:read') },
+    { to: '/admin/help', label: 'Help Center', icon: HelpCircle, visible: true },
     { to: '/admin/firmware', label: 'Firmware & OTA', icon: Cpu, visible: hasPermission('settings:read') },
     { to: '/admin/simulator', label: 'Hardware Simulator', icon: Zap, visible: hasPermission('settings:read') },
     { to: '/admin/activity', label: 'Platform Activity', icon: Activity, visible: hasPermission('devices:read') },
@@ -75,7 +80,7 @@ export const AdminLayout: React.FC = () => {
   const activeNavTarget = resolveActiveNavTarget(
     links.map((item) => item.to),
     location.pathname,
-    '/admin/dashboard'
+    '/admin/home'
   );
 
   const handleQuickSearch = (e: React.FormEvent) => {
@@ -103,7 +108,7 @@ export const AdminLayout: React.FC = () => {
       )}
       <aside className={`dash-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Admin Navigation">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
-          <Link to="/admin/dashboard" className="brand-mark">
+          <Link to="/admin/home" className="brand-mark" aria-label="SMART SWITCH Admin Home" onClick={() => setSidebarOpen(false)}>
             <span className="brand-icon" style={{ background: '#0f172a', color: '#38bdf8' }}>
               <ShieldCheck size={18} />
             </span>
@@ -177,7 +182,7 @@ export const AdminLayout: React.FC = () => {
               <Menu size={18} />
             </button>
             <nav aria-label="Breadcrumb" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13 }}>
-              <Link to="/admin/dashboard" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+              <Link to="/admin/home" style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
                 Admin
               </Link>
               <ChevronRight size={14} color="var(--text-muted)" />
@@ -204,7 +209,7 @@ export const AdminLayout: React.FC = () => {
               </div>
             </form>
 
-            <Link to="/admin/dashboard" className="btn btn-primary btn-sm">
+            <Link to="/admin/home" className="btn btn-primary btn-sm">
               Connect Device
             </Link>
 
@@ -283,7 +288,7 @@ export const AdminLayout: React.FC = () => {
           setLogoutOpen(false);
           clearAdminSession();
           await logout();
-          navigate('/admin/login');
+          navigate('/');
         }}
       />
     </div>

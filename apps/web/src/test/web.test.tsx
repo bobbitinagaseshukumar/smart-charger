@@ -926,8 +926,9 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect((screen.getByLabelText('Verification digit 6 of 6') as HTMLInputElement).value).toBe('1');
 
     fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Complete Registration/i }));
-    // Immediately enters authenticated Home Dashboard with first-time Wi-Fi & Bluetooth pairing guidance
-    expect(await screen.findByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
+    // Immediately enters authenticated Smart Charging Home with unified Wi-Fi & Bluetooth pairing
+    expect(await screen.findByRole('heading', { level: 1, name: /^Connect Your Smart Switch$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Connect using Wi-Fi/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Connect using Bluetooth/i })).toBeInTheDocument();
     expect(screen.getByText(/Device: Not connected/i)).toBeInTheDocument();
@@ -1131,16 +1132,19 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Verify OTP & Open Dashboard/i }));
 
-    expect(await screen.findByRole('heading', { level: 2, name: /Office Switch/i })).toBeInTheDocument();
-    expect(await screen.findByText(/Device Not Connected \(Offline\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/No Active Device Link/i)).toBeInTheDocument();
-    expect(screen.getByText(/Device battery unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /^Connect Your Smart Switch$/i })).toBeInTheDocument();
+    expect(screen.getByText(/Office Switch \(SW-OP-001\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/NOT CONNECTED \(Offline\)/i)).toBeInTheDocument();
     expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('verified-ref-123');
 
-    // Simulating reopening the app restores directly to /app in 1 refresh request
+    // Simulating reopening the app restores directly to /app (Smart Charging Home) in 1 refresh request
     cleanup();
     renderAt('/');
-    expect(await screen.findByRole('heading', { level: 2, name: /Office Switch/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Office Switch \(SW-OP-001\)/i)).toBeInTheDocument();
+
+    // Navigating to Dashboard shows separate Saved Devices card for Office Switch
+    fireEvent.click(screen.getByRole('link', { name: /^Dashboard$/i }));
+    expect(await screen.findByRole('heading', { level: 3, name: /Office Switch/i })).toBeInTheDocument();
 
     cleanup();
     window.localStorage.clear();
@@ -1327,7 +1331,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'NewAdmin#2026' } });
     fireEvent.click(screen.getByRole('button', { name: /Save New Password/i }));
 
-    expect(await screen.findByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /^Connect Your Smart Switch$/i })).toBeInTheDocument();
     expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('direct-reset-ref');
 
     // Top-right user name opens account dropdown with Log out option
@@ -1393,6 +1397,7 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     const reg = renderAt('/register');
     const regGoogleBtn = reg.getByRole('button', { name: /Continue with Google/i });
     expect(regGoogleBtn).toBeInTheDocument();
+    expect(regGoogleBtn.classList.contains('auth-google-btn')).toBe(true);
     expect(regGoogleBtn.querySelector('svg')).toBeTruthy();
 
     scrollSpy.mockClear();
@@ -1404,9 +1409,109 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
 
     const loginGoogleBtn = reg.getByRole('button', { name: /Continue with Google/i });
     expect(loginGoogleBtn).toBeInTheDocument();
+    expect(loginGoogleBtn.classList.contains('auth-google-btn')).toBe(true);
     expect(loginGoogleBtn.querySelector('svg')).toBeTruthy();
 
     scrollSpy.mockRestore();
     reg.unmount();
+  });
+
+  it('uses compact responsive mobile dashboard topbar & notification popover and navigates to website home when clicking SMART SWITCH logo', async () => {
+    window.localStorage.setItem('smart_switch_refresh_token', 'verified-ref-logo');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/refresh')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                accessToken: 'jwt-logo',
+                refreshToken: 'verified-ref-logo',
+                otpVerified: true,
+                user: { id: 'usr-logo', email: 'logo@example.com', fullName: 'Naga Kumar', timezone: 'UTC' },
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/dashboard/overview')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                totalDevices: 0,
+                connectedDevices: 0,
+                activeChargingDevices: 0,
+                unreadNotifications: 3,
+                devices: [],
+                recentActivity: [],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/notifications/critical-alerts')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
+        if (url.includes('/api/notifications')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                items: [
+                  {
+                    id: 'n-1',
+                    title: 'Charging threshold reached',
+                    body: 'Charger stopped safely at 80%.',
+                    isRead: false,
+                    severity: 'info',
+                    category: 'CHARGING',
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+                unreadCount: 3,
+                criticalUnreadCount: 0,
+              },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true, data: {} }) };
+      })
+    );
+
+    const view = renderAt('/app');
+    expect(await screen.findByRole('heading', { level: 1, name: /^Connect Your Smart Switch$/i })).toBeInTheDocument();
+
+    expect(view.container.querySelector('.dash-topbar-left')).toBeTruthy();
+    expect(view.container.querySelector('.dash-mobile-brand')).toBeTruthy();
+
+    // Notifications bell uses dedicated pill + opens responsive .topbar-notif-popover
+    const bellBtn = screen.getByRole('button', { name: /Notification Center Menu/i });
+    expect(bellBtn.classList.contains('topbar-notif-btn')).toBe(true);
+    fireEvent.click(bellBtn);
+    const popover = view.container.querySelector('.topbar-notif-popover');
+    expect(popover).toBeTruthy();
+    expect(popover?.textContent).toContain('Charging threshold reached');
+
+    // Dashboard route renders separate Dashboard Overview with responsive header + actions
+    fireEvent.click(screen.getByRole('link', { name: /^Dashboard$/i }));
+    expect(await screen.findByRole('heading', { level: 1, name: /Dashboard Overview/i })).toBeInTheDocument();
+    expect(view.container.querySelector('.dash-page-header')).toBeTruthy();
+    expect(view.container.querySelector('.dash-page-actions')).toBeTruthy();
+
+    // Clicking SMART SWITCH logo returns logged-in user immediately to Smart Charging Home (not Dashboard, not Public Home)
+    const logoLinks = screen.getAllByRole('link', { name: /SMART SWITCH Home/i });
+    fireEvent.click(logoLinks[0]);
+    expect(await screen.findByRole('heading', { level: 1, name: /^Connect Your Smart Switch$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Home$/i })).toHaveAttribute('aria-current', 'page');
+
+    view.unmount();
+    window.localStorage.clear();
   });
 });

@@ -27,7 +27,7 @@ export const AppButton: React.FC<AppButtonProps> = ({
       {...rest}
     >
       {loading ? <span aria-hidden="true">•••</span> : icon}
-      <span>{children}</span>
+      <span className="btn-label">{children}</span>
     </button>
   );
 };

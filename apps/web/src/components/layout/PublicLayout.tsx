@@ -3,12 +3,17 @@ import { Link, NavLink, Outlet } from 'react-router-dom';
 import { Menu, Moon, Sun, X, Zap } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAdmin } from '../../context/AdminContext';
 import { warmBackendServer } from '../../services/webServices';
 
 export const PublicLayout: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, otpVerified } = useAuth();
+  const { adminSession } = useAdmin();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const logoDestination =
+    isAuthenticated && otpVerified ? (adminSession ? '/admin/home' : '/app') : '/';
 
   useEffect(() => {
     warmBackendServer();
@@ -29,7 +34,7 @@ export const PublicLayout: React.FC = () => {
     <div className="public-shell" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <header className="site-header">
         <div className="container site-header-inner">
-          <Link to="/" className="brand-mark" onClick={() => setMobileOpen(false)}>
+          <Link to={logoDestination} className="brand-mark" aria-label="SMART SWITCH Home" onClick={() => setMobileOpen(false)}>
             <span className="brand-icon">
               <Zap size={18} />
             </span>
@@ -60,7 +65,7 @@ export const PublicLayout: React.FC = () => {
 
             <div className="desktop-only">
               {isAuthenticated ? (
-                <Link to="/app" className="btn btn-primary btn-sm">
+                <Link to={adminSession ? '/admin/dashboard' : '/app/dashboard'} className="btn btn-primary btn-sm">
                   Open Dashboard
                 </Link>
               ) : (
@@ -77,7 +82,7 @@ export const PublicLayout: React.FC = () => {
 
             <div className="mobile-only-actions">
               {isAuthenticated ? (
-                <Link to="/app" className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
+                <Link to={adminSession ? '/admin/dashboard' : '/app/dashboard'} className="btn btn-primary btn-sm" onClick={() => setMobileOpen(false)}>
                   Dashboard
                 </Link>
               ) : (
@@ -113,7 +118,7 @@ export const PublicLayout: React.FC = () => {
             ))}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               {isAuthenticated ? (
-                <Link to="/app" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => setMobileOpen(false)}>
+                <Link to={adminSession ? '/admin/dashboard' : '/app/dashboard'} className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={() => setMobileOpen(false)}>
                   Open Dashboard
                 </Link>
               ) : (
@@ -139,12 +144,12 @@ export const PublicLayout: React.FC = () => {
         <div className="container">
           <div className="footer-grid">
             <div>
-              <div className="brand-mark" style={{ marginBottom: 12 }}>
+              <Link to={logoDestination} className="brand-mark" aria-label="SMART SWITCH Home" style={{ marginBottom: 12 }}>
                 <span className="brand-icon">
                   <Zap size={18} />
                 </span>
                 <span>SMART SWITCH</span>
-              </div>
+              </Link>
               <p style={{ fontSize: 14, color: 'var(--text-muted)', margin: 0, maxWidth: 280 }}>
                 Intelligent charging control combining mobile battery automation, Bluetooth
                 provisioning, Wi-Fi cloud access, and hardware-enforced safety.
@@ -177,8 +182,8 @@ export const PublicLayout: React.FC = () => {
               <h4 className="footer-heading">Legal</h4>
               <div className="footer-links">
                 <Link to="/privacy">Privacy Policy</Link>
-                <Link to="/terms">Terms & Conditions</Link>
-                <Link to="/app">Web Dashboard</Link>
+                <Link to="/terms">Terms &amp; Conditions</Link>
+                <Link to="/app/dashboard">Web Dashboard</Link>
               </div>
             </div>
           </div>

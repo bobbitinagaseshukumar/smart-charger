@@ -27,11 +27,37 @@ import {
 import { useDashboard } from '../../context/DashboardContext';
 import { webServices } from '../../services/webServices';
 
+export const SmartChargingHomePage: React.FC = () => {
+  const { isLoading, overview, error, backendReachable, refreshOverview } = useDashboard();
+
+  if (isLoading && !overview) {
+    return <AppLoader label="Initializing Smart Switch Home..." />;
+  }
+  if (error) {
+    return (
+      <ErrorState
+        title={backendReachable ? 'Unable to load Smart Charging Home' : 'Server temporarily unavailable'}
+        message={error.message}
+        code={error.code}
+        onRetry={() => void refreshOverview()}
+      />
+    );
+  }
+
+  return (
+    <SmartChargingHome
+      portalMode="user"
+      addDevicePath="/app/devices/add"
+      controlPath="/app/control"
+      schedulesPath="/app/schedules"
+    />
+  );
+};
+
 export const OverviewPage: React.FC = () => {
   const {
     overview,
     devices,
-    selectedDevice,
     recentActivity,
     notifications,
     unreadCount,
@@ -45,7 +71,6 @@ export const OverviewPage: React.FC = () => {
     selectDevice,
     retryRealtimeConnection,
   } = useDashboard();
-  const hasConnectedDevice = Boolean((selectedDevice ?? devices[0])?.isOnline);
   const navigate = useNavigate();
 
   const [analytics, setAnalytics] = useState<AnalyticsOverviewSummary | null>(null);
@@ -61,7 +86,6 @@ export const OverviewPage: React.FC = () => {
     if (trRes?.ok) setTrends(trRes.data);
   }, []);
 
-  // Defer secondary analytics until after core Smart Charging Home renders
   useEffect(() => {
     if (!overview || devices.length === 0) return;
     const controller = new AbortController();
@@ -69,11 +93,16 @@ export const OverviewPage: React.FC = () => {
     return () => controller.abort();
   }, [overview, devices.length, loadAnalytics]);
 
+  const totalDevices = overview?.totalDevices ?? devices.length;
+  const onlineDevices = overview?.connectedDevices ?? devices.filter((d) => d.isOnline).length;
+  const offlineDevices = Math.max(0, totalDevices - onlineDevices);
+  const activeCharging = overview?.activeChargingDevices ?? devices.filter((d) => d.isOnline && d.relayState === 'ON').length;
+
   return (
     <div>
       <AppHeader
-        title="SMART SWITCH"
-        subtitle="Intelligent charging control, real device status, thresholds, timers, and connectivity."
+        title="Dashboard Overview"
+        subtitle="Account summary, device fleet status, energy statistics, and charging activity."
         actions={
           <>
             <AppButton
@@ -85,7 +114,7 @@ export const OverviewPage: React.FC = () => {
             >
               Refresh
             </AppButton>
-            <Link to="/app/devices/add" className="btn btn-primary btn-sm">
+            <Link to="/app" className="btn btn-primary btn-sm">
               <PlusCircle size={14} /> Connect Device
             </Link>
             <Link to="/app/preferences" className="btn btn-outline btn-sm" aria-label="Settings">
@@ -99,7 +128,7 @@ export const OverviewPage: React.FC = () => {
       />
 
       {isLoading && !overview ? (
-        <AppLoader label="Initializing Smart Switch..." />
+        <AppLoader label="Loading dashboard overview..." />
       ) : error ? (
         <ErrorState
           title={backendReachable ? 'Unable to load dashboard data' : 'Server temporarily unavailable'}
@@ -109,16 +138,48 @@ export const OverviewPage: React.FC = () => {
         />
       ) : (
         <>
-          <SmartChargingHome
-            portalMode="user"
-            addDevicePath="/app/devices/add"
-            controlPath="/app/control"
-            schedulesPath="/app/schedules"
-          />
+          <div className="grid-4" style={{ marginBottom: 24 }}>
+            <div className="card">
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Registered Devices</div>
+              <div style={{ fontSize: 28, fontWeight: 800, margin: '4px 0' }}>{totalDevices}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Total switches paired</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Online Devices</div>
+              <div style={{ fontSize: 28, fontWeight: 800, margin: '4px 0', color: 'var(--success)' }}>{onlineDevices}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{offlineDevices} offline</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Active Charging</div>
+              <div style={{ fontSize: 28, fontWeight: 800, margin: '4px 0', color: 'var(--accent)' }}>{activeCharging}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Confirmed relay ON</div>
+            </div>
+            <div className="card">
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Verified Sessions</div>
+              <div style={{ fontSize: 28, fontWeight: 800, margin: '4px 0' }}>
+                {analytics?.overview.totalChargingSessions ?? 0}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                {Math.round((analytics?.overview.totalDurationSeconds ?? 0) / 60)} total min
+              </div>
+            </div>
+          </div>
 
-          {!hasConnectedDevice && (
-            <>
-              {/* Connectivity & Notifications Overview (shown when awaiting device link) */}
+          {devices.length === 0 && (
+            <div style={{ marginBottom: 24 }}>
+              <EmptyState
+                title="No devices registered yet."
+                description="Pair and connect a physical Smart Charging Switch from Home to monitor live electrical readings and charging sessions here."
+                action={
+                  <Link to="/app" className="btn btn-primary btn-sm">
+                    <PlusCircle size={14} /> Connect Device
+                  </Link>
+                }
+              />
+            </div>
+          )}
+
+          {/* Connectivity & Notifications Overview */}
           <div className="grid-2" style={{ marginBottom: 24 }}>
             <div className="card">
               <div className="card-header">
@@ -208,7 +269,7 @@ export const OverviewPage: React.FC = () => {
             </div>
           </div>
 
-          {trends && trends.series.length > 0 && (
+          {Array.isArray(trends?.series) && trends.series.length > 0 && (
             <div className="card" style={{ marginBottom: 24 }}>
               <div className="card-header">
                 <div>
@@ -291,8 +352,6 @@ export const OverviewPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-          )}
-            </>
           )}
         </>
       )}

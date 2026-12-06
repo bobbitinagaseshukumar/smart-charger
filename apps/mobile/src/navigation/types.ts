@@ -15,6 +15,7 @@ export type AuthStackParamList = {
 
 export type MainTabParamList = {
   Home: undefined;
+  Dashboard: undefined;
   Devices: undefined;
   Automation: undefined;
   History: undefined;
