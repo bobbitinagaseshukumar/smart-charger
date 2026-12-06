@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   Bell,
@@ -23,6 +23,7 @@ import {
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useAdmin } from '../../context/AdminContext';
+import { resolveActiveNavTarget } from '../../utils/navigation';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
 
 const ROUTE_BREADCRUMBS: Record<string, string> = {
@@ -66,6 +67,12 @@ export const AdminLayout: React.FC = () => {
   ].filter((item) => item.visible);
 
   const currentBreadcrumb = ROUTE_BREADCRUMBS[location.pathname] ?? 'Administration';
+
+  const activeNavTarget = resolveActiveNavTarget(
+    links.map((item) => item.to),
+    location.pathname,
+    '/admin/dashboard'
+  );
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,16 +132,18 @@ export const AdminLayout: React.FC = () => {
         <nav className="dash-nav-group">
           {links.map((item) => {
             const Icon = item.icon;
+            const isActive = activeNavTarget === item.to;
             return (
-              <NavLink
+              <Link
                 key={item.to}
                 to={item.to}
-                className={({ isActive }) => `dash-nav-item ${isActive ? 'active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                className={`dash-nav-item ${isActive ? 'active' : ''}`}
                 onClick={() => setSidebarOpen(false)}
               >
                 <Icon size={17} />
                 <span style={{ flex: 1 }}>{item.label}</span>
-              </NavLink>
+              </Link>
             );
           })}
         </nav>

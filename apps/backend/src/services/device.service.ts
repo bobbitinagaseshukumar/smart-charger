@@ -31,6 +31,12 @@ const DEVICE_COLUMNS =
 const FALLBACK_DEVICE_COLUMNS =
   'id, owner_id, device_identifier, device_name, device_model, hardware_revision, firmware_version, device_status, connection_type, connection_status, relay_state, last_state_seq, last_seen_at, registered_at, updated_at';
 
+function isSchemaColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === '42703' || error.code === 'PGRST204') return true;
+  return /column|schema cache|does not exist/i.test(error.message ?? '');
+}
+
 function mapConnectionTransport(type: string, status: string) {
   if (status === 'offline') return 'DISCONNECTED';
   if (type === 'both') return 'BOTH';
@@ -322,52 +328,64 @@ export const deviceService = {
       if (groupFilteredIds.length === 0) return [];
     }
 
-    let query = auth.supabase
-      .from('devices')
-      .select(DEVICE_COLUMNS)
-      .eq('owner_id', auth.userId)
-      .is('deleted_at', null);
+    const buildListQuery = (columns: string, minimal = false) => {
+      let query = auth.supabase
+        .from('devices')
+        .select(columns)
+        .eq('owner_id', auth.userId)
+        .is('deleted_at', null);
 
-    if (filters?.connection_status) {
-      query = query.eq('connection_status', filters.connection_status);
-    }
-    if (filters?.provisioning_status) {
-      query = query.eq('provisioning_status', filters.provisioning_status);
-    }
-    if (filters?.room_id) {
-      if (filters.room_id === 'unassigned') {
-        query = query.is('room_id', null);
-      } else {
-        query = query.eq('room_id', filters.room_id);
+      if (filters?.connection_status) {
+        query = query.eq('connection_status', filters.connection_status);
       }
-    }
-    if (groupFilteredIds) {
-      query = query.in('id', groupFilteredIds);
-    }
-    if (filters?.q && filters.q.trim()) {
-      const term = filters.q.trim().replace(/[%_]/g, '');
-      query = query.or(
-        `device_name.ilike.%${term}%,device_identifier.ilike.%${term}%,device_model.ilike.%${term}%`
-      );
+      if (!minimal && filters?.provisioning_status) {
+        query = query.eq('provisioning_status', filters.provisioning_status);
+      }
+      if (!minimal && filters?.room_id) {
+        if (filters.room_id === 'unassigned') {
+          query = query.is('room_id', null);
+        } else {
+          query = query.eq('room_id', filters.room_id);
+        }
+      }
+      if (groupFilteredIds) {
+        query = query.in('id', groupFilteredIds);
+      }
+      if (filters?.q && filters.q.trim()) {
+        const term = filters.q.trim().replace(/[%_]/g, '');
+        query = query.or(
+          `device_name.ilike.%${term}%,device_identifier.ilike.%${term}%,device_model.ilike.%${term}%`
+        );
+      }
+
+      if (filters?.sort === 'name_asc') {
+        query = query.order('device_name', { ascending: true });
+      } else if (filters?.sort === 'name_desc') {
+        query = query.order('device_name', { ascending: false });
+      } else if (filters?.sort === 'last_seen_desc') {
+        query = query.order('last_seen_at', { ascending: false, nullsFirst: false });
+      } else {
+        query = query.order('registered_at', { ascending: false });
+      }
+
+      if (filters?.page && filters?.limit) {
+        const from = (filters.page - 1) * filters.limit;
+        query = query.range(from, from + filters.limit - 1);
+      }
+
+      return query;
+    };
+
+    let { data, error } = await buildListQuery(DEVICE_COLUMNS, false);
+    if (error && isSchemaColumnError(error)) {
+      console.warn('[deviceService.listDevices] Falling back to core device columns:', error.code, error.message);
+      const fallbackRes = await buildListQuery(FALLBACK_DEVICE_COLUMNS, true);
+      data = fallbackRes.data;
+      error = fallbackRes.error;
     }
 
-    if (filters?.sort === 'name_asc') {
-      query = query.order('device_name', { ascending: true });
-    } else if (filters?.sort === 'name_desc') {
-      query = query.order('device_name', { ascending: false });
-    } else if (filters?.sort === 'last_seen_desc') {
-      query = query.order('last_seen_at', { ascending: false, nullsFirst: false });
-    } else {
-      query = query.order('registered_at', { ascending: false });
-    }
-
-    if (filters?.page && filters?.limit) {
-      const from = (filters.page - 1) * filters.limit;
-      query = query.range(from, from + filters.limit - 1);
-    }
-
-    const { data, error } = await query;
     if (error) {
+      console.error('[deviceService.listDevices] Supabase query failed:', error.code, error.message);
       throw new ApiError(500, 'DATABASE_ERROR', 'Unable to retrieve devices.');
     }
 
@@ -667,7 +685,7 @@ export const deviceService = {
   },
 
   async getDeviceDetail(auth: AuthenticatedUserContext, deviceId: string) {
-    const { data: row, error } = await auth.supabase
+    const firstRes = await auth.supabase
       .from('devices')
       .select(DEVICE_COLUMNS)
       .eq('id', deviceId)
@@ -675,7 +693,24 @@ export const deviceService = {
       .is('deleted_at', null)
       .maybeSingle();
 
+    let row = firstRes.data as Record<string, unknown> | null;
+    let error = firstRes.error;
+
+    if (error && isSchemaColumnError(error)) {
+      console.warn('[deviceService.getDeviceDetail] Falling back to core device columns:', error.code, error.message);
+      const fallbackRes = await auth.supabase
+        .from('devices')
+        .select(FALLBACK_DEVICE_COLUMNS)
+        .eq('id', deviceId)
+        .eq('owner_id', auth.userId)
+        .is('deleted_at', null)
+        .maybeSingle();
+      row = fallbackRes.data as Record<string, unknown> | null;
+      error = fallbackRes.error;
+    }
+
     if (error) {
+      console.error('[deviceService.getDeviceDetail] Supabase query failed:', error.code, error.message);
       throw new ApiError(500, 'DATABASE_ERROR', 'Unable to fetch device details.');
     }
     if (!row) {

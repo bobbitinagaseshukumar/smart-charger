@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BatteryCharging,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
 } from '@smart-switch/shared-types';
 import { AppButton, AppInput, OtpInputGroup } from '../../components';
 import { useAuth } from '../../context/AuthContext';
+import { useAdmin } from '../../context/AdminContext';
 import { warmBackendServer, webServices } from '../../services/webServices';
 import { warmFirebaseAuth } from '../../services/firebaseAuth';
 
@@ -133,6 +134,14 @@ export function formatCountdown(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+const PASSWORD_REQUIREMENT_STEPS = [
+  { key: 'minLength' as const, label: 'Minimum 6 characters (6 characters is enough)', required: true },
+  { key: 'hasUppercase' as const, label: 'Uppercase letter A–Z (recommended)', required: false },
+  { key: 'hasLowercase' as const, label: 'Lowercase letter a–z (recommended)', required: false },
+  { key: 'hasNumber' as const, label: 'Number 0–9 (recommended)', required: false },
+  { key: 'hasSpecial' as const, label: 'Special character !@#$... (recommended)', required: false },
+];
+
 export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password }) => {
   const policy = evaluatePasswordPolicy(password);
   const segColor =
@@ -143,6 +152,14 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
       : policy.score === 4
       ? '#0284c7'
       : '#059669';
+
+  const firstPendingIndex = PASSWORD_REQUIREMENT_STEPS.findIndex(
+    (step) => !policy.checks[step.key]
+  );
+  const visibleSteps =
+    firstPendingIndex === -1
+      ? PASSWORD_REQUIREMENT_STEPS
+      : PASSWORD_REQUIREMENT_STEPS.slice(0, firstPendingIndex + 1);
 
   return (
     <div style={{ marginBottom: 14 }}>
@@ -164,21 +181,20 @@ export const PasswordStrengthMeter: React.FC<{ password: string }> = ({ password
         ))}
       </div>
       <ul className="pw-req-list">
-        <li style={{ color: policy.checks.minLength ? 'var(--success)' : 'var(--text-muted)', fontWeight: 600 }}>
-          {policy.checks.minLength ? '✓' : '○'} Minimum 6 characters (6 characters is enough)
-        </li>
-        <li style={{ color: policy.checks.hasUppercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasUppercase ? '✓' : '○'} Uppercase letter A–Z (recommended)
-        </li>
-        <li style={{ color: policy.checks.hasLowercase ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasLowercase ? '✓' : '○'} Lowercase letter a–z (recommended)
-        </li>
-        <li style={{ color: policy.checks.hasNumber ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasNumber ? '✓' : '○'} Number 0–9 (recommended)
-        </li>
-        <li style={{ color: policy.checks.hasSpecial ? 'var(--success)' : 'var(--text-muted)' }}>
-          {policy.checks.hasSpecial ? '✓' : '○'} Special character !@#$... (recommended)
-        </li>
+        {visibleSteps.map((step) => {
+          const met = policy.checks[step.key];
+          return (
+            <li
+              key={step.key}
+              style={{
+                color: met ? 'var(--success)' : 'var(--text-muted)',
+                fontWeight: step.required || met ? 600 : 400,
+              }}
+            >
+              {met ? '✓' : '○'} {step.label}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -942,7 +958,11 @@ export const RegisterPage: React.FC = () => {
 type RecoveryStage = 'request' | 'verify' | 'new_password' | 'completed';
 
 export const ForgotPasswordPage: React.FC = () => {
+  const { applyAuthSession } = useAuth();
+  const { refreshAdminSession } = useAdmin();
+  const location = useLocation();
   const navigate = useNavigate();
+  const isAdminPortal = new URLSearchParams(location.search).get('portal') === 'admin';
   const [stage, setStage] = useState<RecoveryStage>('request');
   const [email, setEmail] = useState('');
   const [emailTouched, setEmailTouched] = useState(false);
@@ -1094,6 +1114,18 @@ export const ForgotPasswordPage: React.FC = () => {
       setOtp('');
       setNewPassword('');
       setConfirmPassword('');
+      if (res.data.session) {
+        applyAuthSession(res.data.session, true);
+        if (isAdminPortal) {
+          const adminCtx = await refreshAdminSession();
+          if (adminCtx) {
+            navigate('/admin/dashboard', { replace: true });
+            return;
+          }
+        }
+        navigate('/app', { replace: true });
+        return;
+      }
       setFeedback({ type: 'success', text: res.data.message });
       setStage('completed');
     } else if (!res.ok) {

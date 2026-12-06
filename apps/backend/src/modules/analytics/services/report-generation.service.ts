@@ -1,5 +1,9 @@
 import { ApiError } from '../../../utils/ApiError.js';
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
+import {
+  BASE_CHARGING_SESSION_COLUMNS,
+  isSchemaMismatchError,
+} from '../../../utils/supabaseFallback.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { getIsoWeekBucket } from './charging-statistics.service.js';
 import { buildPdfReportBuffer } from './pdf-report.service.js';
@@ -59,21 +63,24 @@ export interface ReportExportQuery {
 export const reportGenerationService = {
   async exportChargingHistory(auth: AuthenticatedUserContext, query: ReportExportQuery) {
     const limit = Math.max(1, Math.min(MAX_EXPORT_ROWS, Number(query.limit ?? 500)));
-    let q = auth.supabase
-      .from('charging_sessions')
-      .select(
+    const buildExportQuery = (columns: string) => {
+      let q = auth.supabase
+        .from('charging_sessions')
+        .select(columns)
+        .eq('owner_id', auth.userId)
+        .order('started_at', { ascending: false })
+        .limit(limit);
+
+      if (query.deviceId) q = q.eq('device_id', query.deviceId);
+      if (query.from) q = q.gte('started_at', query.from);
+      if (query.to) q = q.lte('started_at', query.to);
+      return q;
+    };
+
+    const [sessFirstRes, devsRes] = await Promise.all([
+      buildExportQuery(
         'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, stop_reason, session_status, actual_controller_state, telemetry_source, measured_energy_wh, estimated_energy_wh, target_category_snapshot, target_display_name_snapshot, energy_method'
-      )
-      .eq('owner_id', auth.userId)
-      .order('started_at', { ascending: false })
-      .limit(limit);
-
-    if (query.deviceId) q = q.eq('device_id', query.deviceId);
-    if (query.from) q = q.gte('started_at', query.from);
-    if (query.to) q = q.lte('started_at', query.to);
-
-    const [{ data, error }, devsRes] = await Promise.all([
-      q,
+      ),
       auth.supabase
         .from('devices')
         .select('id, device_name')
@@ -81,6 +88,15 @@ export const reportGenerationService = {
         .is('deleted_at', null)
         .then((r) => r, () => ({ data: [] })),
     ]);
+
+    let data = sessFirstRes.data as Array<Record<string, unknown>> | null;
+    let error = sessFirstRes.error;
+    if (error && isSchemaMismatchError(error)) {
+      console.warn('[reportGenerationService.exportChargingHistory] Falling back to base session columns:', error.code, error.message);
+      const fallbackRes = await buildExportQuery(BASE_CHARGING_SESSION_COLUMNS);
+      data = fallbackRes.data as Array<Record<string, unknown>> | null;
+      error = fallbackRes.error;
+    }
 
     if (error) {
       throw new ApiError(500, 'REPORT_EXPORT_FAILED', 'Unable to query charging sessions for export.');

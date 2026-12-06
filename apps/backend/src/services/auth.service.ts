@@ -8,6 +8,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { verifyFirebaseIdToken } from '../utils/firebaseTokenVerifier.js';
 import { notificationDispatcherService } from '../modules/notifications/services/notification-dispatcher.service.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
+import { invalidateAuthCacheForToken, invalidateAuthCacheForUser } from '../middleware/authenticate.js';
 import { decodeJwtSessionId, recordUserAuthSession } from '../utils/clientSessionMeta.js';
 import { findAuthUserByEmail } from '../utils/otpHelpers.js';
 import { loginOtpService } from './login-otp.service.js';
@@ -389,6 +390,8 @@ export const authService = {
   },
 
   async logout(auth: AuthenticatedUserContext) {
+    invalidateAuthCacheForToken(auth.accessToken);
+    invalidateAuthCacheForUser(auth.userId);
     if (auth.jwtSessionId) {
       try {
         const admin = createSupabaseAdminClient();

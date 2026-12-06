@@ -6,9 +6,10 @@ import { useAuth } from './AuthContext';
 interface AdminContextValue {
   adminSession: AdminSessionContextDto | null;
   checkingAdmin: boolean;
+  hasCheckedAdmin: boolean;
   adminDeniedMessage: string | null;
   hasPermission: (permission: AdminPermission) => boolean;
-  refreshAdminSession: () => Promise<void>;
+  refreshAdminSession: () => Promise<AdminSessionContextDto | null>;
   establishAdminSession: (session: AdminSessionContextDto) => void;
   clearAdminSession: () => void;
 }
@@ -19,23 +20,28 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const { isAuthenticated, user } = useAuth();
   const [adminSession, setAdminSession] = useState<AdminSessionContextDto | null>(null);
   const [checkingAdmin, setCheckingAdmin] = useState(false);
+  const [hasCheckedAdmin, setHasCheckedAdmin] = useState(false);
   const [adminDeniedMessage, setAdminDeniedMessage] = useState<string | null>(null);
 
   const refreshAdminSession = useCallback(async () => {
     if (!isAuthenticated) {
       setAdminSession(null);
       setAdminDeniedMessage(null);
-      return;
+      setHasCheckedAdmin(false);
+      return null;
     }
     setCheckingAdmin(true);
     const res = await webServices.admin.getSession();
     setCheckingAdmin(false);
+    setHasCheckedAdmin(true);
     if (res.ok) {
       setAdminSession(res.data);
       setAdminDeniedMessage(null);
+      return res.data;
     } else {
       setAdminSession(null);
       setAdminDeniedMessage(res.error.message || 'Administrative authorization denied.');
+      return null;
     }
   }, [isAuthenticated, user?.id]);
 
@@ -43,10 +49,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) {
       setAdminSession(null);
       setAdminDeniedMessage(null);
-      return;
+      setHasCheckedAdmin(false);
     }
-    void refreshAdminSession();
-  }, [isAuthenticated, refreshAdminSession]);
+  }, [isAuthenticated]);
 
   const hasPermission = useCallback(
     (permission: AdminPermission) => {
@@ -61,16 +66,19 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         adminSession,
         checkingAdmin,
+        hasCheckedAdmin,
         adminDeniedMessage,
         hasPermission,
         refreshAdminSession,
         establishAdminSession: (session) => {
           setAdminSession(session);
           setAdminDeniedMessage(null);
+          setHasCheckedAdmin(true);
         },
         clearAdminSession: () => {
           setAdminSession(null);
           setAdminDeniedMessage(null);
+          setHasCheckedAdmin(false);
         },
       }}
     >

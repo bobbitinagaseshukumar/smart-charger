@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, RefreshCw, ShieldCheck } from 'lucide-react';
 import type {
   AdminDashboardOverviewDto,
@@ -115,6 +115,12 @@ export const AdminLoginPage: React.FC = () => {
             Verify &amp; Enter Admin Portal
           </AppButton>
         </form>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+          <Link to="/forgot-password?portal=admin" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600 }}>
+            Forgot password?
+          </Link>
+        </div>
 
         <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 14, marginBottom: 0 }}>
           Public registration is disabled for administrative portals. Roles are verified strictly on the server via Supabase Auth &amp; RBAC.

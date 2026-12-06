@@ -27,7 +27,29 @@ import {
   InteractiveBarChart,
 } from '../../components/domain/AnalyticsCharts';
 import { useDashboard } from '../../context/DashboardContext';
-import { getWebAccessToken, webServices } from '../../services/webServices';
+import { getWebAccessToken, webApiBaseUrl, webServices } from '../../services/webServices';
+
+const isTestEnv = import.meta.env.MODE === 'test' || Boolean(import.meta.env.VITEST);
+
+interface CachedAnalyticsSnapshot {
+  overview: AnalyticsOverviewSummary | null;
+  trends: ChargingTrendsResponse | null;
+  automationStats: AutomationAnalyticsResponse | null;
+  deviceStats: DeviceAnalyticsResponse | null;
+  electricalStats: ElectricalTelemetryAnalyticsResponse | null;
+  cachedAt: number;
+}
+
+const analyticsSwrCache = new Map<string, CachedAnalyticsSnapshot>();
+let reportSettingsSwrCache: { data: ReportSettingsDto; cachedAt: number } | null = null;
+const DASHBOARD_CACHE_TTL_MS = 30_000;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('smartswitch:logout', () => {
+    analyticsSwrCache.clear();
+    reportSettingsSwrCache = null;
+  });
+}
 
 const PRESETS: { id: AnalyticsDateRangePreset; label: string }[] = [
   { id: 'TODAY', label: 'Today' },
@@ -74,14 +96,30 @@ export const AnalyticsDashboardPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (devices.length === 0) return;
     void webServices.device.listRooms?.().then((r) => r.ok && setRooms(r.data));
     void webServices.device.listGroups?.().then((r) => r.ok && setGroups(r.data));
-  }, []);
+  }, [devices.length]);
 
-  const loadAnalytics = async () => {
-    setLoading(true);
-    setError(null);
+  const loadAnalytics = async (forceFresh = false) => {
     const range = resolveAnalyticsDateRange(preset, userTz, customFrom, customTo);
+    const cacheKey = `${preset}|${granularity}|${deviceId}|${roomId}|${groupId}|${range.fromIso}|${range.toIso}`;
+    const cached = !isTestEnv && !forceFresh ? analyticsSwrCache.get(cacheKey) : undefined;
+    const isFresh = cached && Date.now() - cached.cachedAt < DASHBOARD_CACHE_TTL_MS;
+
+    if (cached) {
+      if (cached.overview) setOverview(cached.overview);
+      if (cached.trends) setTrends(cached.trends);
+      if (cached.automationStats) setAutomationStats(cached.automationStats);
+      if (cached.deviceStats) setDeviceStats(cached.deviceStats);
+      if (cached.electricalStats) setElectricalStats(cached.electricalStats);
+      setLoading(false);
+      if (isFresh) return;
+    } else {
+      setLoading(true);
+    }
+    setError(null);
+
     const common = {
       deviceId: deviceId || undefined,
       roomId: roomId || undefined,
@@ -91,31 +129,74 @@ export const AnalyticsDashboardPage: React.FC = () => {
       to: range.toIso,
     };
 
-    const [ovRes, trRes, autoRes, devRes, elecRes] = await Promise.all([
-      webServices.analytics.getOverview(common),
-      webServices.analytics.getChargingTrends({ ...common, granularity }),
-      webServices.analytics.getAutomation({ deviceId: common.deviceId, from: range.fromIso, to: range.toIso }),
-      webServices.analytics.getDevices(common),
-      webServices.analytics.getElectricalAnalytics
-        ? webServices.analytics.getElectricalAnalytics({
+    const nextSnapshot: CachedAnalyticsSnapshot = {
+      overview: cached?.overview ?? null,
+      trends: cached?.trends ?? null,
+      automationStats: cached?.automationStats ?? null,
+      deviceStats: cached?.deviceStats ?? null,
+      electricalStats: cached?.electricalStats ?? null,
+      cachedAt: Date.now(),
+    };
+
+    const ovPromise = webServices.analytics.getOverview(common).then((ovRes) => {
+      setLoading(false);
+      if (!ovRes.ok) {
+        if (!cached?.overview) setError(ovRes.error.message);
+        return ovRes;
+      }
+      setError(null);
+      setOverview(ovRes.data);
+      nextSnapshot.overview = ovRes.data;
+      return ovRes;
+    });
+
+    const trPromise = webServices.analytics.getChargingTrends({ ...common, granularity }).then((trRes) => {
+      if (trRes.ok) {
+        setTrends(trRes.data);
+        nextSnapshot.trends = trRes.data;
+      }
+      return trRes;
+    });
+
+    const autoPromise = webServices.analytics
+      .getAutomation({ deviceId: common.deviceId, from: range.fromIso, to: range.toIso })
+      .then((autoRes) => {
+        if (autoRes.ok) {
+          setAutomationStats(autoRes.data);
+          nextSnapshot.automationStats = autoRes.data;
+        }
+        return autoRes;
+      });
+
+    const devPromise = webServices.analytics.getDevices(common).then((devRes) => {
+      if (devRes.ok) {
+        setDeviceStats(devRes.data);
+        nextSnapshot.deviceStats = devRes.data;
+      }
+      return devRes;
+    });
+
+    const elecPromise = webServices.analytics.getElectricalAnalytics
+      ? webServices.analytics
+          .getElectricalAnalytics({
             deviceId: common.deviceId,
             from: range.fromIso,
             to: range.toIso,
             timezone: range.timezone,
           })
-        : Promise.resolve(null),
-    ]);
-    setLoading(false);
+          .then((elecRes) => {
+            if (elecRes.ok) {
+              setElectricalStats(elecRes.data);
+              nextSnapshot.electricalStats = elecRes.data;
+            }
+            return elecRes;
+          })
+      : Promise.resolve(null);
 
-    if (!ovRes.ok) {
-      setError(ovRes.error.message);
-      return;
+    await Promise.all([ovPromise, trPromise, autoPromise, devPromise, elecPromise]);
+    if (!isTestEnv && nextSnapshot.overview) {
+      analyticsSwrCache.set(cacheKey, { ...nextSnapshot, cachedAt: Date.now() });
     }
-    setOverview(ovRes.data);
-    if (trRes.ok) setTrends(trRes.data);
-    if (autoRes.ok) setAutomationStats(autoRes.data);
-    if (devRes.ok) setDeviceStats(devRes.data);
-    if (elecRes && elecRes.ok) setElectricalStats(elecRes.data);
   };
 
   useEffect(() => {
@@ -208,7 +289,7 @@ export const AnalyticsDashboardPage: React.FC = () => {
               <AppInput label="To" type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
             </>
           )}
-          <AppButton size="sm" variant="outline" icon={<RefreshCw size={14} />} onClick={() => void loadAnalytics()}>
+          <AppButton size="sm" variant="outline" icon={<RefreshCw size={14} />} onClick={() => void loadAnalytics(true)}>
             Apply
           </AppButton>
         </div>
@@ -793,20 +874,42 @@ export const ReportsAndSettingsPage: React.FC = () => {
   const [downloading, setDownloading] = useState(false);
 
   const [settings, setSettings] = useState<ReportSettingsDto | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
 
+  const loadSettings = async (forceFresh = false) => {
+    const cached = !isTestEnv && !forceFresh ? reportSettingsSwrCache : null;
+    if (cached) {
+      setSettings(cached.data);
+      setSettingsLoading(false);
+      if (Date.now() - cached.cachedAt < DASHBOARD_CACHE_TTL_MS) return;
+    } else {
+      setSettingsLoading(true);
+    }
+    setSettingsError(null);
+    const res = await webServices.analytics.getReportSettings();
+    setSettingsLoading(false);
+    if (res.ok) {
+      setSettings(res.data);
+      if (!isTestEnv) {
+        reportSettingsSwrCache = { data: res.data, cachedAt: Date.now() };
+      }
+    } else if (!cached) {
+      setSettingsError(res.error.message || 'Unable to load report settings.');
+    }
+  };
+
   useEffect(() => {
-    void webServices.analytics.getReportSettings().then((res) => {
-      if (res.ok) setSettings(res.data);
-    });
+    void loadSettings();
   }, []);
 
   const downloadExport = async (format: 'csv' | 'pdf') => {
     setDownloading(true);
     setFeedback(null);
-    const base = import.meta.env.VITE_API_BASE_URL ?? '';
+    const base = webApiBaseUrl || (import.meta.env.VITE_API_BASE_URL ?? '');
     const range = resolveAnalyticsDateRange(preset, settings?.reportTimezone || defaultTz, customFrom, customTo);
     const qs = new URLSearchParams({
       format,
@@ -910,8 +1013,20 @@ export const ReportsAndSettingsPage: React.FC = () => {
 
         <div className="card" style={{ display: 'grid', gap: 14 }}>
           <h2 className="card-title">Scheduled Reports &amp; Cost Estimation</h2>
-          {!settings ? (
+          {settingsLoading && !settings ? (
             <AppLoader label="Loading report settings..." />
+          ) : settingsError && !settings ? (
+            <ErrorState
+              title="Unable to load report settings"
+              message={settingsError}
+              onRetry={() => void loadSettings(true)}
+            />
+          ) : !settings ? (
+            <ErrorState
+              title="Report settings unavailable"
+              message="Could not retrieve your scheduled report settings right now."
+              onRetry={() => void loadSettings(true)}
+            />
           ) : (
             <>
               <div className="field">

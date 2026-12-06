@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -27,6 +27,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useDashboard } from '../../context/DashboardContext';
 import { webServices } from '../../services/webServices';
+import { resolveActiveNavTarget } from '../../utils/navigation';
 import { ConnectionIndicator } from '../domain/ConnectionIndicator';
 import { ConfirmationDialog } from '../ui/ConfirmationDialog';
 
@@ -43,13 +44,14 @@ export const DashboardLayout: React.FC = () => {
     refreshNotifications,
     retryRealtimeConnection,
   } = useDashboard();
+  const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
 
   const links = [
-    { to: '/app', label: 'Overview', icon: LayoutDashboard, end: true },
+    { to: '/app', label: 'Overview', icon: LayoutDashboard },
     { to: '/app/devices', label: 'My Devices', icon: Cpu },
     { to: '/app/devices/add', label: 'Add Device', icon: PlusCircle },
     { to: '/app/control', label: 'Charging Control', icon: Power },
@@ -75,6 +77,12 @@ export const DashboardLayout: React.FC = () => {
     { to: '/app/preferences', label: 'Preferences', icon: Settings },
     { to: '/app/support', label: 'Help & Support', icon: HelpCircle },
   ];
+
+  const activeNavTarget = resolveActiveNavTarget(
+    links.map((item) => item.to),
+    location.pathname,
+    '/app'
+  );
 
   const handleConfirmLogout = async () => {
     setLogoutDialogOpen(false);
@@ -112,12 +120,13 @@ export const DashboardLayout: React.FC = () => {
         <nav className="dash-nav-group">
           {links.map((item) => {
             const Icon = item.icon;
+            const isActive = activeNavTarget === item.to;
             return (
-              <NavLink
+              <Link
                 key={item.to}
                 to={item.to}
-                end={item.end}
-                className={({ isActive }) => `dash-nav-item ${isActive ? 'active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                className={`dash-nav-item ${isActive ? 'active' : ''}`}
                 onClick={() => setSidebarOpen(false)}
               >
                 <Icon size={17} />
@@ -127,12 +136,12 @@ export const DashboardLayout: React.FC = () => {
                     {item.badge}
                   </span>
                 )}
-              </NavLink>
+              </Link>
             );
           })}
         </nav>
 
-        <div style={{ marginTop: 'auto', paddingTop: 20, borderTop: '1px solid var(--border)' }}>
+        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid var(--border)' }}>
           <button
             type="button"
             className="dash-nav-item"

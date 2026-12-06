@@ -14,7 +14,7 @@ import {
   ErrorState,
 } from '../../components';
 import { useDashboard } from '../../context/DashboardContext';
-import { getWebAccessToken, webServices } from '../../services/webServices';
+import { getWebAccessToken, webApiBaseUrl, webServices } from '../../services/webServices';
 
 function formatSessionDuration(seconds: number | null): string {
   if (seconds === null || seconds === undefined) return 'In progress';
@@ -102,7 +102,7 @@ export const HistoryPage: React.FC = () => {
   }, [preset, deviceId, categoryFilter, searchTerm, statusFilter, modeFilter, sortBy, page]);
 
   const downloadReport = async (format: 'csv' | 'pdf') => {
-    const base = import.meta.env.VITE_API_BASE_URL ?? '';
+    const base = webApiBaseUrl || (import.meta.env.VITE_API_BASE_URL ?? '');
     const qs = new URLSearchParams({ format, timezone });
     if (deviceId) qs.set('deviceId', deviceId);
     if (resolvedRange.fromIso) qs.set('from', resolvedRange.fromIso);

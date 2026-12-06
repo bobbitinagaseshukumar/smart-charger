@@ -16,6 +16,8 @@ import {
 } from '../utils/otpHelpers.js';
 import { brevoEmailService } from '../modules/notifications/services/brevo-email.service.js';
 import { emailChannel } from '../modules/notifications/channels/email.channel.js';
+import { recordUserAuthSession } from '../utils/clientSessionMeta.js';
+import { invalidateAuthCacheForUser } from '../middleware/authenticate.js';
 import type { AuthenticatedUserContext } from '../types/express.js';
 
 export const passwordResetService = {
@@ -383,6 +385,8 @@ export const passwordResetService = {
     resetToken: string;
     newPassword: string;
     confirmPassword: string;
+    userAgent?: string | null;
+    approximateLocation?: string | null;
   }) {
     if (input.newPassword !== input.confirmPassword) {
       throw new ApiError(400, 'PASSWORD_MISMATCH', 'New password and confirmation password do not match.');
@@ -465,6 +469,7 @@ export const passwordResetService = {
     }
 
     // Revoke all existing sessions globally after reset
+    invalidateAuthCacheForUser(String(challenge.user_id));
     let sessionsRevoked = false;
     try {
       const postClient = createUserScopedSupabaseClient('');
@@ -504,11 +509,78 @@ export const passwordResetService = {
 
     const { data: profile } = await admin
       .from('profiles')
-      .select('email, full_name, timezone')
+      .select('email, full_name, timezone, account_status, created_at')
       .eq('id', challenge.user_id)
       .maybeSingle();
 
     const recipientEmail = (profile?.email as string | null) ?? (challenge.email as string);
+
+    // Issue a fresh OTP-verified session automatically after global revocation so
+    // the user/admin is signed directly into their account without re-entering login credentials.
+    let issuedSession:
+      | {
+          accessToken: string;
+          refreshToken: string;
+          expiresAt: number;
+          user: {
+            id: string;
+            email: string;
+            fullName: string;
+            timezone: string;
+            emailVerified: boolean;
+            createdAt: string;
+            lastLoginAt?: string | null;
+          };
+          otpVerified: true;
+        }
+      | undefined;
+
+    const status = (profile?.account_status as string | undefined) ?? 'active';
+    if (status === 'active') {
+      try {
+        const directClient = createUserScopedSupabaseClient('');
+        const { data: signedIn, error: signInErr } = await directClient.auth.signInWithPassword({
+          email: recipientEmail,
+          password: input.newPassword,
+        });
+        if (!signInErr && signedIn?.session?.access_token && signedIn.user) {
+          await recordUserAuthSession({
+            userId: String(challenge.user_id),
+            accessToken: signedIn.session.access_token,
+            loginMethod: 'password',
+            userAgent: input.userAgent,
+            approximateLocation: input.approximateLocation,
+            otpVerified: true,
+          }).catch(() => undefined);
+
+          issuedSession = {
+            accessToken: signedIn.session.access_token,
+            refreshToken: signedIn.session.refresh_token,
+            expiresAt: signedIn.session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+            user: {
+              id: signedIn.user.id,
+              email: signedIn.user.email ?? recipientEmail,
+              fullName:
+                (profile?.full_name as string | null) ||
+                String(signedIn.user.user_metadata?.full_name ?? recipientEmail),
+              timezone:
+                (profile?.timezone as string | null) ||
+                String(signedIn.user.user_metadata?.timezone ?? 'UTC'),
+              emailVerified: true,
+              createdAt:
+                signedIn.user.created_at ??
+                (profile?.created_at as string | null) ??
+                nowIso,
+              lastLoginAt: nowIso,
+            },
+            otpVerified: true as const,
+          };
+        }
+      } catch {
+        issuedSession = undefined;
+      }
+    }
+
     await emailChannel
       .sendDirectTransactional({
         userId: challenge.user_id as string,
@@ -526,7 +598,10 @@ export const passwordResetService = {
     return {
       passwordUpdated: true,
       sessionsRevoked,
-      message: 'Your password has been updated. Please sign in with your new password.',
+      message: issuedSession
+        ? 'Your password has been updated and you are now signed in.'
+        : 'Your password has been updated. Please sign in with your new password.',
+      ...(issuedSession ? { session: issuedSession } : {}),
     };
   },
 
@@ -591,6 +666,7 @@ export const passwordResetService = {
     }
 
     // Revoke other active sessions cleanly while keeping or refreshing current session token
+    invalidateAuthCacheForUser(auth.userId);
     await admin.auth.admin
       .signOut(verifiedLogin.session.access_token, 'others')
       .catch(() => undefined);

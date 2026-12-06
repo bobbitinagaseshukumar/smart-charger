@@ -177,6 +177,7 @@ export interface CompletePasswordResetResponse {
   passwordUpdated: boolean;
   sessionsRevoked: boolean;
   message: string;
+  session?: AuthSession;
 }
 
 export interface ResetPasswordRequest {

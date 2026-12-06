@@ -111,7 +111,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!isAuthenticated) return;
     const res = await webServices.notification.listCriticalAlerts({ status: 'ACTIVE' });
     if (res.ok) {
-      setCriticalAlerts(res.data);
+      setCriticalAlerts(Array.isArray(res.data) ? res.data : []);
     }
   }, [isAuthenticated]);
 

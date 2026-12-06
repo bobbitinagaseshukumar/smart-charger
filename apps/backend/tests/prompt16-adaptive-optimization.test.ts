@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -517,7 +517,13 @@ function resetState() {
 
 describe('Prompt 16 — Intelligent Charging Optimization & Adaptive Longevity Engine', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(FIXED_NOW_MS);
     resetState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   // 1. Standard mode

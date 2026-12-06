@@ -26,6 +26,7 @@ import { AdminSimulatorPage } from '../pages/admin/AdminSimulatorPage';
 import { AdminLoginPage } from '../pages/admin/AdminAuthAndOverviewPages';
 import { AdminChargingPage, AdminUsersPage } from '../pages/admin/AdminUsersAndDevicesPages';
 import { AdminSettingsPage } from '../pages/admin/AdminCommsSupportAuditPages';
+import { resolveActiveNavTarget } from '../utils/navigation';
 import { webEnvConfig } from '../services/webServices';
 import {
   BatteryPercentageCard,
@@ -884,6 +885,9 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
         if (url.includes('/api/admin/session')) {
           return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
         }
+        if (url.includes('/api/notifications/critical-alerts')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
         if (url.includes('/api/notifications')) {
           return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }) };
         }
@@ -1103,6 +1107,9 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
         if (url.includes('/api/admin/session')) {
           return { ok: false, status: 403, json: async () => ({ code: 'FORBIDDEN', message: 'Not an admin' }) };
         }
+        if (url.includes('/api/notifications/critical-alerts')) {
+          return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) };
+        }
         if (url.includes('/api/notifications')) {
           return { ok: true, status: 200, json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }) };
         }
@@ -1173,5 +1180,154 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(await screen.findByRole('heading', { name: /Delete Selected Personal Data/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Delete Account/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Delete Selected Data/i })).toBeInTheDocument();
+  });
+
+  it('reveals password requirements progressively one step at a time as previous requirements complete', () => {
+    renderAt('/register');
+    const pwField = screen.getByLabelText('Password');
+
+    // Step 1 active before minimum length is met: future recommendations hidden
+    fireEvent.change(pwField, { target: { value: 'abc12' } });
+    expect(screen.getByText(/Minimum 6 characters/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Uppercase letter A–Z/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Special character/i)).not.toBeInTheDocument();
+
+    // Completing step 1 reveals step 2 (Uppercase), still hiding later unmet steps
+    fireEvent.change(pwField, { target: { value: 'abcdef' } });
+    expect(screen.getByText(/Minimum 6 characters/i)).toBeInTheDocument();
+    expect(screen.getByText(/Uppercase letter A–Z/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Special character/i)).not.toBeInTheDocument();
+
+    // Completing all steps reveals the full completed set
+    fireEvent.change(pwField, { target: { value: 'Abc123!' } });
+    expect(screen.getByText(/Special character/i)).toBeInTheDocument();
+    cleanup();
+  });
+
+  it('highlights only a single active sidebar button across nested routes', () => {
+    const targets = ['/app', '/app/devices', '/app/devices/add', '/app/notifications'];
+    expect(resolveActiveNavTarget(targets, '/app', '/app')).toBe('/app');
+    expect(resolveActiveNavTarget(targets, '/app/devices', '/app')).toBe('/app/devices');
+    expect(resolveActiveNavTarget(targets, '/app/devices/add', '/app')).toBe('/app/devices/add');
+    expect(resolveActiveNavTarget(targets, '/app/devices/dev-123', '/app')).toBe('/app/devices');
+    expect(resolveActiveNavTarget(targets, '/app/notifications/settings', '/app')).toBe('/app/notifications');
+  });
+
+  it('signs user/admin directly into dashboard after completing forgot-password OTP reset', async () => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/password-reset/request-otp')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                accepted: true,
+                challengeToken: 'reset-ch-1',
+                maskedEmail: 'ad***@example.com',
+                expiresInSeconds: 300,
+                resendCooldownSeconds: 30,
+                message: 'Code dispatched',
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/auth/password-reset/verify-otp')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                verified: true,
+                resetToken: 'reset-tok-1',
+                expiresAt: '2099-01-01T00:00:00Z',
+                message: 'Verified',
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/auth/password-reset/complete')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                passwordUpdated: true,
+                sessionsRevoked: true,
+                message: 'Your password has been updated and you are now signed in.',
+                session: {
+                  accessToken: 'direct-reset-jwt',
+                  refreshToken: 'direct-reset-ref',
+                  expiresAt: 2000000000,
+                  otpVerified: true,
+                  user: {
+                    id: 'u-reset-1',
+                    email: 'admin@example.com',
+                    fullName: 'Admin User',
+                    timezone: 'UTC',
+                    emailVerified: true,
+                    createdAt: '2026-12-01T00:00:00Z',
+                  },
+                },
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/dashboard/overview')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                totalDevices: 0,
+                connectedDevices: 0,
+                disconnectedDevices: 0,
+                activeChargingDevices: 0,
+                unreadNotifications: 0,
+                recentActivity: [],
+                devices: [],
+              },
+            }),
+          };
+        }
+        if (url.includes('/api/notifications')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true, data: { items: [], unreadCount: 0 } }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      })
+    );
+
+    renderAt('/forgot-password');
+    fireEvent.change(screen.getByLabelText(/Registered Email Address/i), {
+      target: { value: 'admin@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Send OTP/i }));
+
+    expect(await screen.findByRole('heading', { name: /Verify Your Email/i })).toBeInTheDocument();
+    const digit0 = screen.getByLabelText('Verification digit 1 of 6');
+    fireEvent.paste(digit0, { clipboardData: { getData: () => '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: /Verify OTP/i }));
+
+    expect(await screen.findByRole('heading', { name: /Create New Password/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'NewAdmin#2026' } });
+    fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'NewAdmin#2026' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save New Password/i }));
+
+    expect(await screen.findByRole('heading', { name: /Connect Your SMART SWITCH Device/i })).toBeInTheDocument();
+    expect(window.localStorage.getItem('smart_switch_refresh_token')).toBe('direct-reset-ref');
+    cleanup();
+    window.localStorage.clear();
   });
 });

@@ -107,6 +107,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setOtpVerified(false);
     setPendingLoginChallenge(null);
     webServices.websocket.disconnect();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('smartswitch:logout'));
+    }
   }, []);
 
   const applyVerifiedSession = useCallback((session: AuthSession, rememberMe: boolean) => {

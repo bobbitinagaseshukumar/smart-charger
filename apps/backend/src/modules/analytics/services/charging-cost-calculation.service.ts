@@ -9,6 +9,7 @@ import type {
 } from '@smart-switch/shared-types';
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import { ApiError } from '../../../utils/ApiError.js';
+import { isSchemaMismatchError } from '../../../utils/supabaseFallback.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { validateIanaTimezone } from '../../automation/domain/automation.validation.js';
 import { getZonedWallClock } from '../../automation/engine/schedule.evaluator.js';
@@ -484,6 +485,10 @@ export const chargingCostCalculationService = {
     ]);
 
     if (error) {
+      if (isSchemaMismatchError(error)) {
+        console.warn('[chargingCostCalculationService.listTariffs] Returning empty tariffs on unmigrated schema:', error.code, error.message);
+        return [];
+      }
       throw new ApiError(500, 'DATABASE_ERROR', 'Unable to list electricity tariffs.');
     }
 

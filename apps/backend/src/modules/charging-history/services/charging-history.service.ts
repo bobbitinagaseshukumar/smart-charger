@@ -1,5 +1,9 @@
 import { ApiError } from '../../../utils/ApiError.js';
 import { parsePagination } from '../../../utils/pagination.js';
+import {
+  BASE_CHARGING_SESSION_COLUMNS,
+  isSchemaMismatchError,
+} from '../../../utils/supabaseFallback.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { estimateEnergyFromTelemetry } from '../../analytics/services/energy-estimation.service.js';
 
@@ -113,27 +117,36 @@ export const chargingHistoryService = {
         ? 'peak_power_w'
         : 'started_at';
 
-    let q = auth.supabase
-      .from('charging_sessions')
-      .select('*', { count: 'exact' })
-      .eq('owner_id', auth.userId);
+    const buildHistoryQ = (columns: string, safeMinimal: boolean) => {
+      let q = auth.supabase
+        .from('charging_sessions')
+        .select(columns, { count: 'exact' })
+        .eq('owner_id', auth.userId);
 
-    if (deviceId) q = q.eq('device_id', deviceId);
-    if (typeof query.targetProfileId === 'string' && query.targetProfileId) {
-      q = q.eq('target_profile_id', query.targetProfileId);
+      if (deviceId) q = q.eq('device_id', deviceId);
+      if (!safeMinimal && typeof query.targetProfileId === 'string' && query.targetProfileId) {
+        q = q.eq('target_profile_id', query.targetProfileId);
+      }
+      if (!safeMinimal && typeof query.category === 'string' && query.category) {
+        q = q.eq('target_category_snapshot', query.category.toLowerCase());
+      }
+      if (typeof query.from === 'string' && query.from) q = q.gte('started_at', query.from);
+      if (typeof query.to === 'string' && query.to) q = q.lte('started_at', query.to);
+      if (typeof query.mode === 'string' && query.mode) q = q.eq('trigger_mode', query.mode);
+      if (typeof query.status === 'string' && query.status) q = q.eq('session_status', query.status);
+      if (typeof query.stopReason === 'string' && query.stopReason) q = q.eq('stop_reason', query.stopReason);
+
+      return q.order(safeMinimal ? 'started_at' : sortColumn, { ascending: sortAsc }).range(from, to);
+    };
+
+    let { data, count, error } = await buildHistoryQ('*', false);
+    if (error && isSchemaMismatchError(error)) {
+      console.warn('[chargingHistoryService.listDeviceSessions] Falling back to base columns:', error.code, error.message);
+      const fallback = await buildHistoryQ(BASE_CHARGING_SESSION_COLUMNS, true);
+      data = fallback.data;
+      count = fallback.count;
+      error = fallback.error;
     }
-    if (typeof query.category === 'string' && query.category) {
-      q = q.eq('target_category_snapshot', query.category.toLowerCase());
-    }
-    if (typeof query.from === 'string' && query.from) q = q.gte('started_at', query.from);
-    if (typeof query.to === 'string' && query.to) q = q.lte('started_at', query.to);
-    if (typeof query.mode === 'string' && query.mode) q = q.eq('trigger_mode', query.mode);
-    if (typeof query.status === 'string' && query.status) q = q.eq('session_status', query.status);
-    if (typeof query.stopReason === 'string' && query.stopReason) q = q.eq('stop_reason', query.stopReason);
-
-    q = q.order(sortColumn, { ascending: sortAsc }).range(from, to);
-
-    const { data, count, error } = await q;
 
     if (error) {
       throw new ApiError(500, 'DATABASE_ERROR', 'Unable to retrieve charging sessions.');
@@ -156,7 +169,8 @@ export const chargingHistoryService = {
       // Minimal unit test mocks without devices lookup degrade cleanly
     }
 
-    let mapped = (data ?? []).map((row) => mapSessionRow(row as Record<string, unknown>, devMap));
+    const rows = (data ?? []) as unknown as Array<Record<string, unknown>>;
+    let mapped = rows.map((row) => mapSessionRow(row, devMap));
     if (typeof query.search === 'string' && query.search.trim()) {
       const term = query.search.trim().toLowerCase();
       mapped = mapped.filter(

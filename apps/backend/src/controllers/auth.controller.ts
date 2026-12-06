@@ -140,10 +140,13 @@ export const authController = {
   }),
 
   completePasswordReset: asyncHandler(async (req: Request, res: Response) => {
+    const meta = readClientMeta(req);
     const data = await passwordResetService.completeReset({
       resetToken: req.body.resetToken,
       newPassword: req.body.newPassword,
       confirmPassword: req.body.confirmPassword,
+      userAgent: meta.userAgent,
+      approximateLocation: meta.approximateLocation,
     });
     sendSuccess(res, data, 'Password reset completed.');
   }),

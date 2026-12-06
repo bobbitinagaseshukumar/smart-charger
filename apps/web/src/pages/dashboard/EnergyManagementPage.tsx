@@ -17,6 +17,19 @@ import { InteractiveBarChart } from '../../components/domain/AnalyticsCharts';
 import { useDashboard } from '../../context/DashboardContext';
 import { getWebAccessToken, webApiBaseUrl, webServices } from '../../services/webServices';
 
+const isTestEnv = import.meta.env.MODE === 'test' || Boolean(import.meta.env.VITEST);
+const energySwrCache = new Map<
+  string,
+  { dashboard: EnergyDashboardOverviewDto; tariffs: EnergyTariffProfileDto[]; cachedAt: number }
+>();
+const ENERGY_CACHE_TTL_MS = 30_000;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('smartswitch:logout', () => {
+    energySwrCache.clear();
+  });
+}
+
 const CURRENCIES: SupportedTariffCurrency[] = [
   'USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'JPY', 'SGD', 'CHF', 'CNY', 'AED', 'NZD', 'SEK', 'NOK', 'DKK',
 ];
@@ -48,8 +61,17 @@ export const EnergyManagementPage: React.FC = () => {
   const [effectiveEndDate, setEffectiveEndDate] = useState('');
   const [tariffTimezone, setTariffTimezone] = useState(timezone);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (forceFresh = false) => {
+    const cacheKey = `${selectedDeviceId}|${timezone}`;
+    const cached = !isTestEnv && !forceFresh ? energySwrCache.get(cacheKey) : undefined;
+    if (cached) {
+      setDashboard(cached.dashboard);
+      setTariffs(cached.tariffs);
+      setLoading(false);
+      if (Date.now() - cached.cachedAt < ENERGY_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
     setError(null);
     const [ovRes, tarRes] = await Promise.all([
       webServices.analytics.getEnergyDashboard({
@@ -60,11 +82,19 @@ export const EnergyManagementPage: React.FC = () => {
     ]);
     setLoading(false);
     if (!ovRes.ok) {
-      setError(ovRes.error.message);
+      if (!cached) setError(ovRes.error.message);
       return;
     }
     setDashboard(ovRes.data);
+    const nextTariffs = tarRes.ok ? tarRes.data : cached?.tariffs ?? [];
     if (tarRes.ok) setTariffs(tarRes.data);
+    if (!isTestEnv) {
+      energySwrCache.set(cacheKey, {
+        dashboard: ovRes.data,
+        tariffs: nextTariffs,
+        cachedAt: Date.now(),
+      });
+    }
   };
 
   useEffect(() => {

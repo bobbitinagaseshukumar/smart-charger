@@ -10,6 +10,10 @@ import type {
 } from '@smart-switch/shared-types';
 import { createSupabaseAdminClient } from '../../../config/supabase.js';
 import { ApiError } from '../../../utils/ApiError.js';
+import {
+  BASE_CHARGING_SESSION_COLUMNS,
+  isSchemaMismatchError,
+} from '../../../utils/supabaseFallback.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import { getZonedWallClock } from '../../automation/engine/schedule.evaluator.js';
 import { notificationDispatcherService } from '../../notifications/services/notification-dispatcher.service.js';
@@ -406,23 +410,36 @@ export const energyConsumptionAnalyticsService = {
       (devices ?? []).map((d) => [String(d.id), String(d.device_name)])
     );
 
-    let sessQ = auth.supabase
-      .from('charging_sessions')
-      .select('*')
-      .eq('owner_id', auth.userId)
-      .order('started_at', { ascending: false })
-      .limit(500);
+    const buildSessQ = (cols: string) => {
+      let sessQ = auth.supabase
+        .from('charging_sessions')
+        .select(cols)
+        .eq('owner_id', auth.userId)
+        .order('started_at', { ascending: false })
+        .limit(500);
 
-    if (query.deviceId) sessQ = sessQ.eq('device_id', query.deviceId);
-    if (query.from) sessQ = sessQ.gte('started_at', query.from);
-    if (query.to) sessQ = sessQ.lte('started_at', query.to);
+      if (query.deviceId) sessQ = sessQ.eq('device_id', query.deviceId);
+      if (query.from) sessQ = sessQ.gte('started_at', query.from);
+      if (query.to) sessQ = sessQ.lte('started_at', query.to);
+      return sessQ;
+    };
 
-    const { data: sessRows, error: sessErr } = await sessQ;
+    let { data: sessRows, error: sessErr } = await buildSessQ('*');
+    if (sessErr && isSchemaMismatchError(sessErr)) {
+      const fallback = await buildSessQ(BASE_CHARGING_SESSION_COLUMNS);
+      sessRows = fallback.data;
+      sessErr = fallback.error;
+    }
     if (sessErr) {
-      throw new ApiError(500, 'DATABASE_ERROR', 'Unable to load charging sessions.');
+      if (isSchemaMismatchError(sessErr)) {
+        console.warn('[energyConsumptionAnalyticsService.getDashboardOverview] Schema mismatch on charging_sessions:', sessErr.code, sessErr.message);
+        sessRows = [];
+      } else {
+        throw new ApiError(500, 'DATABASE_ERROR', 'Unable to load charging sessions.');
+      }
     }
 
-    const sessions = (sessRows ?? []) as Array<Record<string, unknown>>;
+    const sessions = (sessRows ?? []) as unknown as Array<Record<string, unknown>>;
     const sessionCosts: SessionEnergyCostBreakdownDto[] = [];
 
     for (const row of sessions) {

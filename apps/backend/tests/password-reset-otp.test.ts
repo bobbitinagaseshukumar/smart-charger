@@ -342,6 +342,8 @@ describe('OTP-Based Password Reset & Authenticated Password Change (Prompt 13)',
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.data.passwordUpdated).toBe(true);
     expect(completeRes.body.data.sessionsRevoked).toBe(true);
+    expect(completeRes.body.data.session?.accessToken).toBe('supabase-session-jwt');
+    expect(completeRes.body.data.session?.otpVerified).toBe(true);
     expect(state.supabasePassword).toBe(newStrong);
     expect(state.signOutCalls.some((s) => s.scope === 'global')).toBe(true);
 

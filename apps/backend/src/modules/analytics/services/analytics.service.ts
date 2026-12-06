@@ -1,4 +1,8 @@
 import { ApiError } from '../../../utils/ApiError.js';
+import {
+  BASE_CHARGING_SESSION_COLUMNS,
+  isSchemaMismatchError,
+} from '../../../utils/supabaseFallback.js';
 import type { AuthenticatedUserContext } from '../../../types/express.js';
 import {
   aggregateSessionsByGranularity,
@@ -10,6 +14,56 @@ import {
 import { estimateEnergyFromTelemetry } from './energy-estimation.service.js';
 import { computeMeasuredOutputPowerW } from '../../monitoring/services/electrical-telemetry.service.js';
 
+const EXTENDED_SESSION_STATS_COLUMNS =
+  'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh, target_profile_id, target_category_snapshot, target_display_name_snapshot, peak_power_w, average_power_w, incomplete_telemetry';
+
+async function queryChargingSessionsSafe(
+  auth: AuthenticatedUserContext,
+  opts: {
+    columns: string;
+    ascending: boolean;
+    limit: number;
+    deviceId?: string;
+    scopedIds?: string[];
+    useScopedIds?: boolean;
+    from?: string;
+    to?: string;
+    errorMessage: string;
+  }
+): Promise<SessionRecordForStats[]> {
+  const build = (cols: string) => {
+    let q = auth.supabase
+      .from('charging_sessions')
+      .select(cols)
+      .eq('owner_id', auth.userId)
+      .order('started_at', { ascending: opts.ascending })
+      .limit(opts.limit);
+
+    if (opts.deviceId) q = q.eq('device_id', opts.deviceId);
+    else if (opts.useScopedIds && opts.scopedIds && opts.scopedIds.length > 0) {
+      q = q.in('device_id', opts.scopedIds);
+    }
+    if (opts.from) q = q.gte('started_at', opts.from);
+    if (opts.to) q = q.lte('started_at', opts.to);
+    return q;
+  };
+
+  let { data, error } = await build(opts.columns);
+  if (error && isSchemaMismatchError(error)) {
+    console.warn('[analyticsService] Falling back to base charging_sessions columns:', error.code, error.message);
+    const fallback = await build(BASE_CHARGING_SESSION_COLUMNS);
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error) {
+    console.error('[analyticsService] charging_sessions query failed:', error.code, error.message);
+    throw new ApiError(500, 'ANALYTICS_QUERY_FAILED', opts.errorMessage);
+  }
+
+  return (data ?? []) as unknown as SessionRecordForStats[];
+}
+
 async function resolveScopedDeviceIds(
   auth: AuthenticatedUserContext,
   filters: { deviceId?: string; roomId?: string; groupId?: string }
@@ -17,47 +71,65 @@ async function resolveScopedDeviceIds(
   devices: Array<DeviceRecordForStats & { room_id?: string | null; room_name?: string | null }>;
   scopedIds: string[];
 }> {
-  let devQ = auth.supabase
-    .from('devices')
-    .select('id, device_name, connection_status, last_seen_at, room_id')
-    .eq('owner_id', auth.userId)
-    .is('deleted_at', null);
+  const buildDevQ = (cols: string, includeRoomFilter: boolean) => {
+    let devQ = auth.supabase
+      .from('devices')
+      .select(cols)
+      .eq('owner_id', auth.userId)
+      .is('deleted_at', null);
 
-  if (filters.deviceId) devQ = devQ.eq('id', filters.deviceId);
-  if (filters.roomId) devQ = devQ.eq('room_id', filters.roomId);
+    if (filters.deviceId) devQ = devQ.eq('id', filters.deviceId);
+    if (includeRoomFilter && filters.roomId) devQ = devQ.eq('room_id', filters.roomId);
+    return devQ;
+  };
 
-  const { data: devices, error } = await devQ;
+  const [devRes, membersRes, roomsRes] = await Promise.all([
+    buildDevQ('id, device_name, connection_status, last_seen_at, room_id', true),
+    filters.groupId
+      ? Promise.resolve(
+          auth.supabase
+            .from('device_group_memberships')
+            .select('device_id')
+            .eq('group_id', filters.groupId)
+        ).catch(() => ({ data: null }))
+      : Promise.resolve({ data: null }),
+    Promise.resolve(
+      auth.supabase.from('device_rooms').select('id, name').eq('owner_id', auth.userId)
+    ).catch(() => ({ data: null })),
+  ]);
+
+  let devices = devRes.data as Array<DeviceRecordForStats & { room_id?: string | null; room_name?: string | null }> | null;
+  let error = devRes.error;
+
+  if (error && isSchemaMismatchError(error)) {
+    console.warn('[analyticsService.resolveScopedDeviceIds] Falling back to core device columns:', error.code, error.message);
+    const fallbackDev = await buildDevQ('id, device_name, connection_status, last_seen_at', false);
+    devices = fallbackDev.data as typeof devices;
+    error = fallbackDev.error;
+  }
+
   if (error) {
     throw new ApiError(500, 'ANALYTICS_QUERY_FAILED', 'Unable to query user devices.');
   }
 
-  let deviceList = (devices ?? []) as Array<DeviceRecordForStats & { room_id?: string | null; room_name?: string | null }>;
+  let deviceList = devices ?? [];
 
-  if (filters.groupId) {
-    try {
-      const { data: members } = await auth.supabase
-        .from('device_group_members')
-        .select('device_id')
-        .eq('group_id', filters.groupId);
-      const memberIds = new Set((members ?? []).map((m) => String(m.device_id)));
-      deviceList = deviceList.filter((d) => memberIds.has(d.id));
-    } catch {
-      // Optional group filter
-    }
+  if (filters.groupId && membersRes?.data) {
+    const memberIds = new Set((membersRes.data as Array<Record<string, unknown>>).map((m) => String(m.device_id)));
+    deviceList = deviceList.filter((d) => memberIds.has(d.id));
   }
 
-  try {
-    const { data: rooms } = await auth.supabase
-      .from('device_rooms')
-      .select('id, room_name')
-      .eq('owner_id', auth.userId);
-    const roomMap = new Map((rooms ?? []).map((r) => [String(r.id), String(r.room_name)]));
+  if (roomsRes?.data) {
+    const roomMap = new Map(
+      (roomsRes.data as Array<Record<string, unknown>>).map((r) => [
+        String(r.id),
+        String(r.name ?? r.room_name ?? ''),
+      ])
+    );
     deviceList = deviceList.map((d) => ({
       ...d,
       room_name: d.room_id ? roomMap.get(d.room_id) ?? null : null,
     }));
-  } catch {
-    // Optional room enrichment
   }
 
   return { devices: deviceList, scopedIds: deviceList.map((d) => d.id) };
@@ -95,34 +167,36 @@ export const analyticsService = {
     auth: AuthenticatedUserContext,
     query: { from?: string; to?: string; deviceId?: string; roomId?: string; groupId?: string; timezone?: string }
   ) {
-    const [{ devices, scopedIds }, rateConfig] = await Promise.all([
+    const needsRoomOrGroupScope = Boolean(query.roomId || query.groupId);
+    const [{ devices, scopedIds }, rateConfig, directSessions] = await Promise.all([
       resolveScopedDeviceIds(auth, query),
       getRateConfig(auth),
+      needsRoomOrGroupScope
+        ? Promise.resolve<SessionRecordForStats[] | null>(null)
+        : queryChargingSessionsSafe(auth, {
+            columns: EXTENDED_SESSION_STATS_COLUMNS,
+            ascending: false,
+            limit: 1000,
+            deviceId: query.deviceId,
+            from: query.from,
+            to: query.to,
+            errorMessage: 'Unable to query charging sessions.',
+          }),
     ]);
 
-    let sessions: SessionRecordForStats[] = [];
-    if (scopedIds.length > 0 || (!query.deviceId && !query.roomId && !query.groupId)) {
-      let sessQuery = auth.supabase
-        .from('charging_sessions')
-        .select(
-          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh, target_profile_id, target_category_snapshot, target_display_name_snapshot, peak_power_w, average_power_w, incomplete_telemetry'
-        )
-        .eq('owner_id', auth.userId)
-        .order('started_at', { ascending: false })
-        .limit(1000);
-
-      if (query.deviceId) sessQuery = sessQuery.eq('device_id', query.deviceId);
-      else if (scopedIds.length > 0 && (query.roomId || query.groupId)) {
-        sessQuery = sessQuery.in('device_id', scopedIds);
-      }
-      if (query.from) sessQuery = sessQuery.gte('started_at', query.from);
-      if (query.to) sessQuery = sessQuery.lte('started_at', query.to);
-
-      const { data, error: sessErr } = await sessQuery;
-      if (sessErr) {
-        throw new ApiError(500, 'ANALYTICS_QUERY_FAILED', 'Unable to query charging sessions.');
-      }
-      sessions = (data ?? []) as SessionRecordForStats[];
+    let sessions: SessionRecordForStats[] = directSessions ?? [];
+    if (needsRoomOrGroupScope && scopedIds.length > 0) {
+      sessions = await queryChargingSessionsSafe(auth, {
+        columns: EXTENDED_SESSION_STATS_COLUMNS,
+        ascending: false,
+        limit: 1000,
+        deviceId: query.deviceId,
+        scopedIds,
+        useScopedIds: true,
+        from: query.from,
+        to: query.to,
+        errorMessage: 'Unable to query charging sessions.',
+      });
     }
 
     return {
@@ -149,32 +223,37 @@ export const analyticsService = {
   ) {
     const granularity = query.granularity ?? 'daily';
     const timezone = query.timezone ?? 'UTC';
-    const { devices, scopedIds } = await resolveScopedDeviceIds(auth, query);
+    const needsRoomOrGroupScope = Boolean(query.roomId || query.groupId);
+
+    const [{ devices, scopedIds }, directSessions] = await Promise.all([
+      resolveScopedDeviceIds(auth, query),
+      needsRoomOrGroupScope
+        ? Promise.resolve<SessionRecordForStats[] | null>(null)
+        : queryChargingSessionsSafe(auth, {
+            columns: EXTENDED_SESSION_STATS_COLUMNS,
+            ascending: true,
+            limit: 2000,
+            deviceId: query.deviceId,
+            from: query.from,
+            to: query.to,
+            errorMessage: 'Unable to compute charging trends.',
+          }),
+    ]);
     const devicesById = new Map<string, string>(devices.map((d) => [d.id, d.device_name]));
 
-    let sessions: SessionRecordForStats[] = [];
-    if (scopedIds.length > 0 || (!query.deviceId && !query.roomId && !query.groupId)) {
-      let q = auth.supabase
-        .from('charging_sessions')
-        .select(
-          'id, device_id, started_at, stopped_at, duration_seconds, starting_battery_percentage, ending_battery_percentage, trigger_mode, automation_mode, session_status, stop_reason, measured_energy_wh, estimated_energy_wh, target_profile_id, target_category_snapshot, target_display_name_snapshot, peak_power_w, average_power_w, incomplete_telemetry'
-        )
-        .eq('owner_id', auth.userId)
-        .order('started_at', { ascending: true })
-        .limit(2000);
-
-      if (query.deviceId) q = q.eq('device_id', query.deviceId);
-      else if (scopedIds.length > 0 && (query.roomId || query.groupId)) {
-        q = q.in('device_id', scopedIds);
-      }
-      if (query.from) q = q.gte('started_at', query.from);
-      if (query.to) q = q.lte('started_at', query.to);
-
-      const { data, error } = await q;
-      if (error) {
-        throw new ApiError(500, 'ANALYTICS_QUERY_FAILED', 'Unable to compute charging trends.');
-      }
-      sessions = (data ?? []) as SessionRecordForStats[];
+    let sessions: SessionRecordForStats[] = directSessions ?? [];
+    if (needsRoomOrGroupScope && scopedIds.length > 0) {
+      sessions = await queryChargingSessionsSafe(auth, {
+        columns: EXTENDED_SESSION_STATS_COLUMNS,
+        ascending: true,
+        limit: 2000,
+        deviceId: query.deviceId,
+        scopedIds,
+        useScopedIds: true,
+        from: query.from,
+        to: query.to,
+        errorMessage: 'Unable to compute charging trends.',
+      });
     }
 
     const base = aggregateSessionsByGranularity(sessions, devicesById, granularity, timezone);
@@ -206,57 +285,74 @@ export const analyticsService = {
       .from('charging_configurations')
       .select('device_id, charging_mode, override_state, configuration_version, applied_version, sync_status, last_synced_at')
       .eq('owner_id', auth.userId);
-
     if (query.deviceId) configsQ = configsQ.eq('device_id', query.deviceId);
-    const { data: configs } = await configsQ;
 
-    let sessQ = auth.supabase
-      .from('charging_sessions')
-      .select('id, device_id, started_at, stopped_at, trigger_mode, automation_mode, start_trigger, stop_reason, session_status')
-      .eq('owner_id', auth.userId)
-      .order('started_at', { ascending: false })
-      .limit(1000);
+    const buildAutoSessQ = (cols: string) => {
+      let q = auth.supabase
+        .from('charging_sessions')
+        .select(cols)
+        .eq('owner_id', auth.userId)
+        .order('started_at', { ascending: false })
+        .limit(1000);
+      if (query.deviceId) q = q.eq('device_id', query.deviceId);
+      if (query.from) q = q.gte('started_at', query.from);
+      if (query.to) q = q.lte('started_at', query.to);
+      return q;
+    };
 
-    if (query.deviceId) sessQ = sessQ.eq('device_id', query.deviceId);
-    if (query.from) sessQ = sessQ.gte('started_at', query.from);
-    if (query.to) sessQ = sessQ.lte('started_at', query.to);
-    const { data: sessions } = await sessQ;
-
-    let failedCommandsCount = 0;
-    let missedSchedulesCount = 0;
-    let telemetryInterruptionsCount = 0;
-    let safetyOverridesCount = 0;
-    const devNameMap = new Map<string, string>();
-
-    try {
-      const [{ data: devs }, { data: cmds }, { data: evts }, { data: faults }] = await Promise.all([
-        auth.supabase.from('devices').select('id, device_name').eq('owner_id', auth.userId).is('deleted_at', null),
+    const [configsRes, sessRes, devsRes, cmdsRes, evtsRes, faultsRes] = await Promise.all([
+      Promise.resolve(configsQ).catch(() => ({ data: null })),
+      Promise.resolve(
+        buildAutoSessQ(
+          'id, device_id, started_at, stopped_at, trigger_mode, automation_mode, start_trigger, stop_reason, session_status'
+        )
+      ).catch(() => ({ data: null, error: null })),
+      Promise.resolve(
+        auth.supabase.from('devices').select('id, device_name').eq('owner_id', auth.userId).is('deleted_at', null)
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
         auth.supabase
           .from('device_commands')
           .select('id, command_status, issued_at')
           .eq('owner_id', auth.userId)
           .in('command_status', ['FAILED', 'REJECTED', 'EXPIRED'])
-          .limit(200),
+          .limit(200)
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
         auth.supabase
           .from('device_events')
           .select('id, event_type, created_at')
           .in('event_type', ['charging_schedule_missed', 'battery_telemetry_stale', 'battery_telemetry_unavailable'])
-          .limit(200),
+          .limit(200)
+      ).catch(() => ({ data: null })),
+      Promise.resolve(
         auth.supabase
           .from('device_faults')
           .select('id')
           .eq('owner_id', auth.userId)
           .eq('safety_lock_activated', true)
-          .limit(200),
-      ]);
-      for (const d of devs ?? []) devNameMap.set(String(d.id), String(d.device_name));
-      failedCommandsCount = cmds?.length ?? 0;
-      missedSchedulesCount = (evts ?? []).filter((e) => e.event_type === 'charging_schedule_missed').length;
-      telemetryInterruptionsCount = (evts ?? []).filter((e) => e.event_type !== 'charging_schedule_missed').length;
-      safetyOverridesCount = faults?.length ?? 0;
-    } catch {
-      // Optional event metrics degrade cleanly under minimal mocks
+          .limit(200)
+      ).catch(() => ({ data: null })),
+    ]);
+
+    const configs = (configsRes as { data?: Array<Record<string, unknown>> | null })?.data ?? null;
+    let sessions = ((sessRes as { data?: Array<Record<string, unknown>> | null; error?: { code?: string; message?: string } | null })?.data ?? null);
+    const sessErr = (sessRes as { error?: { code?: string; message?: string } | null })?.error ?? null;
+    if (sessErr && isSchemaMismatchError(sessErr)) {
+      const fb = await buildAutoSessQ(BASE_CHARGING_SESSION_COLUMNS);
+      sessions = (fb.data as Array<Record<string, unknown>> | null) ?? [];
     }
+
+    const devNameMap = new Map<string, string>();
+    const devs = (devsRes as { data?: Array<Record<string, unknown>> | null })?.data ?? [];
+    for (const d of devs) devNameMap.set(String(d.id), String(d.device_name));
+    const cmds = (cmdsRes as { data?: Array<Record<string, unknown>> | null })?.data ?? [];
+    const evts = (evtsRes as { data?: Array<Record<string, unknown>> | null })?.data ?? [];
+    const faults = (faultsRes as { data?: Array<Record<string, unknown>> | null })?.data ?? [];
+    const failedCommandsCount = cmds.length;
+    const missedSchedulesCount = evts.filter((e) => e.event_type === 'charging_schedule_missed').length;
+    const telemetryInterruptionsCount = evts.filter((e) => e.event_type !== 'charging_schedule_missed').length;
+    const safetyOverridesCount = faults.length;
 
     const modeCounts: Record<string, number> = {
       AUTO_SOC: 0,
@@ -307,42 +403,67 @@ export const analyticsService = {
     auth: AuthenticatedUserContext,
     query: { deviceId?: string; roomId?: string; groupId?: string; timezone?: string; from?: string; to?: string }
   ) {
-    const [{ devices, scopedIds }, rateConfig] = await Promise.all([
-      resolveScopedDeviceIds(auth, query),
-      getRateConfig(auth),
-    ]);
+    const needsRoomOrGroupScope = Boolean(query.roomId || query.groupId);
 
-    let faultsQ = auth.supabase
-      .from('device_faults')
-      .select('id, device_id, category, severity, status, detected_at, recovered_at')
-      .eq('owner_id', auth.userId)
-      .order('detected_at', { ascending: false })
-      .limit(200);
-
-    if (query.deviceId) faultsQ = faultsQ.eq('device_id', query.deviceId);
-    else if (scopedIds.length > 0 && (query.roomId || query.groupId)) faultsQ = faultsQ.in('device_id', scopedIds);
-    if (query.from) faultsQ = faultsQ.gte('detected_at', query.from);
-    if (query.to) faultsQ = faultsQ.lte('detected_at', query.to);
-    const { data: faults } = await faultsQ;
-
-    let telemetrySamples: Array<{ voltage: number | null; current: number | null; reported_at: string }> = [];
-    if (query.deviceId) {
+    const buildTelQ = () => {
       let telQ = auth.supabase
         .from('device_telemetry')
         .select('voltage, current, reported_at')
-        .eq('device_id', query.deviceId)
+        .eq('device_id', query.deviceId!)
         .eq('source', 'hardware_sensor')
         .order('reported_at', { ascending: true })
         .limit(500);
       if (query.from) telQ = telQ.gte('reported_at', query.from);
       if (query.to) telQ = telQ.lte('reported_at', query.to);
-      const { data: telRows } = await telQ;
-      telemetrySamples = (telRows ?? []) as Array<{
-        voltage: number | null;
-        current: number | null;
-        reported_at: string;
-      }>;
-    }
+      return telQ;
+    };
+
+    const buildDevSessQ = (cols: string) => {
+      let sQ = auth.supabase
+        .from('charging_sessions')
+        .select(cols)
+        .eq('owner_id', auth.userId)
+        .order('started_at', { ascending: false })
+        .limit(1000);
+      if (query.deviceId) sQ = sQ.eq('device_id', query.deviceId);
+      if (query.from) sQ = sQ.gte('started_at', query.from);
+      if (query.to) sQ = sQ.lte('started_at', query.to);
+      return sQ;
+    };
+
+    const buildFaultsQ = (filterScopedIds?: string[]) => {
+      let faultsQ = auth.supabase
+        .from('device_faults')
+        .select('id, device_id, category, severity, status, detected_at, recovered_at')
+        .eq('owner_id', auth.userId)
+        .order('detected_at', { ascending: false })
+        .limit(200);
+      if (query.deviceId) faultsQ = faultsQ.eq('device_id', query.deviceId);
+      else if (filterScopedIds && filterScopedIds.length > 0) faultsQ = faultsQ.in('device_id', filterScopedIds);
+      if (query.from) faultsQ = faultsQ.gte('detected_at', query.from);
+      if (query.to) faultsQ = faultsQ.lte('detected_at', query.to);
+      return faultsQ;
+    };
+
+    const [{ devices, scopedIds }, rateConfig, directFaultsRes, telRes, sRes] = await Promise.all([
+      resolveScopedDeviceIds(auth, query),
+      getRateConfig(auth),
+      needsRoomOrGroupScope
+        ? Promise.resolve(null)
+        : Promise.resolve(buildFaultsQ()).catch(() => ({ data: null })),
+      query.deviceId
+        ? Promise.resolve(buildTelQ()).catch(() => ({ data: null }))
+        : Promise.resolve({ data: null }),
+      Promise.resolve(
+        buildDevSessQ('id, device_id, started_at, duration_seconds, measured_energy_wh, estimated_energy_wh')
+      ).catch(() => ({ data: null, error: null })),
+    ]);
+
+    const faults = needsRoomOrGroupScope
+      ? (await Promise.resolve(buildFaultsQ(scopedIds)).catch(() => ({ data: null })))?.data ?? []
+      : (directFaultsRes as { data?: Array<Record<string, unknown>> | null } | null)?.data ?? [];
+
+    const telemetrySamples = ((telRes as { data?: Array<{ voltage: number | null; current: number | null; reported_at: string }> | null })?.data ?? []);
 
     const energyEstimate = estimateEnergyFromTelemetry(
       telemetrySamples.map((row) => ({
@@ -352,21 +473,11 @@ export const analyticsService = {
       }))
     );
 
-    let sessions: SessionRecordForStats[] = [];
-    try {
-      let sQ = auth.supabase
-        .from('charging_sessions')
-        .select('id, device_id, started_at, duration_seconds, measured_energy_wh, estimated_energy_wh')
-        .eq('owner_id', auth.userId)
-        .order('started_at', { ascending: false })
-        .limit(1000);
-      if (query.deviceId) sQ = sQ.eq('device_id', query.deviceId);
-      if (query.from) sQ = sQ.gte('started_at', query.from);
-      if (query.to) sQ = sQ.lte('started_at', query.to);
-      const { data: sRows } = await sQ;
-      sessions = (sRows ?? []) as SessionRecordForStats[];
-    } catch {
-      // Optional comparison lookup
+    let sessions = ((sRes as { data?: SessionRecordForStats[] | null })?.data ?? []) as SessionRecordForStats[];
+    const sErr = (sRes as { error?: { code?: string; message?: string } | null })?.error ?? null;
+    if (sErr && isSchemaMismatchError(sErr)) {
+      const fb = await buildDevSessQ(BASE_CHARGING_SESSION_COLUMNS);
+      sessions = ((fb.data as unknown) as SessionRecordForStats[]) ?? [];
     }
 
     const deviceComparisonRows = devices.map((d) => {

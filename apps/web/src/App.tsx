@@ -1,83 +1,75 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminProvider, useAdmin } from './context/AdminContext';
 import { DashboardProvider } from './context/DashboardContext';
 import { PublicLayout } from './components/layout/PublicLayout';
-import { DashboardLayout } from './components/layout/DashboardLayout';
-import { AdminLayout } from './components/layout/AdminLayout';
 import { AppLoader } from './components';
 import { HomePage } from './pages/public/HomePage';
-import {
-  CompatibilityPage,
-  FaqPage,
-  FeaturesPage,
-  HowItWorksPage,
-  ProductPage,
-  SecurityPage as PublicSecurityPage,
-} from './pages/public/ProductAndTechPages';
 import { HelpArticleDetailPage, HelpCenterPage } from './pages/public/HelpCenterPages';
 import { PrivacyPage, SupportPage, TermsPage } from './pages/public/SupportAndLegalPages';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
-import { OverviewPage } from './pages/dashboard/OverviewPage';
-import { AddDevicePage, DeviceDetailPage, DevicesPage } from './pages/dashboard/DevicePages';
-import { ChargingControlPage } from './pages/dashboard/ChargingControlPage';
-import { AutomationPage, SchedulesPage } from './pages/dashboard/AutomationAndSchedulesPages';
-import {
-  AccountPreferencesPage,
-  DashboardSupportPage,
-  HistoryPage,
-  NotificationsPage,
-  ProfilePage,
-  SecurityPage as DashboardSecurityPage,
-} from './pages/dashboard/AccountAndHistoryPages';
-import {
-  CriticalAlertsPage,
-  NotificationDetailPage,
-  NotificationHistoryPage,
-  NotificationSettingsPage,
-} from './pages/dashboard/NotificationCenterPages';
-import {
-  AnalyticsDashboardPage,
-  ReportsAndSettingsPage,
-  SessionDetailPage,
-} from './pages/dashboard/AnalyticsAndReportsPages';
-import {
-  DeviceFirmwarePage,
-  FirmwareHistoryPage,
-} from './pages/dashboard/FirmwarePages';
-import { DeviceSafetyPage } from './pages/dashboard/DeviceSafetyPage';
-import { DevicePdCapabilityPage } from './pages/dashboard/DevicePdCapabilityPage';
-import { DeviceProtocolCompatibilityPage } from './pages/dashboard/DeviceProtocolCompatibilityPage';
-import { ChargingOptimizationPage } from './pages/dashboard/ChargingOptimizationPage';
-import { EnergyManagementPage } from './pages/dashboard/EnergyManagementPage';
-import { TariffChargingPlannerPage } from './pages/dashboard/TariffChargingPlannerPage';
-import { DeviceDiagnosticsPage } from './pages/dashboard/DeviceDiagnosticsPage';
-import {
-  AdminActivityPage,
-  AdminDashboardPage,
-  AdminLoginPage,
-  AdminSystemHealthPage,
-} from './pages/admin/AdminAuthAndOverviewPages';
-import {
-  AdminChargingPage,
-  AdminDevicesPage,
-  AdminUsersPage,
-} from './pages/admin/AdminUsersAndDevicesPages';
-import {
-  AdminAuditLogsPage,
-  AdminNotificationsPage,
-  AdminSettingsPage,
-  AdminSupportPage,
-} from './pages/admin/AdminCommsSupportAuditPages';
-import { AdminFirmwarePage } from './pages/admin/AdminFirmwarePage';
-import { AdminSimulatorPage } from './pages/admin/AdminSimulatorPage';
+import { AdminLoginPage } from './pages/admin/AdminAuthAndOverviewPages';
+
+// Code-split heavy secondary, dashboard, analytics, firmware, and admin chunks
+// so initial landing and auth routes open immediately.
+const ProductPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.ProductPage })));
+const HowItWorksPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.HowItWorksPage })));
+const FeaturesPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.FeaturesPage })));
+const CompatibilityPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.CompatibilityPage })));
+const FaqPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.FaqPage })));
+const PublicSecurityPage = lazy(() => import('./pages/public/ProductAndTechPages').then((m) => ({ default: m.SecurityPage })));
+
+const DashboardLayout = lazy(() => import('./components/layout/DashboardLayout').then((m) => ({ default: m.DashboardLayout })));
+const AdminLayout = lazy(() => import('./components/layout/AdminLayout').then((m) => ({ default: m.AdminLayout })));
+const OverviewPage = lazy(() => import('./pages/dashboard/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const DevicesPage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.DevicesPage })));
+const AddDevicePage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.AddDevicePage })));
+const DeviceDetailPage = lazy(() => import('./pages/dashboard/DevicePages').then((m) => ({ default: m.DeviceDetailPage })));
+const ChargingControlPage = lazy(() => import('./pages/dashboard/ChargingControlPage').then((m) => ({ default: m.ChargingControlPage })));
+const AutomationPage = lazy(() => import('./pages/dashboard/AutomationAndSchedulesPages').then((m) => ({ default: m.AutomationPage })));
+const SchedulesPage = lazy(() => import('./pages/dashboard/AutomationAndSchedulesPages').then((m) => ({ default: m.SchedulesPage })));
+const HistoryPage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.HistoryPage })));
+const NotificationsPage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.NotificationsPage })));
+const ProfilePage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.ProfilePage })));
+const DashboardSecurityPage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.SecurityPage })));
+const AccountPreferencesPage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.AccountPreferencesPage })));
+const DashboardSupportPage = lazy(() => import('./pages/dashboard/AccountAndHistoryPages').then((m) => ({ default: m.DashboardSupportPage })));
+const CriticalAlertsPage = lazy(() => import('./pages/dashboard/NotificationCenterPages').then((m) => ({ default: m.CriticalAlertsPage })));
+const NotificationDetailPage = lazy(() => import('./pages/dashboard/NotificationCenterPages').then((m) => ({ default: m.NotificationDetailPage })));
+const NotificationHistoryPage = lazy(() => import('./pages/dashboard/NotificationCenterPages').then((m) => ({ default: m.NotificationHistoryPage })));
+const NotificationSettingsPage = lazy(() => import('./pages/dashboard/NotificationCenterPages').then((m) => ({ default: m.NotificationSettingsPage })));
+const AnalyticsDashboardPage = lazy(() => import('./pages/dashboard/AnalyticsAndReportsPages').then((m) => ({ default: m.AnalyticsDashboardPage })));
+const ReportsAndSettingsPage = lazy(() => import('./pages/dashboard/AnalyticsAndReportsPages').then((m) => ({ default: m.ReportsAndSettingsPage })));
+const SessionDetailPage = lazy(() => import('./pages/dashboard/AnalyticsAndReportsPages').then((m) => ({ default: m.SessionDetailPage })));
+const DeviceFirmwarePage = lazy(() => import('./pages/dashboard/FirmwarePages').then((m) => ({ default: m.DeviceFirmwarePage })));
+const FirmwareHistoryPage = lazy(() => import('./pages/dashboard/FirmwarePages').then((m) => ({ default: m.FirmwareHistoryPage })));
+const DeviceSafetyPage = lazy(() => import('./pages/dashboard/DeviceSafetyPage').then((m) => ({ default: m.DeviceSafetyPage })));
+const DevicePdCapabilityPage = lazy(() => import('./pages/dashboard/DevicePdCapabilityPage').then((m) => ({ default: m.DevicePdCapabilityPage })));
+const DeviceProtocolCompatibilityPage = lazy(() => import('./pages/dashboard/DeviceProtocolCompatibilityPage').then((m) => ({ default: m.DeviceProtocolCompatibilityPage })));
+const ChargingOptimizationPage = lazy(() => import('./pages/dashboard/ChargingOptimizationPage').then((m) => ({ default: m.ChargingOptimizationPage })));
+const EnergyManagementPage = lazy(() => import('./pages/dashboard/EnergyManagementPage').then((m) => ({ default: m.EnergyManagementPage })));
+const TariffChargingPlannerPage = lazy(() => import('./pages/dashboard/TariffChargingPlannerPage').then((m) => ({ default: m.TariffChargingPlannerPage })));
+const DeviceDiagnosticsPage = lazy(() => import('./pages/dashboard/DeviceDiagnosticsPage').then((m) => ({ default: m.DeviceDiagnosticsPage })));
+
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminDashboardPage })));
+const AdminActivityPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminActivityPage })));
+const AdminSystemHealthPage = lazy(() => import('./pages/admin/AdminAuthAndOverviewPages').then((m) => ({ default: m.AdminSystemHealthPage })));
+const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersAndDevicesPages').then((m) => ({ default: m.AdminUsersPage })));
+const AdminDevicesPage = lazy(() => import('./pages/admin/AdminUsersAndDevicesPages').then((m) => ({ default: m.AdminDevicesPage })));
+const AdminChargingPage = lazy(() => import('./pages/admin/AdminUsersAndDevicesPages').then((m) => ({ default: m.AdminChargingPage })));
+const AdminNotificationsPage = lazy(() => import('./pages/admin/AdminCommsSupportAuditPages').then((m) => ({ default: m.AdminNotificationsPage })));
+const AdminSupportPage = lazy(() => import('./pages/admin/AdminCommsSupportAuditPages').then((m) => ({ default: m.AdminSupportPage })));
+const AdminSettingsPage = lazy(() => import('./pages/admin/AdminCommsSupportAuditPages').then((m) => ({ default: m.AdminSettingsPage })));
+const AdminAuditLogsPage = lazy(() => import('./pages/admin/AdminCommsSupportAuditPages').then((m) => ({ default: m.AdminAuditLogsPage })));
+const AdminFirmwarePage = lazy(() => import('./pages/admin/AdminFirmwarePage').then((m) => ({ default: m.AdminFirmwarePage })));
+const AdminSimulatorPage = lazy(() => import('./pages/admin/AdminSimulatorPage').then((m) => ({ default: m.AdminSimulatorPage })));
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
   if (isRestoringSession) {
-    return <AppLoader fullScreen label="Initializing Smart Switch..." />;
+    return <AppLoader fullScreen label="Restoring your session..." />;
   }
   if (!isAuthenticated || !otpVerified) {
     return <Navigate to="/login" replace />;
@@ -87,10 +79,7 @@ const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 const PublicHomeRoute: React.FC = () => {
   const { isAuthenticated, otpVerified, isRestoringSession } = useAuth();
-  if (isRestoringSession) {
-    return <AppLoader fullScreen label="Initializing Smart Switch..." />;
-  }
-  if (isAuthenticated && otpVerified) {
+  if (!isRestoringSession && isAuthenticated && otpVerified) {
     return <Navigate to="/app" replace />;
   }
   return <HomePage />;
@@ -106,13 +95,19 @@ const GuestAuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
 const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuth();
-  const { adminSession, checkingAdmin, adminDeniedMessage } = useAdmin();
+  const { adminSession, checkingAdmin, hasCheckedAdmin, adminDeniedMessage, refreshAdminSession } = useAdmin();
+
+  useEffect(() => {
+    if (isAuthenticated && !adminSession && !hasCheckedAdmin && !checkingAdmin) {
+      void refreshAdminSession();
+    }
+  }, [isAuthenticated, adminSession, hasCheckedAdmin, checkingAdmin, refreshAdminSession]);
 
   if (!isAuthenticated) {
     return <Navigate to="/admin/login" replace />;
   }
 
-  if (checkingAdmin) {
+  if (checkingAdmin || (!hasCheckedAdmin && !adminSession)) {
     return (
       <div style={{ padding: 48 }}>
         <AppLoader label="Verifying administrative authorization..." />
@@ -141,7 +136,8 @@ const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 };
 
 export const AppRoutes: React.FC = () => (
-  <Routes>
+  <Suspense fallback={<AppLoader fullScreen label="Loading page..." />}>
+    <Routes>
     <Route element={<PublicLayout />}>
       <Route path="/" element={<PublicHomeRoute />} />
       <Route path="/product" element={<ProductPage />} />
@@ -241,7 +237,8 @@ export const AppRoutes: React.FC = () => (
     </Route>
 
     <Route path="*" element={<Navigate to="/" replace />} />
-  </Routes>
+    </Routes>
+  </Suspense>
 );
 
 export const App: React.FC = () => {
