@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   buildClientWsUrl,
@@ -1349,5 +1349,35 @@ describe('SMART SWITCH Web Application Routes & Components', () => {
     expect(window.localStorage.getItem('smart_switch_theme_pref')).toBe('light');
     cleanup();
     window.localStorage.clear();
+  });
+
+  it('applies public-shell 3D effects and directional scroll reveals without leaving content hidden', async () => {
+    const { container } = renderAt('/');
+    expect(container.querySelector('.public-shell')).toBeTruthy();
+
+    const reveals = Array.from(container.querySelectorAll('.ss-reveal'));
+    expect(reveals.length).toBeGreaterThan(6);
+    expect(container.querySelector('.ss-reveal[data-reveal="left"]')).toBeTruthy();
+    expect(container.querySelector('.ss-reveal[data-reveal="right"]')).toBeTruthy();
+    expect(container.querySelector('.ss-reveal[data-reveal="top"]')).toBeTruthy();
+    expect(container.querySelector('.ss-reveal[data-reveal="bottom"]')).toBeTruthy();
+    for (const el of reveals) {
+      expect(el.classList.contains('is-visible')).toBe(true);
+    }
+
+    cleanup();
+
+    for (const path of ['/product', '/how-it-works', '/features', '/compatibility', '/security', '/faq', '/support', '/privacy', '/terms']) {
+      const sub = renderAt(path);
+      await waitFor(() => {
+        expect(sub.container.querySelector('.public-shell')).toBeTruthy();
+        const subReveals = Array.from(sub.container.querySelectorAll('.ss-reveal'));
+        expect(subReveals.length).toBeGreaterThan(0);
+        for (const el of subReveals) {
+          expect(el.classList.contains('is-visible')).toBe(true);
+        }
+      });
+      cleanup();
+    }
   });
 });

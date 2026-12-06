@@ -1572,3 +1572,188 @@ textarea {
   color: var(--accent);
   box-shadow: 0 6px 20px rgba(2, 132, 199, 0.14);
 }
+
+/* ============================================================================
+   Public Pages: 3D Hover Zoom, Rotating Color Highlights & Scroll Reveals
+   ============================================================================ */
+@property --ss-angle {
+  syntax: '<angle>';
+  initial-value: 18deg;
+  inherits: false;
+}
+
+@keyframes ss-rotate-border {
+  0% {
+    --ss-angle: 0deg;
+  }
+  100% {
+    --ss-angle: 360deg;
+  }
+}
+
+.public-shell {
+  overflow-x: clip;
+}
+
+/* Directional scroll reveal wrapper (outer layer, never fights inner hover 3D) */
+.ss-reveal {
+  min-width: 0;
+  opacity: 0;
+  transition:
+    opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1) var(--ss-reveal-delay, 0ms),
+    transform 0.64s cubic-bezier(0.22, 1, 0.36, 1) var(--ss-reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+.ss-reveal-inline {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.ss-reveal > .card {
+  height: 100%;
+}
+
+.ss-reveal[data-reveal='left'] {
+  transform: perspective(1000px) translate3d(-32px, 0, 0) rotateY(4deg) scale(0.97);
+}
+
+.ss-reveal[data-reveal='right'] {
+  transform: perspective(1000px) translate3d(32px, 0, 0) rotateY(-4deg) scale(0.97);
+}
+
+.ss-reveal[data-reveal='top'] {
+  transform: perspective(1000px) translate3d(0, -26px, 0) rotateX(-4deg) scale(0.97);
+}
+
+.ss-reveal[data-reveal='bottom'] {
+  transform: perspective(1000px) translate3d(0, 28px, 0) rotateX(4deg) scale(0.97);
+}
+
+.ss-reveal[data-reveal='zoom'] {
+  transform: perspective(1000px) translate3d(0, 12px, -20px) scale(0.94);
+}
+
+.ss-reveal.is-visible {
+  opacity: 1;
+  transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) scale(1);
+}
+
+/* 3D rotating color rim + hover zoom-in/out highlight for cards on Home & Public pages */
+.public-shell .card,
+.public-shell .ss-3d-box {
+  --ss-angle: 18deg;
+  position: relative;
+  border: 1.5px solid transparent;
+  background-image:
+    linear-gradient(var(--surface), var(--surface)),
+    conic-gradient(
+      from var(--ss-angle),
+      rgba(56, 189, 248, 0.72),
+      rgba(99, 102, 241, 0.68),
+      rgba(45, 212, 191, 0.74),
+      rgba(59, 130, 246, 0.66),
+      rgba(56, 189, 248, 0.72)
+    );
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  animation: ss-rotate-border 7.5s linear infinite;
+  transform: perspective(1050px) translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.28s ease;
+}
+
+.public-shell .card:hover,
+.public-shell .ss-3d-box:hover {
+  transform: perspective(1050px) translate3d(0, -6px, 14px) rotateX(1.4deg) scale(1.022);
+  box-shadow:
+    0 22px 42px -14px rgba(14, 165, 233, 0.34),
+    0 0 22px -4px rgba(99, 102, 241, 0.24);
+  z-index: 2;
+}
+
+.public-shell a.card:active,
+.public-shell .card:active {
+  transform: perspective(1050px) translate3d(0, -2px, 4px) scale(0.992);
+}
+
+[data-theme='light'] .public-shell .card,
+[data-theme='light'] .public-shell .ss-3d-box {
+  background-image:
+    linear-gradient(var(--surface), var(--surface)),
+    conic-gradient(
+      from var(--ss-angle),
+      rgba(2, 132, 199, 0.62),
+      rgba(79, 70, 229, 0.56),
+      rgba(13, 148, 136, 0.64),
+      rgba(14, 165, 233, 0.66),
+      rgba(2, 132, 199, 0.62)
+    );
+  box-shadow:
+    0 8px 24px -10px rgba(15, 23, 42, 0.12),
+    0 2px 8px -2px rgba(2, 132, 199, 0.08);
+}
+
+[data-theme='light'] .public-shell .card:hover,
+[data-theme='light'] .public-shell .ss-3d-box:hover {
+  box-shadow:
+    0 20px 38px -12px rgba(2, 132, 199, 0.24),
+    0 0 18px -4px rgba(79, 70, 229, 0.16);
+}
+
+/* 3D zoom-in/out & highlight aura for all buttons across Home & Public pages */
+.public-shell .btn {
+  transform: perspective(680px) translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s ease,
+    border-color 0.22s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.public-shell .btn:hover:not(:disabled),
+.public-shell .btn:focus-visible:not(:disabled) {
+  transform: perspective(680px) translate3d(0, -3px, 10px) scale(1.045);
+  box-shadow:
+    0 12px 24px -8px rgba(14, 165, 233, 0.42),
+    0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.public-shell .btn:active:not(:disabled) {
+  transform: perspective(680px) translate3d(0, 0, 0) scale(0.96);
+  box-shadow: 0 4px 10px -4px rgba(14, 165, 233, 0.3);
+}
+
+.public-shell .btn-outline:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-reveal,
+  .ss-reveal[data-reveal='left'],
+  .ss-reveal[data-reveal='right'],
+  .ss-reveal[data-reveal='top'],
+  .ss-reveal[data-reveal='bottom'],
+  .ss-reveal[data-reveal='zoom'] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .public-shell .card,
+  .public-shell .ss-3d-box {
+    animation: none;
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+
+  .public-shell .card:hover,
+  .public-shell .ss-3d-box:hover,
+  .public-shell .btn:hover:not(:disabled),
+  .public-shell .btn:active:not(:disabled) {
+    transform: none;
+  }
+}

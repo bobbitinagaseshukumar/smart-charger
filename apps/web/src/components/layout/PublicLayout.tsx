@@ -26,7 +26,7 @@ export const PublicLayout: React.FC = () => {
   ];
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    <div className="public-shell" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <header className="site-header">
         <div className="container site-header-inner">
           <Link to="/" className="brand-mark" onClick={() => setMobileOpen(false)}>
