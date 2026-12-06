@@ -6,6 +6,7 @@ import { AuthProvider } from '../context/AuthContext';
 import { AdminProvider } from '../context/AdminContext';
 import { DashboardProvider } from '../context/DashboardContext';
 import { AppRoutes } from '../App';
+import { webServices } from '../services/webServices';
 
 function renderAt(path: string) {
   return render(
@@ -27,6 +28,8 @@ describe('Prompt 1/3 — Admin Login Redesign, Device Connection Home & 3D Exper
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    webServices.websocket.disconnect();
+    vi.spyOn(webServices.websocket, 'connect').mockResolvedValue(undefined);
     window.localStorage.clear();
     window.sessionStorage.clear();
     cleanup();

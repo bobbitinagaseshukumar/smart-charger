@@ -30,6 +30,8 @@ describe('Prompt 3/3 — Final 3D Visuals, Accessibility, Responsiveness & Relea
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    webServices.websocket.disconnect();
+    vi.spyOn(webServices.websocket, 'connect').mockResolvedValue(undefined);
     window.localStorage.clear();
     window.sessionStorage.clear();
     cleanup();

@@ -124,7 +124,11 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const unsubState = webServices.websocket.onStateChange((next) => {
       setWsState(next);
       setWsFailureReason(webServices.websocket.getLastFailureReason());
-      if (next === 'DISCONNECTED' || next === 'RECONNECTING' || next === 'FAILED') {
+      if (
+        next === 'FAILED' ||
+        (prevWsStateRef.current === 'CONNECTED' &&
+          (next === 'DISCONNECTED' || next === 'RECONNECTING'))
+      ) {
         setDevices((prev) =>
           prev.map((d) =>
             d.liveElectrical ? { ...d, liveElectrical: { ...d.liveElectrical, isStale: true } } : d

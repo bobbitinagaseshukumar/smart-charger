@@ -28,6 +28,8 @@ describe('Prompt 2/3 — Connected Home Refinement, Charging Automation & Live S
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    webServices.websocket.disconnect();
+    vi.spyOn(webServices.websocket, 'connect').mockResolvedValue(undefined);
     window.localStorage.clear();
     window.sessionStorage.clear();
     cleanup();
