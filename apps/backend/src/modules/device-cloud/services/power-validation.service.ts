@@ -138,6 +138,7 @@ export async function enforceChargingSafetyAndPowerGate(input: {
   commandType: string;
   payload?: Record<string, unknown>;
   triggerSource?: 'manual_command' | 'automation' | 'schedule' | 'reconnect';
+  nowMs?: number;
 }): Promise<PowerValidationResult> {
   const defaultPass: PowerValidationResult = {
     allowed: true,
@@ -158,6 +159,7 @@ export async function enforceChargingSafetyAndPowerGate(input: {
     triggerSource: input.triggerSource ?? 'manual_command',
     commandType: input.commandType,
     payload: input.payload,
+    nowMs: input.nowMs,
   });
 
   const requestedPowerRaw =

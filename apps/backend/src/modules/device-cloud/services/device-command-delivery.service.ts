@@ -195,6 +195,7 @@ export const deviceCommandDeliveryService = {
       deviceRow: device as Record<string, unknown>,
       commandType: options.commandType,
       payload: options.payload,
+      nowMs,
     });
 
     const commandIdentifier =
